@@ -19,9 +19,9 @@ bin/ophelie_desktop
 bin/*.o
 bin/nc_run_client/
 
-# Un-ignore launcher scripts and example cases (repo root ignores Bin/ and *.json)
+# Un-ignore launcher scripts and example cases (repo root ignores Bin/ and *.json).
+# Do NOT use !bin/** — that would re-include the desktop binary.
 !bin/
-!bin/**
 !bin/*.sh
 !bin/*.txt
 !examples/**/case.json
