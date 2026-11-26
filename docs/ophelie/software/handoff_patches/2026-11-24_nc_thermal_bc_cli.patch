@@ -1,0 +1,124 @@
+diff --git a/tests/extra_source_and_tests/3d_examples/test_3d_ophelie_french_natural_convection_frozen_q/test_3d_ophelie_french_natural_convection_frozen_q.cpp b/tests/extra_source_and_tests/3d_examples/test_3d_ophelie_french_natural_convection_frozen_q/test_3d_ophelie_french_natural_convection_frozen_q.cpp
+index c2dc46b54..7e67968e5 100644
+--- a/tests/extra_source_and_tests/3d_examples/test_3d_ophelie_french_natural_convection_frozen_q/test_3d_ophelie_french_natural_convection_frozen_q.cpp
++++ b/tests/extra_source_and_tests/3d_examples/test_3d_ophelie_french_natural_convection_frozen_q/test_3d_ophelie_french_natural_convection_frozen_q.cpp
+@@ -833,6 +833,22 @@ struct LocalCli
+      * no Robin/radiation/diffusion, no fluid keep (thermal-only time advance).
+      */
+     bool doc232_adiabatic_heat = false;
++    /**
++     * Desktop / client thermal wall BC (orthogonal to Doc232 C gate).
++     *   french-natural | adiabatic | isothermal-wall
++     * Optional --h-side=/--h-bottom=/--h-free=/--emissivity=/--t-cool= for french-natural.
++     */
++    std::string thermal_bc_mode = "french-natural";
++    bool thermal_h_side_set = false;
++    bool thermal_h_bottom_set = false;
++    bool thermal_h_free_set = false;
++    bool thermal_emissivity_set = false;
++    bool thermal_t_cool_set = false;
++    Real thermal_h_side = Real(300);
++    Real thermal_h_bottom = Real(35);
++    Real thermal_h_free = Real(20);
++    Real thermal_emissivity = Real(0.8);
++    Real thermal_t_cool = Real(300);
+     /** Doc232 D: face-by-face boundary audit on production BC operator; exit after. */
+     bool doc232_boundary_face_audit = false;
+     bool doc232_boundary_face_audit_exit = false;
+@@ -1668,6 +1684,35 @@ inline int applyLocalCli(int ac, char *av[], OphelieFrenchReducedCaseParams &fre
+         {
+             cli.doc232_adiabatic_heat = true;
+         }
++        else if (std::strncmp(av[i], "--thermal-bc=", 13) == 0)
++        {
++            cli.thermal_bc_mode = std::string(av[i] + 13);
++        }
++        else if (std::strncmp(av[i], "--h-side=", 9) == 0)
++        {
++            cli.thermal_h_side_set = true;
++            cli.thermal_h_side = static_cast<Real>(std::atof(av[i] + 9));
++        }
++        else if (std::strncmp(av[i], "--h-bottom=", 11) == 0)
++        {
++            cli.thermal_h_bottom_set = true;
++            cli.thermal_h_bottom = static_cast<Real>(std::atof(av[i] + 11));
++        }
++        else if (std::strncmp(av[i], "--h-free=", 9) == 0)
++        {
++            cli.thermal_h_free_set = true;
++            cli.thermal_h_free = static_cast<Real>(std::atof(av[i] + 9));
++        }
++        else if (std::strncmp(av[i], "--emissivity=", 13) == 0)
++        {
++            cli.thermal_emissivity_set = true;
++            cli.thermal_emissivity = static_cast<Real>(std::atof(av[i] + 13));
++        }
++        else if (std::strncmp(av[i], "--t-cool=", 9) == 0)
++        {
++            cli.thermal_t_cool_set = true;
++            cli.thermal_t_cool = static_cast<Real>(std::atof(av[i] + 9));
++        }
+         else if (std::strcmp(av[i], "--doc232-boundary-face-audit") == 0)
+         {
+             cli.doc232_boundary_face_audit = true;
+@@ -6846,6 +6891,60 @@ int main(int ac, char *av[])
+     thermal_bc.t_cool = Real(300);
+     thermal_bc.t_ambient = Real(300);
+     thermal_bc.t_rad_ambient = Real(300);
++    // Desktop --thermal-bc= (keeps EM/flow). Doc232 C gate still wins when armed.
++    if (!local_cli.doc232_adiabatic_heat)
++    {
++        auto norm_bc = [](std::string s) {
++            for (char &c : s)
++                if (c == '_')
++                    c = '-';
++            return s;
++        };
++        const std::string bc_mode = norm_bc(local_cli.thermal_bc_mode);
++        if (bc_mode == "adiabatic" || bc_mode == "adiabatic-walls")
++        {
++            thermal_bc.enable_french_natural_bc = false;
++            thermal_bc.enable_cold_wall_dirichlet = false;
++            thermal_bc.h_side = Real(0);
++            thermal_bc.h_bottom = Real(0);
++            thermal_bc.h_free = Real(0);
++            thermal_bc.emissivity = Real(0);
++            std::cout << "[ophelie][thermal-bc] mode=adiabatic (no Robin/radiation; EM/diffusion kept)\n";
++        }
++        else if (bc_mode == "isothermal-wall" || bc_mode == "isothermal" || bc_mode == "dirichlet-wall")
++        {
++            thermal_bc.enable_french_natural_bc = false;
++            thermal_bc.enable_cold_wall_dirichlet = true;
++            thermal_bc.h_side = Real(0);
++            thermal_bc.h_bottom = Real(0);
++            thermal_bc.h_free = Real(0);
++            thermal_bc.emissivity = Real(0);
++            std::cout << "[ophelie][thermal-bc] mode=isothermal-wall (Dirichlet boundary T→T0)\n";
++        }
++        else
++        {
++            thermal_bc.enable_french_natural_bc = true;
++            thermal_bc.enable_cold_wall_dirichlet = false;
++            if (local_cli.thermal_h_side_set)
++                thermal_bc.h_side = local_cli.thermal_h_side;
++            if (local_cli.thermal_h_bottom_set)
++                thermal_bc.h_bottom = local_cli.thermal_h_bottom;
++            if (local_cli.thermal_h_free_set)
++                thermal_bc.h_free = local_cli.thermal_h_free;
++            if (local_cli.thermal_emissivity_set)
++                thermal_bc.emissivity = local_cli.thermal_emissivity;
++            if (local_cli.thermal_t_cool_set)
++            {
++                thermal_bc.t_cool = local_cli.thermal_t_cool;
++                thermal_bc.t_ambient = local_cli.thermal_t_cool;
++                thermal_bc.t_rad_ambient = local_cli.thermal_t_cool;
++            }
++            std::cout << "[ophelie][thermal-bc] mode=french-natural"
++                      << " h_side/bottom/free=" << thermal_bc.h_side << "/" << thermal_bc.h_bottom << "/"
++                      << thermal_bc.h_free << " eps=" << thermal_bc.emissivity
++                      << " Tcool=" << thermal_bc.t_cool << "\n";
++        }
++    }
+     if (local_cli.doc232_adiabatic_heat)
+     {
+         std::cout << "[ophelie][doc232][C] french natural BC disabled (adiabatic production heat)\n";

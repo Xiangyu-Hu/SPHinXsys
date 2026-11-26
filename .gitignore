@@ -10,6 +10,9 @@
 !docs/ophelie/reference/client_case_audit_2026-11-20/**/*.json
 !docs/ophelie/reference/client_software_handoff_2026-11-21/**/*.json
 !docs/ophelie/reference/elastic_paddle_runs_2026-11-21/**/*.json
+# Ophelie software example cases + physics_contract schemas
+!docs/ophelie/software/linux_src/examples/**/case.json
+!docs/ophelie/software/linux_src/physics_contract/**/*.json
 
 ##### Windows
 # Windows thumbnail cache files

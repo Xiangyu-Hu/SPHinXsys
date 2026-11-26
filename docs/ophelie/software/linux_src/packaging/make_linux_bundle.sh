@@ -10,29 +10,50 @@ while [[ "$ROOT" != "/" ]]; do
   fi
   ROOT="$(dirname "$ROOT")"
 done
-VER="${OPHELIE_BUNDLE_VERSION:-0.1.0-dev}"
+VER="${OPHELIE_BUNDLE_VERSION:-0.2.0-client-preview}"
 SHA="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 OUT="${1:-$LINUX_SRC/dist/ophelie-linux-${VER}-${SHA}}"
 STAGE="$OUT"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"/{bin,examples,docs,share}
 
-cp -a "$LINUX_SRC/bin/coldcrucible-solver" "$STAGE/bin/" || true
+# Prefer explicit OPHELIE_BUILD (this host keeps solver artifacts under SPHinXsys/build).
+BUILD_ROOT="${OPHELIE_BUILD:-}"
+if [[ -z "$BUILD_ROOT" ]]; then
+  if [[ -d "$ROOT/build/tests/extra_source_and_tests/3d_examples" ]]; then
+    BUILD_ROOT="$ROOT/build"
+  elif [[ -d /home/ubuntu/SPHinXsys/build/tests/extra_source_and_tests/3d_examples ]]; then
+    BUILD_ROOT="/home/ubuntu/SPHinXsys/build"
+  else
+    BUILD_ROOT="$ROOT/build"
+  fi
+fi
+
+# Never ship developer QSettings / passwords (~/.config/OPHELIE is outside this tree).
 cp -a "$LINUX_SRC/coldcrucible_solver" "$STAGE/share/"
+# Drop caches / local junk from python module copy
+rm -rf "$STAGE/share/coldcrucible_solver/__pycache__" \
+       "$STAGE/share/coldcrucible_solver"/*/__pycache__ 2>/dev/null || true
 # Make launcher resolve package-local python module
 cat > "$STAGE/bin/coldcrucible-solver" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-export PYTHONPATH="$ROOT/share${PYTHONPATH:+:$PYTHONPATH}"
-export OPHELIE_BUILD="${OPHELIE_BUILD:-}"
+# shellcheck disable=SC1091
+source "$HERE/env.sh"
 exec python3 -m coldcrucible_solver "$@"
 EOF
 chmod +x "$STAGE/bin/coldcrucible-solver"
 
+GUI_BIN=""
 if [[ -x "$LINUX_SRC/desktop/build/ophelie_desktop" ]]; then
-  cp -a "$LINUX_SRC/desktop/build/ophelie_desktop" "$STAGE/bin/"
+  GUI_BIN="$LINUX_SRC/desktop/build/ophelie_desktop"
+elif [[ -x "$LINUX_SRC/bin/ophelie_desktop" ]]; then
+  GUI_BIN="$LINUX_SRC/bin/ophelie_desktop"
+fi
+if [[ -n "$GUI_BIN" ]]; then
+  cp -a "$GUI_BIN" "$STAGE/bin/ophelie_desktop"
 fi
 
 # Examples (copy, resolve symlinks for STL so bundle is self-contained)
@@ -49,23 +70,23 @@ for ex in natural-convection mechanical-stirring; do
   fi
 done
 
-# Solver binaries + note: full SYCL runtime bundling is separate; record paths for now
+# Solver binaries (from OPHELIE_BUILD / detected build tree)
 mkdir -p "$STAGE/solver"
-for key in nc_relax nc_run stir_relax stir_f0; do
-  :
-done
-# Copy built test binaries if present
-B="$ROOT/build/tests/extra_source_and_tests/3d_examples"
+B="$BUILD_ROOT/tests/extra_source_and_tests/3d_examples"
+echo "Using BUILD_ROOT=$BUILD_ROOT"
 copy_bin() {
   local name="$1" rel="$2"
   local p="$B/$rel/bin/$name"
   if [[ -x "$p" ]]; then
     mkdir -p "$STAGE/solver/$name"
     cp -a "$p" "$STAGE/solver/$name/"
-    # data dir if any
+    # data dir if any (paddle STL etc.) — skip huge output/reload/workdir junk
     if [[ -d "$B/$rel/bin/data" ]]; then
       cp -a "$B/$rel/bin/data" "$STAGE/solver/$name/"
     fi
+    echo "  + solver/$name"
+  else
+    echo "  ! missing $p" >&2
   fi
 }
 copy_bin test_3d_ophelie_client_nc_glass_relax test_3d_ophelie_client_nc_glass_relax
@@ -137,6 +158,9 @@ cp -a "$LINUX_SRC/packaging/deps/qt_vtk_libs.txt" "$STAGE/docs/" 2>/dev/null || 
 cat > "$STAGE/bin/env.sh" <<EOF
 # Source before running. Prefers bundled lib/ over developer oneAPI install.
 export OPHELIE_BUNDLE_ROOT="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
+export OPHELIE_REPO_ROOT="\$OPHELIE_BUNDLE_ROOT"
+export OPHELIE_LINUX_SRC="\$OPHELIE_BUNDLE_ROOT"
+export OPHELIE_EXAMPLES_ROOT="\$OPHELIE_BUNDLE_ROOT/examples"
 export PATH="\$OPHELIE_BUNDLE_ROOT/bin:\$PATH"
 export PYTHONPATH="\$OPHELIE_BUNDLE_ROOT/share\${PYTHONPATH:+:\$PYTHONPATH}"
 export LD_LIBRARY_PATH="\$OPHELIE_BUNDLE_ROOT/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
@@ -144,6 +168,8 @@ export QT_PLUGIN_PATH="\$OPHELIE_BUNDLE_ROOT/plugins\${QT_PLUGIN_PATH:+:\$QT_PLU
 export QT_QPA_PLATFORM_PLUGIN_PATH="\$OPHELIE_BUNDLE_ROOT/plugins/platforms"
 # Do NOT override system libcuda; driver must be installed on target.
 export ONEAPI_DEVICE_SELECTOR="\${ONEAPI_DEVICE_SELECTOR:-cuda:gpu}"
+# Clear any developer absolute OPHELIE_BUILD so packaged OPHELIE_BIN_* wins.
+unset OPHELIE_BUILD || true
 export OPHELIE_BIN_NC_RELAX="\$OPHELIE_BUNDLE_ROOT/solver/test_3d_ophelie_client_nc_glass_relax/test_3d_ophelie_client_nc_glass_relax"
 export OPHELIE_BIN_NC_RUN="\$OPHELIE_BUNDLE_ROOT/solver/test_3d_ophelie_french_natural_convection_frozen_q/test_3d_ophelie_french_natural_convection_frozen_q"
 export OPHELIE_BIN_STIR_RELAX="\$OPHELIE_BUNDLE_ROOT/solver/test_3d_ophelie_client_stirring_glass_relax/test_3d_ophelie_client_stirring_glass_relax"
@@ -158,45 +184,91 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "$HERE/env.sh"
+if [[ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
+  echo "需要图形桌面（DISPLAY/WAYLAND）。请在目标机本地终端启动，不要只用 SSH。"
+  exit 2
+fi
 exec "$HERE/ophelie_desktop" "$@"
 EOF
 chmod +x "$STAGE/bin/ophelie-desktop.sh"
 
+# Top-level entry for “unzip and run”
+cat > "$STAGE/启动OPHELIE.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec "$HERE/bin/ophelie-desktop.sh" "$@"
+EOF
+chmod +x "$STAGE/启动OPHELIE.sh"
+
 cat > "$STAGE/docs/QUICKSTART_zh.txt" <<EOF
-OPHELIE Linux 开发/审查包（$VER / git $SHA）
+OPHELIE Linux 甲方预览包（$VER / git $SHA）
 
-目录约定
-- 本包（安装/解压目录）建议只读：bin、lib、solver、examples 模板
-- 项目/结果请放在可写目录（桌面可选结果输出根目录）
-- 不要把计算结果写回只读安装位置
+一、解压即用
+  tar xf ophelie-linux-*.tar.gz
+  cd ophelie-linux-*
+  ./启动OPHELIE.sh
+  # 或：./bin/ophelie-desktop.sh
 
-CLI（无图形也可）
+二、密码
+  访问密码只存在「当前用户」本机配置（~/.config/OPHELIE/），不会打进本压缩包。
+  甲方电脑首次启动：若未设置密码，直接进入；可在「高级」自行设置。
+
+三、目录约定
+  - 本包目录建议只读：bin、lib、solver、examples 模板
+  - 计算项目/结果请放到可写目录（界面可设「计算结果目录」）
+  - 不要把结果写回安装包内部
+
+四、CLI（可选）
   source bin/env.sh
   coldcrucible-solver info --json
   coldcrucible-solver selfcheck
   coldcrucible-solver validate --config examples/natural-convection/case.json
 
-桌面 GUI（需要 DISPLAY）
-  ./bin/ophelie-desktop.sh
+五、目标机要求
+  - Ubuntu 类 Linux + 图形桌面
+  - NVIDIA 驱动（提供 libcuda.so.1；GPU 计算）
+  - 包内已带 Qt5/VTK/SYCL 运行库（见 docs/BUNDLED_LIBS.txt）
 
-目标机仍需
-- 兼容的 NVIDIA 驱动（提供 libcuda.so.1）
-- 系统 Qt5/VTK（当前未完整随包；见 docs/RUNTIME_POLICY.txt）
+六、已知限制（预览）
+  - 短时间窗演示 ≠ 实验定量验证；E2 短窗 ≠ 整圈搅拌
+  - 电磁加热默认 15 kW 为假定熔体吸收；30 kW 为电源输入口径
+  - 冷却边界选「水冷 Robin」时 15 kW 常净散热、整体降温；演示升温请选「绝热」
+  - 高级「前处理松弛 VTP 间隔」只影响生成粒子，结果帧看「后处理帧间隔」（秒）
+EOF
 
-已知限制
-- 搅拌默认 elastic_driven；禁止刚体动画冒充
-- F1 规定热 != 真实 EM；E2 短窗 != 整圈
-- 30 kW 为电源输入
+cat > "$STAGE/VERSION.txt" <<EOF
+product: OPHELIE Cold Crucible Desktop (Linux)
+bundle_version: $VER
+git_sha: $SHA
+build_host_note: solver binaries from OPHELIE_BUILD=$BUILD_ROOT
+packaged_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+password_policy: never bundled; uses per-user QSettings org=OPHELIE app=ColdCrucibleDesktop
 EOF
 
 cp -a "$ROOT/docs/ophelie/software/ENVIRONMENT_AND_BASELINE.md" "$STAGE/docs/" 2>/dev/null || true
-cp -a "$ROOT/docs/ophelie/software/230_OPHELIE_LINUX_DESKTOP_THIRD_PARTY_REVIEW_CURSOR_PLAN_2026-11-21.md" "$STAGE/docs/" 2>/dev/null || true
+cp -a "$ROOT/docs/ophelie/software/OPHELIE_PHYSICS_SOLVER_CASE_CHANGELOG_2026-11-24.md" "$STAGE/docs/" 2>/dev/null || true
 
 # acceptance snapshot
 if [[ -x "$STAGE/bin/coldcrucible-solver" ]]; then
   ( cd "$STAGE" && source bin/env.sh >/dev/null && coldcrucible-solver selfcheck > "$STAGE/docs/selfcheck.json" || true )
 fi
 
+# Sanity: developer password *hash value* must not appear in bundle.
+# (Binary may still contain the QSettings key name "security/password_sha256" — that is OK.)
+if [[ -f "${HOME}/.config/OPHELIE/ColdCrucibleDesktop.conf" ]]; then
+  dev_hash="$(awk -F= '/^password_sha256=/{print $2; exit}' "${HOME}/.config/OPHELIE/ColdCrucibleDesktop.conf" || true)"
+  if [[ -n "${dev_hash}" ]] && grep -R --binary-files=without-match -F "$dev_hash" "$STAGE" >/dev/null 2>&1; then
+    echo "FATAL: developer password hash leaked into bundle" >&2
+    exit 3
+  fi
+fi
+if [[ -e "$STAGE/docs" ]] && find "$STAGE" -name 'ColdCrucibleDesktop.conf' | grep -q .; then
+  echo "FATAL: QSettings conf file shipped in bundle" >&2
+  exit 3
+fi
+
 echo "Bundle written to: $STAGE"
 du -sh "$STAGE"
 ls "$STAGE/lib" | wc -l | awk '{print "bundled_lib_files:", $1}'
+ls "$STAGE/solver" | awk '{print "solver:", $0}'

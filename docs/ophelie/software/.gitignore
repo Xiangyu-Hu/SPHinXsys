@@ -1,0 +1,11 @@
+# Local screenshot dumps / UI capture zips (keep docs; do not commit raw results)
+pictures/
+pictures.zip
+**/runs/
+**/prepared/
+**/_smoke*/
+**/*.vtp
+**/*.pvd
+# Desktop binary copies under software tree
+**/ophelie_desktop
+**/ophelie_desktop.exe

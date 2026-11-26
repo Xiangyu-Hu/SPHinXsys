@@ -3,12 +3,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 from . import EVENTS_VERSION, SCHEMA_VERSION, __version__
+from .backend import BACKENDS, describe_backend_availability
 from .case_io import load_case
 from .events import emit
 from .inspect_run import import_history, inspect_run
@@ -18,21 +18,9 @@ from .run import run
 from .validate import validate_case
 
 
-def _sycl_devices() -> list[str]:
-    sycl_ls = shutil.which("sycl-ls")
-    if not sycl_ls:
-        return []
-    try:
-        out = subprocess.check_output([sycl_ls], text=True, stderr=subprocess.STDOUT, timeout=30)
-    except (subprocess.SubprocessError, OSError):
-        return []
-    return [ln.strip() for ln in out.splitlines() if ln.strip() and not ln.startswith("INFO:")]
-
-
 def cmd_info(_: argparse.Namespace) -> int:
     bins = {k: {"path": str(p), "exists": p.is_file()} for k, p in ((k, resolve_binary(k)) for k in TARGETS)}
-    devices = _sycl_devices()
-    selector = os.environ.get("ONEAPI_DEVICE_SELECTOR", "")
+    avail = describe_backend_availability()
     payload = {
         "software_version": __version__,
         "schema_version": SCHEMA_VERSION,
@@ -41,10 +29,16 @@ def cmd_info(_: argparse.Namespace) -> int:
         "build_dir": str(DEFAULT_BUILD),
         "backend": {
             "preferred": "nvidia_sycl_gpu",
-            "ONEAPI_DEVICE_SELECTOR": selector,
-            "devices": devices,
-            "gpu_required": True,
+            "supported": {
+                name: {"selector": meta["selector"], "label": meta["label"]}
+                for name, meta in BACKENDS.items()
+            },
+            "ONEAPI_DEVICE_SELECTOR": avail.get("current_selector", ""),
+            "devices": avail.get("devices", []),
+            "gpu_enumerable": avail.get("gpu_enumerable", False),
+            "cpu_enumerable": avail.get("cpu_enumerable", False),
             "silent_cpu_fallback": False,
+            "note": "Choose run.backend or --backend; GPU unavailable must error, never silent CPU",
         },
         "supported_modes": {
             "natural_convection": True,
@@ -58,7 +52,7 @@ def cmd_info(_: argparse.Namespace) -> int:
             "binary": str(LINUX_SRC_ROOT / "desktop/build/ophelie_desktop"),
             "linux_src": str(LINUX_SRC_ROOT),
             "requires_display": True,
-            "windows_port": "paused_per_doc228_230",
+            "windows_port": "pending_shared_desktop_source",
         },
     }
     print(json.dumps(payload, indent=2, ensure_ascii=False))
@@ -74,12 +68,12 @@ def cmd_validate(ns: argparse.Namespace) -> int:
 
 def cmd_prepare(ns: argparse.Namespace) -> int:
     case = load_case(Path(ns.config))
-    return prepare(case, Path(ns.output))
+    return prepare(case, Path(ns.output), backend_override=ns.backend)
 
 
 def cmd_run(ns: argparse.Namespace) -> int:
     case = load_case(Path(ns.config))
-    return run(case, Path(ns.prepared), Path(ns.output))
+    return run(case, Path(ns.prepared), Path(ns.output), backend_override=ns.backend)
 
 
 def cmd_inspect(ns: argparse.Namespace) -> int:
@@ -103,7 +97,8 @@ def cmd_selfcheck(_: argparse.Namespace) -> int:
 
     # A01 partial: solver starts
     try:
-        out = subprocess.check_output([str(REPO_ROOT / "software/bin/coldcrucible-solver"), "info", "--json"], text=True)
+        solver = Path(os.environ.get("OPHELIE_SOLVER", str(LINUX_SRC_ROOT / "bin/coldcrucible-solver")))
+        out = subprocess.check_output([str(solver), "info", "--json"], text=True)
         info = json.loads(out)
         add("A01_solver_info", "PASS", f"version={info.get('software_version')}")
         bins_ok = all(info["binaries"][k]["exists"] for k in ("nc_relax", "nc_run", "stir_relax", "stir_f0"))
@@ -173,7 +168,7 @@ def cmd_selfcheck(_: argparse.Namespace) -> int:
     add(
         "A14_gpu_policy",
         "PASS",
-        "adapter declares gpu_required=true and silent_cpu_fallback=false; unavailable-device path still needs GUI test",
+        "explicit backends nvidia_sycl_gpu|sycl_cpu; silent_cpu_fallback=false; GUI device combo pending visual test",
     )
     add("A15_bundle", "NOT_RUN", "run software/packaging/make_linux_bundle.sh then retest on clean copy")
 
@@ -195,15 +190,19 @@ def main(argv: list[str] | None = None) -> int:
     p_val.add_argument("--config", required=True)
     p_val.set_defaults(func=cmd_validate)
 
+    backend_help = "nvidia_sycl_gpu | sycl_cpu (aliases: gpu, cpu); overrides case.json run.backend"
+
     p_prep = sub.add_parser("prepare")
     p_prep.add_argument("--config", required=True)
     p_prep.add_argument("--output", required=True)
+    p_prep.add_argument("--backend", default=None, help=backend_help)
     p_prep.set_defaults(func=cmd_prepare)
 
     p_run = sub.add_parser("run")
     p_run.add_argument("--config", required=True)
     p_run.add_argument("--prepared", required=True)
     p_run.add_argument("--output", required=True)
+    p_run.add_argument("--backend", default=None, help=backend_help)
     p_run.set_defaults(func=cmd_run)
 
     p_ins = sub.add_parser("inspect-run", help="summarize a run directory / result-index")

@@ -1,0 +1,52 @@
+{
+  "$comment": "Fragment of case.run for Doc245 hydro settle physics exit. Owned by linux_src/physics_contract — not by tests/extra_source_and_tests.",
+  "run": {
+    "hydro_settle_s": {
+      "type": "number",
+      "unit": "s",
+      "default_client": 0.05,
+      "cli": "--hydro-settle-time=",
+      "meaning": "Maximum physical settle time (ceiling). Early exit may finish sooner."
+    },
+    "hydro_settle_u_quiet": {
+      "type": "number",
+      "unit": "m/s",
+      "default": 0.005,
+      "cli": "--hydro-settle-u-quiet=",
+      "meaning": "Exit settle when U_max stays below this for quiet_steps. 0 disables quiet exit."
+    },
+    "hydro_settle_quiet_steps": {
+      "type": "integer",
+      "default": 20,
+      "cli": "--hydro-settle-quiet-steps=",
+      "meaning": "Consecutive advection steps with U_max < u_quiet."
+    },
+    "hydro_settle_min_time": {
+      "type": "number",
+      "unit": "s",
+      "default": 0.01,
+      "cli": "--hydro-settle-min-time=",
+      "meaning": "Do not apply u_quiet before this settle time."
+    },
+    "hydro_settle_max_adv_steps": {
+      "type": "integer",
+      "default": 100000,
+      "cli": "--hydro-settle-max-adv-steps=",
+      "optional": true
+    },
+    "hydro_settle_dt_floor": {
+      "type": "number",
+      "unit": "s",
+      "default": 0,
+      "cli": "--hydro-settle-dt-floor=",
+      "optional": true,
+      "meaning": "<=0 → binary auto floor ~1e-3 * nominal acoustic dt."
+    },
+    "hydro_settle_dt_collapse_steps": {
+      "type": "integer",
+      "default": 50,
+      "cli": "--hydro-settle-dt-collapse-steps=",
+      "optional": true
+    }
+  }
+}

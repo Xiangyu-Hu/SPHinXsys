@@ -9,6 +9,7 @@ sudo apt-get install -y \
   libgl1-mesa-dev libxkbcommon-dev \
   ninja-build cmake
 echo "Done. Configure with Qt5 + system VTK:"
-echo "  rm -rf software/desktop/build"
-echo "  cmake -G Ninja -B software/desktop/build -S software/desktop -DCMAKE_BUILD_TYPE=Release"
-echo "  cmake --build software/desktop/build -j\"\$(nproc)\""
+echo "  DESK=docs/ophelie/software/linux_src/desktop"
+echo "  rm -rf \"\$DESK/build\""
+echo "  cmake -G Ninja -B \"\$DESK/build\" -S \"\$DESK\" -DCMAKE_BUILD_TYPE=Release"
+echo "  cmake --build \"\$DESK/build\" -j\"\$(nproc)\""

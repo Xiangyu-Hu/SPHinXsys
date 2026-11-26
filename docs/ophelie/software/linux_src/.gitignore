@@ -4,10 +4,30 @@ desktop/build/
 dist/
 *.user
 *.autosave
+
+# Runtime / result artifacts (never commit)
+examples/**/runs/
+examples/**/prepared/
+examples/**/_smoke*/
+examples/**/*.vtp
+examples/**/*.pvd
+examples/**/*.csv
+examples/**/*.log
+examples/**/events.ndjson
+examples/**/solver.pid
+bin/ophelie_desktop
+bin/*.o
+bin/nc_run_client/
+
 # Un-ignore launcher scripts and example cases (repo root ignores Bin/ and *.json)
 !bin/
 !bin/**
+!bin/*.sh
+!bin/*.txt
 !examples/**/case.json
+!physics_contract/
+!physics_contract/**
 !packaging/**/*.txt
 !packaging/**/*.sh
+!packaging/**/*.desktop
 

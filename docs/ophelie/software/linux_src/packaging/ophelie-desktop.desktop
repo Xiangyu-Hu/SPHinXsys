@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=冷坩埚数值模拟统一计算软件
+Name[en]=OPHELIE Cold Crucible Desktop
+GenericName=Cold Crucible Simulation
+Comment=OPHELIE 冷坩埚数值模拟统一计算软件
+Exec=ophelie-desktop
+Icon=ophelie-desktop
+Terminal=false
+Categories=Science;Education;Engineering;
+StartupNotify=true
+StartupWMClass=ophelie-desktop
+Keywords=OPHELIE;SPH;crucible;simulation;

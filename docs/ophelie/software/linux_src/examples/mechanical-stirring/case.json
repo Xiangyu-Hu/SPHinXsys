@@ -1,65 +1,111 @@
 {
-  "schema_version": "ophelie-case-2026-11-21",
-  "case_id": "client_stir_dev_10rpm",
-  "project_name": "甲方机械搅拌 elastic_driven（开发短跑）",
-  "purpose": "function_verification_dev_params",
-  "stirring": {
-    "enabled": true,
-    "mechanics_mode": "elastic_driven",
-    "rpm": 10,
-    "rpm_status": "confirmed",
-    "omega_ramp_s": 0.05,
-    "clamp_top_band_m": 0.05
-  },
-  "assembly": {
-    "stl_unit": "mm",
-    "roles": {
-      "crucible": "assets/glass.STL",
-      "coil": "assets/coil.STL",
-      "cooling_pipes": "assets/cooling-pipes-1.STL",
-      "thermocouple": "assets/thermal-couple-1.STL",
-      "paddle": "assets/stirring paddle.STL",
-      "paddle_solver": "assets/client_stir_paddle_solver_m.stl"
+    "acceptance_scope": {
+        "allows": [
+            "elastic_driven short-window F0",
+            "optional F1 prescribed heat replay"
+        ],
+        "forbids": [
+            "label E2 short window as full 2pi revolution",
+            "label F1 prescribed heat as solved EM",
+            "claim 1400C quantitative PASS"
+        ]
+    },
+    "assembly": {
+        "roles": {
+            "coil": "assets/coil.STL",
+            "cooling_pipes": "assets/cooling-pipes-1.STL",
+            "crucible": "assets/glass.STL",
+            "paddle": "assets/stirring paddle.STL",
+            "paddle_solver": "assets/client_stir_paddle_solver_m.stl",
+            "thermocouple": "assets/thermal-couple-1.STL"
+        },
+        "stl_unit": "mm"
+    },
+    "case_id": "client_stir_dev_10rpm",
+    "geometry": {
+        "auto_place_thermocouple": true,
+        "crucible_inner_diameter_m": 0.283,
+        "crucible_mode": "import_stl",
+        "melt_height_m": 0.23,
+        "paddle_offset_m": {
+            "x": -0.067,
+            "y": 0,
+            "z": 0
+        },
+        "thermocouple_immersion_m": 0.12,
+        "thermocouple_offset_m": {
+            "x": 0.0708,
+            "y": 0,
+            "z": 0.11
+        }
+    },
+    "heating": {
+        "coil_current_A": 0,
+        "current_status": "unknown",
+        "frequency_Hz": 1000,
+        "generator_input_power_W": 30000,
+        "melt_absorbed_power_W": 0,
+        "mode": "none",
+        "note": "default F0 isothermal; F1 prescribed heat is NOT EM"
+    },
+    "material": {
+        "beta_1_K": 1e-08,
+        "cp_J_kgK": 100,
+        "k_W_mK": 0.01,
+        "material_id": "french_table1_sigma16_borrowed",
+        "mu_Pa_s_at_ref": 0.001,
+        "mu_csv": "",
+        "mu_freeze_T_K": 1273.15,
+        "mu_model": "constant",
+        "mu_preset": "constant",
+        "notes": "elastic_driven required; rigid animation forbidden",
+        "paddle_material": "stainless_304_dev_room_temp",
+        "rho_kg_m3": 100,
+        "sigma_S_per_m_at_ref": 0.01,
+        "sigma_csv": "",
+        "sigma_model": "constant"
+    },
+    "numerics": {
+        "display_dp_coil_m": 0.0003,
+        "display_dp_cooling_m": 0.0003,
+        "dp_m": 0.003,
+        "prepare_bodies": [
+            "glass",
+            "rotor",
+            "wall",
+            "coil",
+            "cooling_pipes"
+        ],
+        "relax_steps": 500,
+        "relax_vtp_every": 100
+    },
+    "project_name": "机械搅拌算例01",
+    "purpose": "client_demo",
+    "run": {
+        "backend": "nvidia_sycl_gpu",
+        "end_time_s": 0.001,
+        "hydro_settle_s": 0,
+        "output_interval_s": 0.001,
+        "profile": "f0_isothermal_elastic_fsi"
+    },
+    "schema_version": "ophelie-case-2026-11-21",
+    "stirring": {
+        "clamp_top_band_m": 0,
+        "enabled": true,
+        "mechanics_mode": "elastic_driven",
+        "omega_ramp_s": 0.05,
+        "paddle_lowest_height_m": 0.18,
+        "rpm": 10,
+        "rpm_status": "confirmed"
+    },
+    "thermal": {
+        "boundary_mode": "french_natural",
+        "emissivity": 0,
+        "h_bottom_W_m2K": 0,
+        "h_free_W_m2K": 0,
+        "h_side_W_m2K": 0,
+        "t_cool_K": 201,
+        "t_initial_k": 300,
+        "t_initial_status": "provisional"
     }
-  },
-  "geometry": {
-    "melt_height_m": 0.180
-  },
-  "material": {
-    "material_id": "french_table1_sigma16_borrowed",
-    "mu_preset": "frozen_at_reference_T",
-    "mu_Pa_s_at_ref": 14.53201199,
-    "mu_freeze_T_K": 1273.15,
-    "sigma_S_per_m_at_ref": 16,
-    "rho_kg_m3": 2700,
-    "paddle_material": "stainless_304_dev_room_temp",
-    "notes": "elastic_driven required; rigid animation forbidden"
-  },
-  "thermal": {
-    "t_initial_k": 1273.15,
-    "t_initial_status": "provisional"
-  },
-  "heating": {
-    "mode": "none",
-    "generator_input_power_W": 30000,
-    "coil_current_A": 0,
-    "current_status": "unknown",
-    "note": "default F0 isothermal; F1 prescribed heat is NOT EM"
-  },
-  "numerics": {
-    "dp_m": 0.005
-  },
-  "run": {
-    "profile": "f0_isothermal_elastic_fsi",
-    "end_time_s": 0.05,
-    "backend": "nvidia_sycl_gpu"
-  },
-  "acceptance_scope": {
-    "allows": ["elastic_driven short-window F0", "optional F1 prescribed heat replay"],
-    "forbids": [
-      "label E2 short window as full 2pi revolution",
-      "label F1 prescribed heat as solved EM",
-      "claim 1400C quantitative PASS"
-    ]
-  }
 }

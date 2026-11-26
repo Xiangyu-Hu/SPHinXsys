@@ -1,0 +1,11 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+  <qresource prefix="/icons">
+    <file>ophelie_icon.png</file>
+    <file>ophelie_icon_256.png</file>
+    <file>ophelie_icon_128.png</file>
+    <file>ophelie_icon_64.png</file>
+    <file>ophelie_icon_48.png</file>
+    <file>ophelie_icon_32.png</file>
+  </qresource>
+</RCC>
