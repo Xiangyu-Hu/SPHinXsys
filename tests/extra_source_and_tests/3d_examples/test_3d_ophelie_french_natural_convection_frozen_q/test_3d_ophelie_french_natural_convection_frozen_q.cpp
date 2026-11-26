@@ -10,6 +10,7 @@
 #include "electromagnetic_ophelie_boussinesq.h"
 #include "electromagnetic_ophelie_client_case_params.h"
 #include "electromagnetic_ophelie_client_geometry.h"
+#include "electromagnetic_ophelie_doc245_material_dataset.h"
 #include "electromagnetic_ophelie_french_literature.h"
 #include "electromagnetic_ophelie_french_literature_parameters.h"
 #include "electromagnetic_ophelie_french_material_laws.h"
@@ -30,6 +31,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -259,6 +261,285 @@ inline bool hostLoadDoc224RzTemperatureGrid(const std::string &csv_path, Doc224R
  * `legacy_demean` restores Doc224 ABSOLUTE_T_SHIFTED_LEGACY (shifts Temperature); forbidden on
  * acceptance mainline.
  */
+/**
+ * Doc247: axisymmetric Q(r,z) shape CSV for prescribed Fig6 (or any) heat.
+ * Columns: r_m,z_m,Q_norm|Q_Wpm3|Q_shape (Q may be 0). Runtime scales ∫Q dV → prescribed power.
+ */
+struct Doc247RzQGrid
+{
+    std::vector<double> r_axis;
+    std::vector<double> z_axis;
+    std::vector<double> Q;
+    double Q_min = 0;
+    double Q_max = 0;
+    size_t n_nodes = 0;
+    bool ok = false;
+    bool looks_normalized_unit_box = false;
+
+    size_t nr() const { return r_axis.size(); }
+    size_t nz() const { return z_axis.size(); }
+    double at(size_t ir, size_t iz) const { return Q[ir + nr() * iz]; }
+
+    double sample(double r, double z) const
+    {
+        if (!ok || nr() < 2 || nz() < 2)
+            return Q.empty() ? 0.0 : Q.front();
+        r = std::max(r_axis.front(), std::min(r_axis.back(), r));
+        z = std::max(z_axis.front(), std::min(z_axis.back(), z));
+        auto upper = [](const std::vector<double> &ax, double v) {
+            return static_cast<size_t>(
+                std::max<std::ptrdiff_t>(1, std::lower_bound(ax.begin(), ax.end(), v) - ax.begin()));
+        };
+        const size_t ir1 = std::min(upper(r_axis, r), nr() - 1);
+        const size_t iz1 = std::min(upper(z_axis, z), nz() - 1);
+        const size_t ir0 = ir1 - 1;
+        const size_t iz0 = iz1 - 1;
+        const double r0 = r_axis[ir0], r1 = r_axis[ir1];
+        const double z0 = z_axis[iz0], z1 = z_axis[iz1];
+        const double tr = (r1 > r0) ? (r - r0) / (r1 - r0) : 0.0;
+        const double tz = (z1 > z0) ? (z - z0) / (z1 - z0) : 0.0;
+        const double q00 = at(ir0, iz0), q10 = at(ir1, iz0), q01 = at(ir0, iz1), q11 = at(ir1, iz1);
+        return (1.0 - tr) * (1.0 - tz) * q00 + tr * (1.0 - tz) * q10 + (1.0 - tr) * tz * q01 + tr * tz * q11;
+    }
+};
+
+inline bool hostLoadDoc247RzQGrid(const std::string &csv_path, Doc247RzQGrid &grid, std::string &err)
+{
+    grid = Doc247RzQGrid{};
+    std::ifstream in(csv_path);
+    if (!in)
+    {
+        err = "cannot open init-Q-rz-csv";
+        return false;
+    }
+    std::string line;
+    if (!std::getline(in, line))
+    {
+        err = "empty init-Q-rz-csv";
+        return false;
+    }
+    auto strip = [](std::string s) {
+        while (!s.empty() && (s.back() == '\r' || s.back() == ' ' || s.back() == '\t'))
+            s.pop_back();
+        size_t i = 0;
+        while (i < s.size() && (s[i] == ' ' || s[i] == '\t'))
+            ++i;
+        return s.substr(i);
+    };
+    auto lower = [&](std::string s) {
+        s = strip(s);
+        for (char &c : s)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    };
+    std::vector<std::string> hdr;
+    {
+        std::stringstream ss(line);
+        std::string cell;
+        while (std::getline(ss, cell, ','))
+            hdr.push_back(lower(cell));
+    }
+    int i_r = -1, i_z = -1, i_Q = -1;
+    // Prefer physical r_m/z_m over normalized aliases (do not let later r_over_R overwrite).
+    auto pick_r = [](const std::string &h) -> int {
+        if (h == "r_m" || h == "r")
+            return 2;
+        if (h == "r_over_r" || h == "x_unit")
+            return 1;
+        return 0;
+    };
+    auto pick_z = [](const std::string &h) -> int {
+        if (h == "z_m" || h == "z")
+            return 2;
+        if (h == "z_over_h" || h == "z_or_y_unit")
+            return 1;
+        return 0;
+    };
+    int pri_r = 0, pri_z = 0;
+    for (int i = 0; i < static_cast<int>(hdr.size()); ++i)
+    {
+        const std::string &h = hdr[static_cast<size_t>(i)];
+        const int pr = pick_r(h);
+        if (pr > pri_r)
+        {
+            pri_r = pr;
+            i_r = i;
+        }
+        const int pz = pick_z(h);
+        if (pz > pri_z)
+        {
+            pri_z = pz;
+            i_z = i;
+        }
+        if (i_Q < 0 && (h == "q_norm" || h == "q_wpm3" || h == "q_shape" || h == "q" ||
+                        h == "value_normalized" || h == "value"))
+            i_Q = i;
+    }
+    if (i_r < 0 || i_z < 0 || i_Q < 0)
+    {
+        err = "init-Q-rz-csv needs r_m,z_m,Q_norm (or Q_Wpm3 / value_normalized)";
+        return false;
+    }
+    std::vector<double> rs, zs, Qs;
+    while (std::getline(in, line))
+    {
+        if (line.empty())
+            continue;
+        std::stringstream ss(line);
+        std::vector<std::string> cells;
+        std::string cell;
+        while (std::getline(ss, cell, ','))
+            cells.push_back(strip(cell));
+        if (static_cast<int>(cells.size()) <= std::max(i_r, std::max(i_z, i_Q)))
+            continue;
+        const double r = std::atof(cells[static_cast<size_t>(i_r)].c_str());
+        const double z = std::atof(cells[static_cast<size_t>(i_z)].c_str());
+        const double Qv = std::atof(cells[static_cast<size_t>(i_Q)].c_str());
+        if (!(std::isfinite(r) && std::isfinite(z) && std::isfinite(Qv)) || r < 0.0 || Qv < 0.0)
+        {
+            err = "non-finite/negative Q or bad r in init-Q-rz-csv";
+            return false;
+        }
+        rs.push_back(r);
+        zs.push_back(z);
+        Qs.push_back(Qv);
+    }
+    if (rs.empty())
+    {
+        err = "no usable rows in init-Q-rz-csv";
+        return false;
+    }
+    auto uniq_sorted = [](std::vector<double> v) {
+        std::sort(v.begin(), v.end());
+        v.erase(std::unique(v.begin(), v.end(),
+                            [](double a, double b) { return std::fabs(a - b) < 1e-12; }),
+                v.end());
+        return v;
+    };
+    grid.r_axis = uniq_sorted(rs);
+    grid.z_axis = uniq_sorted(zs);
+    if (grid.nr() < 2 || grid.nz() < 2 || grid.nr() * grid.nz() != rs.size())
+    {
+        err = "init-Q-rz-csv is not a complete regular r-z grid";
+        return false;
+    }
+    grid.Q.assign(grid.nr() * grid.nz(), std::numeric_limits<double>::quiet_NaN());
+    grid.Q_min = Qs.front();
+    grid.Q_max = Qs.front();
+    for (size_t k = 0; k < rs.size(); ++k)
+    {
+        const auto ir = static_cast<size_t>(
+            std::lower_bound(grid.r_axis.begin(), grid.r_axis.end(), rs[k]) - grid.r_axis.begin());
+        const auto iz = static_cast<size_t>(
+            std::lower_bound(grid.z_axis.begin(), grid.z_axis.end(), zs[k]) - grid.z_axis.begin());
+        if (ir >= grid.nr() || iz >= grid.nz() || std::fabs(grid.r_axis[ir] - rs[k]) > 1e-12 ||
+            std::fabs(grid.z_axis[iz] - zs[k]) > 1e-12)
+        {
+            err = "init-Q-rz-csv grid axis mismatch";
+            return false;
+        }
+        grid.Q[ir + grid.nr() * iz] = Qs[k];
+        grid.Q_min = std::min(grid.Q_min, Qs[k]);
+        grid.Q_max = std::max(grid.Q_max, Qs[k]);
+    }
+    for (double v : grid.Q)
+    {
+        if (!std::isfinite(v))
+        {
+            err = "init-Q-rz-csv missing grid node";
+            return false;
+        }
+    }
+    grid.n_nodes = rs.size();
+    // Unit-box only if both axes span ~[0,1]. Physical seeds with R=0.25 m must NOT match
+    // (r_max<=1 alone is a false positive for French NC).
+    grid.looks_normalized_unit_box =
+        grid.r_axis.front() >= -1e-12 && grid.z_axis.front() >= -1e-12 && grid.r_axis.back() > 0.95 &&
+        grid.r_axis.back() <= 1.0 + 1e-6 && grid.z_axis.back() > 0.95 && grid.z_axis.back() <= 1.0 + 1e-6;
+    grid.ok = true;
+    return true;
+}
+
+/**
+ * Doc247: blend live EM particle Q with Fig6 (or any) rz shape; rescale ∫Q dV → P_target.
+ * Returns realized power after correction. ASSUMED engineering mix — not literature PASS.
+ */
+inline Real hostBlendEmQWithFig6Shape(BaseParticles &particles, const std::string &q_field,
+                                      const Doc247RzQGrid &shape, const Vecd &center, Real glass_radius,
+                                      Real glass_half_height, Real P_target, Real blend_fig6, bool verbose)
+{
+    const Real b = std::max(Real(0), std::min(Real(1), blend_fig6));
+    syncVariableToHost<Vecd>(particles, "Position");
+    syncVariableToHost<Real>(particles, "VolumetricMeasure");
+    syncVariableToHost<Real>(particles, q_field);
+    Vecd *pos = particles.getVariableDataByName<Vecd>("Position");
+    Real *vol = particles.getVariableDataByName<Real>("VolumetricMeasure");
+    Real *q = particles.getVariableDataByName<Real>(q_field);
+    const size_t n = particles.TotalRealParticles();
+    const Real R = std::max(glass_radius, TinyReal);
+    const Real H = std::max(Real(2) * glass_half_height, TinyReal);
+    const Real z_bottom = center[2] - glass_half_height;
+    const bool unit = shape.looks_normalized_unit_box;
+
+    StdVec<Real> q_fig(n, Real(0));
+    Real P_em = Real(0);
+    Real P_fig_raw = Real(0);
+    for (size_t i = 0; i < n; ++i)
+    {
+        P_em += q[i] * vol[i];
+        const double dx = static_cast<double>(pos[i][0] - center[0]);
+        const double dy = static_cast<double>(pos[i][1] - center[1]);
+        const double r = std::sqrt(dx * dx + dy * dy);
+        const double z = static_cast<double>(pos[i][2]);
+        double q_raw = 0.0;
+        if (unit)
+        {
+            const double rn = std::max(0.0, std::min(1.0, r / static_cast<double>(R)));
+            const double zn =
+                std::max(0.0, std::min(1.0, (z - static_cast<double>(z_bottom)) / static_cast<double>(H)));
+            q_raw = shape.sample(rn, zn);
+        }
+        else
+        {
+            q_raw = shape.sample(r, z);
+        }
+        q_fig[i] = static_cast<Real>(q_raw);
+        P_fig_raw += q_fig[i] * vol[i];
+    }
+    const Real scale_em = (P_em > TinyReal && P_target > TinyReal) ? (P_target / P_em) : Real(0);
+    const Real scale_fig = (P_fig_raw > TinyReal && P_target > TinyReal) ? (P_target / P_fig_raw) : Real(0);
+    Real P_mix = Real(0);
+    for (size_t i = 0; i < n; ++i)
+    {
+        q[i] = (Real(1) - b) * (q[i] * scale_em) + b * (q_fig[i] * scale_fig);
+        P_mix += q[i] * vol[i];
+    }
+    const Real scale_out = (P_mix > TinyReal && P_target > TinyReal) ? (P_target / P_mix) : Real(0);
+    Real P_out = Real(0);
+    Real q_max = Real(0);
+    for (size_t i = 0; i < n; ++i)
+    {
+        q[i] *= scale_out;
+        P_out += q[i] * vol[i];
+        q_max = std::max(q_max, q[i]);
+    }
+    syncVariableToDevice<Real>(particles, q_field);
+    if (verbose)
+    {
+        std::cout << "[ophelie][doc247][Fig6Q-correct] blend_fig6=" << b << " unit_box=" << (unit ? 1 : 0)
+                  << " P_em=" << P_em << " P_fig_raw=" << P_fig_raw << " P_out=" << P_out << " Q_max=" << q_max
+                  << "\n";
+    }
+    return P_out;
+}
+
+inline bool hostFig6QCorrectDue(int update_count_after, int every)
+{
+    if (every <= 1)
+        return true;
+    return update_count_after > 0 && (update_count_after % every) == 0;
+}
+
 inline void hostApplyDoc224RzTemperatureGrid(BaseParticles &particles, const Vecd &center, Real t_thermal_ref,
                                              const Doc224RzTemperatureGrid &grid, bool legacy_demean, bool quiet)
 {
@@ -375,7 +656,23 @@ struct LocalCli
     Real gravity_g = 9.81;
     Real wall_thickness_factor = 4.0; // still-water / stirring dummy-wall width; 2 dp leaks through the floor
     Real wall_rim_height = -1.0;   // <0 -> 6*dp splash guard above the melt (still open top)
-    Real hydro_settle_time = 0.15; // gravity-only settle before Q / Boussinesq
+    Real hydro_settle_time = 0.15; // gravity-only settle before Q / Boussinesq (max physical time)
+    /**
+     * Doc245: physics-based settle exit (GUI hangs when acoustic dt collapses under pure time gate).
+     * Exit early when U_max < u_quiet for quiet_steps consecutive advection steps after min_time.
+     * u_quiet<=0 disables quiet exit (pure --hydro-settle-time). After exit, velocity is still zeroed.
+     */
+    Real hydro_settle_u_quiet = 5.0e-3;
+    size_t hydro_settle_quiet_steps = 20;
+    Real hydro_settle_min_time = 0.01;
+    /** Hard cap on advection steps during settle (0 = disabled). Guards infinite tiny-dt loops. */
+    size_t hydro_settle_max_adv_steps = 100000;
+    /**
+     * If acoustic_dt < floor for collapse_steps consecutive acoustic calls, end settle with WARNING.
+     * floor<=0 → auto 1e-3 * nominal dt_ac after hydro setup.
+     */
+    Real hydro_settle_dt_floor = 0.0;
+    size_t hydro_settle_dt_collapse_steps = 50;
     Real escaped_frac_max = 0.01;
     Real state_record_interval = 0.0; // 0 -> no VTP
     /** Start time-averaged meridional (r,z) sampling after this physical time (post-settle clock). */
@@ -415,9 +712,25 @@ struct LocalCli
      * Doc231/232: development prescribed absorbed power (uniform volumetric Q).
      * Mode is armed only when --prescribed-heat-power= appears (Doc232 H), not by P>0 alone.
      * Skips EM; not generator 30 kW; not confirmed experiment Q.
+     * Doc247: with --init-Q-rz-csv=, same mode uses Fig6 (or any) spatial Q shape scaled to P.
      */
     bool prescribed_heat_mode = false;
     Real prescribed_heat_power_w = Real(0);
+    /**
+     * Doc247 ASSUMED Q shape CSV (r_m,z_m,Q_norm).
+     * - With --prescribed-heat-power= / auto-arm: replace EM (EM NOT_RUN).
+     * - With --fig6-q-correct: live EM then blend toward this shape (EM RUN).
+     */
+    std::string init_Q_rz_csv;
+    /**
+     * Doc247: after each (or every N) EM solve, blend particle Q toward Fig6 shape, rescale to
+     * target absorbed power. Not pure prescribed-Q; ASSUMED engineering correction.
+     */
+    bool fig6_q_correct = false;
+    /** Weight of Fig6 shape in [0,1]; 0=pure EM, 1=pure Fig6 after EM. Formal default 0.8. */
+    Real fig6_q_correct_blend = Real(0.8);
+    /** Apply correction every N EM updates (1=every update; 2=every other). Default 1. */
+    int fig6_q_correct_every = 1;
     /** Explicit CLI sightings for order-independent conflict checks (Doc232 H). */
     bool zero_q_flag_seen = false;
     bool target_power_flag_seen = false;
@@ -705,6 +1018,14 @@ struct LocalCli
     bool doc224_ablate_acoustic_freeslip = false;
     bool doc224_ablate_acoustic_freeslip_user_set = false;
     /**
+     * Doc224 U_max blowup gate override (m/s). <0 → auto:
+     *   zero-q / prescribed-heat → 0.05·c0 (Doc230 soft);
+     *   heated French NC → absolute 0.05 (legacy red-line).
+     * Client long demos pass an explicit value (e.g. 50) so early acoustic
+     * spikes do not abort before useful flow time; non-finite U/T still aborts.
+     */
+    Real doc224_u_blowup_gate = Real(-1);
+    /**
      * Doc223 E2: after paper-top settle+arm, impose uniform tangential U=(U0,0,0),
      * measure wall-only ViscousForce in lid-core vs side/bot; OpenCup (slip) vs
      * ClosedCrucible (no-slip lid) contrast. Snapshot/restore; early return.
@@ -833,6 +1154,22 @@ struct LocalCli
      * no Robin/radiation/diffusion, no fluid keep (thermal-only time advance).
      */
     bool doc232_adiabatic_heat = false;
+    /**
+     * Desktop / client thermal wall BC (orthogonal to Doc232 C gate).
+     *   french-natural | adiabatic | isothermal-wall
+     * Optional --h-side=/--h-bottom=/--h-free=/--emissivity=/--t-cool= for french-natural.
+     */
+    std::string thermal_bc_mode = "french-natural";
+    bool thermal_h_side_set = false;
+    bool thermal_h_bottom_set = false;
+    bool thermal_h_free_set = false;
+    bool thermal_emissivity_set = false;
+    bool thermal_t_cool_set = false;
+    Real thermal_h_side = Real(300);
+    Real thermal_h_bottom = Real(35);
+    Real thermal_h_free = Real(20);
+    Real thermal_emissivity = Real(0.8);
+    Real thermal_t_cool = Real(300);
     /** Doc232 D: face-by-face boundary audit on production BC operator; exit after. */
     bool doc232_boundary_face_audit = false;
     bool doc232_boundary_face_audit_exit = false;
@@ -884,8 +1221,31 @@ struct LocalCli
     bool client_nc_geometry = false;
     /** Doc230: install client development materials (frozen μ @ 1000°C, σ16 borrowed). */
     bool client_nc_material = false;
-    /** Optional override when --client-nc-geometry; NaN => development 0.180 m. */
+    /** Optional override when --client-nc-geometry; NaN => development 0.230 m. */
     Real client_melt_height_m = std::numeric_limits<Real>::quiet_NaN();
+    /**
+     * Optional coil filament band as fraction of melt height (with --client-nc-geometry).
+     * NaN => adapt default [0.15, 0.92]. Upper-localized e.g. 0.55,0.95 toward Fig.6 Q tongue.
+     */
+    Real client_coil_z_lo_frac = std::numeric_limits<Real>::quiet_NaN();
+    Real client_coil_z_hi_frac = std::numeric_limits<Real>::quiet_NaN();
+    /**
+     * Doc245: independent μ/k/cp dataset switch (does not change ρ/β/σ/power/geometry).
+     * LEGACY_APPROX_TABLE | JAC_THESIS_RAW_BORROWED | JAC_THESIS_SHAPE_CEP_ANCHORED
+     * Empty = leave whatever literature currently holds (usually CES Fig.2 via french default).
+     */
+    std::string material_dataset;
+    /** Solver tables dir for JAC_THESIS_* (same CSVs as Doc239). */
+    std::string material_tables_dir = "docs/ophelie/reference/doc239_runs/solver_tables";
+    /** Directory for material_effective.json / material_probe.csv / curve compare (optional). */
+    std::string material_evidence_dir;
+    /**
+     * Doc246 Q1_UPPER: after EM→fluid Q sample, apply
+     *   Q_ctrl = C * Q_EM * exp[kappa*(z/H−0.5)]
+     * with C from volume integral so ΣQ_ctrl V = target absorbed power.
+     * kappa<=0 disables (default). Diagnostic only — not paper EM source.
+     */
+    Real doc246_q_upper_kappa = Real(0);
     FrenchLiteratureParameters literature = makeFrenchNaturalLiteratureParameters();
     FrenchSkullResistanceParams skull;
     FrenchFreeCrustParams free_crust;
@@ -908,10 +1268,34 @@ inline int applyLocalCli(int ac, char *av[], OphelieFrenchReducedCaseParams &fre
         {
             cli.client_nc_material = true;
         }
+        else if (std::strncmp(av[i], "--material-dataset=", 19) == 0)
+        {
+            cli.material_dataset = std::string(av[i] + 19);
+        }
+        else if (std::strncmp(av[i], "--material-tables-dir=", 22) == 0)
+        {
+            cli.material_tables_dir = std::string(av[i] + 22);
+        }
+        else if (std::strncmp(av[i], "--material-evidence-dir=", 24) == 0)
+        {
+            cli.material_evidence_dir = std::string(av[i] + 24);
+        }
+        else if (std::strncmp(av[i], "--doc246-q-upper-kappa=", 23) == 0)
+        {
+            cli.doc246_q_upper_kappa = static_cast<Real>(std::atof(av[i] + 23));
+        }
         else if (std::strncmp(av[i], "--melt-height=", 14) == 0)
         {
             // Consumed with --client-nc-geometry (same knob as client relax).
             cli.client_melt_height_m = static_cast<Real>(std::atof(av[i] + 14));
+        }
+        else if (std::strncmp(av[i], "--client-nc-coil-z-frac-lo=", 27) == 0)
+        {
+            cli.client_coil_z_lo_frac = static_cast<Real>(std::atof(av[i] + 27));
+        }
+        else if (std::strncmp(av[i], "--client-nc-coil-z-frac-hi=", 27) == 0)
+        {
+            cli.client_coil_z_hi_frac = static_cast<Real>(std::atof(av[i] + 27));
         }
         else if (std::strncmp(av[i], "--end-time=", 11) == 0)
         {
@@ -1020,6 +1404,30 @@ inline int applyLocalCli(int ac, char *av[], OphelieFrenchReducedCaseParams &fre
         {
             cli.hydro_settle_time = static_cast<Real>(std::atof(av[i] + 20));
         }
+        else if (std::strncmp(av[i], "--hydro-settle-u-quiet=", 23) == 0)
+        {
+            cli.hydro_settle_u_quiet = static_cast<Real>(std::atof(av[i] + 23));
+        }
+        else if (std::strncmp(av[i], "--hydro-settle-quiet-steps=", 27) == 0)
+        {
+            cli.hydro_settle_quiet_steps = static_cast<size_t>(std::strtoull(av[i] + 27, nullptr, 10));
+        }
+        else if (std::strncmp(av[i], "--hydro-settle-min-time=", 24) == 0)
+        {
+            cli.hydro_settle_min_time = static_cast<Real>(std::atof(av[i] + 24));
+        }
+        else if (std::strncmp(av[i], "--hydro-settle-max-adv-steps=", 29) == 0)
+        {
+            cli.hydro_settle_max_adv_steps = static_cast<size_t>(std::strtoull(av[i] + 29, nullptr, 10));
+        }
+        else if (std::strncmp(av[i], "--hydro-settle-dt-floor=", 24) == 0)
+        {
+            cli.hydro_settle_dt_floor = static_cast<Real>(std::atof(av[i] + 24));
+        }
+        else if (std::strncmp(av[i], "--hydro-settle-dt-collapse-steps=", 33) == 0)
+        {
+            cli.hydro_settle_dt_collapse_steps = static_cast<size_t>(std::strtoull(av[i] + 33, nullptr, 10));
+        }
         else if (std::strncmp(av[i], "--escaped-frac-max=", 19) == 0)
         {
             cli.escaped_frac_max = static_cast<Real>(std::atof(av[i] + 19));
@@ -1043,6 +1451,24 @@ inline int applyLocalCli(int ac, char *av[], OphelieFrenchReducedCaseParams &fre
         else if (std::strncmp(av[i], "--init-T-rz-csv=", 16) == 0)
         {
             cli.init_T_rz_csv = std::string(av[i] + 16);
+        }
+        else if (std::strncmp(av[i], "--init-Q-rz-csv=", 16) == 0)
+        {
+            cli.init_Q_rz_csv = std::string(av[i] + 16);
+        }
+        else if (std::strcmp(av[i], "--fig6-q-correct") == 0)
+        {
+            cli.fig6_q_correct = true;
+        }
+        else if (std::strncmp(av[i], "--fig6-q-correct-blend=", 23) == 0)
+        {
+            cli.fig6_q_correct = true;
+            cli.fig6_q_correct_blend = static_cast<Real>(std::atof(av[i] + 23));
+        }
+        else if (std::strncmp(av[i], "--fig6-q-correct-every=", 23) == 0)
+        {
+            cli.fig6_q_correct = true;
+            cli.fig6_q_correct_every = std::atoi(av[i] + 23);
         }
         else if (std::strcmp(av[i], "--init-T-rz-demean") == 0)
         {
@@ -1310,6 +1736,15 @@ inline int applyLocalCli(int ac, char *av[], OphelieFrenchReducedCaseParams &fre
             // Legacy Doc223 P2: tag AcousticWallFreeSlip (known lid penetration under F2).
             cli.doc224_ablate_acoustic_freeslip = false;
             cli.doc224_ablate_acoustic_freeslip_user_set = true;
+        }
+        else if (std::strncmp(av[i], "--doc224-u-blowup-gate=", 23) == 0)
+        {
+            char *end = nullptr;
+            const double parsed = std::strtod(av[i] + 23, &end);
+            if (end != av[i] + 23 && std::isfinite(parsed) && parsed > 0.0)
+            {
+                cli.doc224_u_blowup_gate = static_cast<Real>(parsed);
+            }
         }
         else if (std::strcmp(av[i], "--doc223-e2-lid-slip-probe") == 0)
         {
@@ -1668,6 +2103,35 @@ inline int applyLocalCli(int ac, char *av[], OphelieFrenchReducedCaseParams &fre
         {
             cli.doc232_adiabatic_heat = true;
         }
+        else if (std::strncmp(av[i], "--thermal-bc=", 13) == 0)
+        {
+            cli.thermal_bc_mode = std::string(av[i] + 13);
+        }
+        else if (std::strncmp(av[i], "--h-side=", 9) == 0)
+        {
+            cli.thermal_h_side_set = true;
+            cli.thermal_h_side = static_cast<Real>(std::atof(av[i] + 9));
+        }
+        else if (std::strncmp(av[i], "--h-bottom=", 11) == 0)
+        {
+            cli.thermal_h_bottom_set = true;
+            cli.thermal_h_bottom = static_cast<Real>(std::atof(av[i] + 11));
+        }
+        else if (std::strncmp(av[i], "--h-free=", 9) == 0)
+        {
+            cli.thermal_h_free_set = true;
+            cli.thermal_h_free = static_cast<Real>(std::atof(av[i] + 9));
+        }
+        else if (std::strncmp(av[i], "--emissivity=", 13) == 0)
+        {
+            cli.thermal_emissivity_set = true;
+            cli.thermal_emissivity = static_cast<Real>(std::atof(av[i] + 13));
+        }
+        else if (std::strncmp(av[i], "--t-cool=", 9) == 0)
+        {
+            cli.thermal_t_cool_set = true;
+            cli.thermal_t_cool = static_cast<Real>(std::atof(av[i] + 9));
+        }
         else if (std::strcmp(av[i], "--doc232-boundary-face-audit") == 0)
         {
             cli.doc232_boundary_face_audit = true;
@@ -1964,6 +2428,47 @@ inline int applyLocalCli(int ac, char *av[], OphelieFrenchReducedCaseParams &fre
     {
         cli.reload_dir = resolveDefaultFrenchReloadFolder(cli.client_nc_geometry);
     }
+    // Doc247: --init-Q-rz-csv alone (no --fig6-q-correct) arms prescribed-heat at 50 kW.
+    if (!cli.init_Q_rz_csv.empty() && !cli.prescribed_heat_mode && !cli.fig6_q_correct)
+    {
+        cli.prescribed_heat_mode = true;
+        cli.prescribed_heat_power_w = Real(50000);
+        std::cout << "[ophelie][doc247][Fig6Q] auto-armed --prescribed-heat-power=50000 with --init-Q-rz-csv "
+                     "(ASSUMED; EM NOT_RUN). Use --fig6-q-correct for live EM+blend instead.\n";
+    }
+    if (cli.fig6_q_correct)
+    {
+        if (cli.init_Q_rz_csv.empty())
+        {
+            std::cerr << "[ophelie][doc247][Fig6Q-correct] FATAL: --fig6-q-correct requires --init-Q-rz-csv=\n";
+            return 2;
+        }
+        if (cli.prescribed_heat_mode)
+        {
+            std::cerr << "[ophelie][doc247][Fig6Q-correct] FATAL: conflicts with --prescribed-heat-power "
+                         "(use live EM path)\n";
+            return 2;
+        }
+        if (!(cli.fig6_q_correct_blend >= Real(0) && cli.fig6_q_correct_blend <= Real(1)))
+        {
+            std::cerr << "[ophelie][doc247][Fig6Q-correct] FATAL: --fig6-q-correct-blend must be in [0,1]\n";
+            return 2;
+        }
+        if (cli.fig6_q_correct_every < 1)
+            cli.fig6_q_correct_every = 1;
+        // Prefer periodic coupling so EM→correct→EM cycles exist.
+        if (cli.literature.coupling == ThermoEMCouplingMode::Off)
+        {
+            cli.literature.coupling = ThermoEMCouplingMode::Periodic;
+            if (!(cli.literature.em_update_interval_s > TinyReal))
+                cli.literature.em_update_interval_s = Real(0.5);
+            std::cout << "[ophelie][doc247][Fig6Q-correct] auto-enabled thermo-em-coupling=periodic interval="
+                      << cli.literature.em_update_interval_s << " s\n";
+        }
+        std::cout << "[ophelie][doc247][Fig6Q-correct] ENABLED blend=" << cli.fig6_q_correct_blend
+                  << " every=" << cli.fig6_q_correct_every << " csv=" << cli.init_Q_rz_csv
+                  << " (ASSUMED EM+Fig6 mix; NOT literature PASS)\n";
+    }
     // Doc232 H: prescribed-heat mode is armed by flag presence (incl. P=0); conflicts order-independent.
     if (cli.prescribed_heat_mode)
     {
@@ -1990,10 +2495,26 @@ inline int applyLocalCli(int ac, char *av[], OphelieFrenchReducedCaseParams &fre
         cli.literature.enable_thermal_diffusion = true;
         cli.literature.target_glass_absorbed_power_w = cli.prescribed_heat_power_w;
         cli.target_power_w = cli.prescribed_heat_power_w;
-        std::cout << "[ophelie][doc232][H] heat_source_mode=prescribed_uniform_volumetric"
-                  << " P_abs=" << cli.prescribed_heat_power_w
-                  << " W em_status=NOT_RUN (NOT generator "
-                  << cli.literature.generator_power_w << " W; development absorbed power)\n";
+        if (!cli.init_Q_rz_csv.empty())
+        {
+            std::cout << "[ophelie][doc247][Fig6Q] heat_source_mode=prescribed_fig6_shape_rz"
+                      << " P_abs=" << cli.prescribed_heat_power_w
+                      << " W csv=" << cli.init_Q_rz_csv
+                      << " em_status=NOT_RUN (ASSUMED literature Q shape; NOT live EM)\n";
+        }
+        else
+        {
+            std::cout << "[ophelie][doc232][H] heat_source_mode=prescribed_uniform_volumetric"
+                      << " P_abs=" << cli.prescribed_heat_power_w
+                      << " W em_status=NOT_RUN (NOT generator "
+                      << cli.literature.generator_power_w << " W; development absorbed power)\n";
+        }
+    }
+    else if (!cli.init_Q_rz_csv.empty() && !cli.fig6_q_correct)
+    {
+        std::cerr << "[ophelie][doc247][Fig6Q] FATAL: --init-Q-rz-csv requires prescribed-heat path "
+                     "(or --fig6-q-correct for live EM+blend)\n";
+        return 2;
     }
     if (cli.doc232_adiabatic_heat)
     {
@@ -4663,6 +5184,66 @@ inline void hostSampleEulerQOntoParticles(BaseParticles &particles, const rh200:
     syncVariableToDevice<Real>(particles, "JouleHeat");
 }
 
+/**
+ * Doc246 Q1_UPPER diagnostic: keep raw EM Q in JouleHeatEM; write controlled Q to JouleHeat.
+ * z measured from glass bottom; H = melt height. Does not modify EM solver.
+ */
+inline void applyDoc246QUpperControlled(BaseParticles &particles, Real kappa, Real glass_bottom_z, Real melt_h,
+                                        Real target_power_w, bool verbose = true)
+{
+    if (!(kappa > TinyReal) || !(melt_h > TinyReal) || !(target_power_w > TinyReal))
+        return;
+    syncVariableToHost<Vecd>(particles, "Position");
+    syncVariableToHost<Real>(particles, "VolumetricMeasure");
+    syncVariableToHost<Real>(particles, "JouleHeat");
+    syncVariableToHost<Real>(particles, "JouleHeatEM");
+    Vecd *pos = particles.getVariableDataByName<Vecd>("Position");
+    Real *vol = particles.getVariableDataByName<Real>("VolumetricMeasure");
+    Real *q = particles.getVariableDataByName<Real>("JouleHeat");
+    Real *q_em = particles.getVariableDataByName<Real>("JouleHeatEM");
+    const size_t n = particles.TotalRealParticles();
+    Real p_em = Real(0), mom_z_em = Real(0), p_w = Real(0), p_upper_em = Real(0);
+    const Real z_mid = glass_bottom_z + Real(0.5) * melt_h;
+    for (size_t i = 0; i < n; ++i)
+    {
+        q_em[i] = q[i];
+        const Real z = pos[i][2];
+        const Real zi = (z - glass_bottom_z) / melt_h; // 0 at bottom, 1 at top
+        const Real w = std::exp(kappa * (zi - Real(0.5)));
+        p_em += q_em[i] * vol[i];
+        mom_z_em += q_em[i] * vol[i] * z;
+        p_w += q_em[i] * w * vol[i];
+        if (z >= z_mid)
+            p_upper_em += q_em[i] * vol[i];
+    }
+    const Real C = (p_w > TinyReal) ? (target_power_w / p_w) : Real(0);
+    Real p_ctrl = Real(0), mom_z_ctrl = Real(0), p_upper_ctrl = Real(0);
+    for (size_t i = 0; i < n; ++i)
+    {
+        const Real z = pos[i][2];
+        const Real zi = (z - glass_bottom_z) / melt_h;
+        const Real w = std::exp(kappa * (zi - Real(0.5)));
+        q[i] = C * q_em[i] * w;
+        p_ctrl += q[i] * vol[i];
+        mom_z_ctrl += q[i] * vol[i] * z;
+        if (z >= z_mid)
+            p_upper_ctrl += q[i] * vol[i];
+    }
+    syncVariableToDevice<Real>(particles, "JouleHeat");
+    syncVariableToDevice<Real>(particles, "JouleHeatEM");
+    if (verbose)
+    {
+        const Real zq_em = (p_em > TinyReal) ? mom_z_em / p_em : Real(0);
+        const Real zq_c = (p_ctrl > TinyReal) ? mom_z_ctrl / p_ctrl : Real(0);
+        std::cout << "[ophelie][doc246][Q1_UPPER] kappa=" << kappa << " C=" << C
+                  << " P_EM=" << p_em << " P_ctrl=" << p_ctrl << " target=" << target_power_w
+                  << " zQ_EM=" << zq_em << " zQ_ctrl=" << zq_c
+                  << " upper_frac_EM=" << ((p_em > TinyReal) ? p_upper_em / p_em : Real(0))
+                  << " upper_frac_ctrl=" << ((p_ctrl > TinyReal) ? p_upper_ctrl / p_ctrl : Real(0))
+                  << " (controlled_EM_shape; NOT paper Maxwell source)\n";
+    }
+}
+
 /** Doc219 E: re-sample spatial Q; optionally renormalize ΣViQ to target (diagnostic protocol). */
 inline Real hostSampleSpatialFrozenQ(BaseParticles &particles, const rh200::Rh200ScalarEulerianGrid &grid,
                                      Real target_power_w, bool renormalize, size_t &n_uncovered,
@@ -5123,7 +5704,7 @@ inline bool depositEmQAndRecord(BaseParticles &em_particles, const OphelieGlassF
     return true;
 }
 
-/** Doc232 B: fixed-space NC probes (thermocouple unconfirmed + development interiors). */
+/** Doc232 B + Doc248: fixed-space NC probes (legacy tip + midradius depth-12cm + interiors). */
 inline StdVec<OphelieFixedSpaceProbeDef> makeDoc232ClientNcProbes(const OphelieFrenchReducedCaseParams &french)
 {
     StdVec<OphelieFixedSpaceProbeDef> probes;
@@ -5133,12 +5714,16 @@ inline StdVec<OphelieFixedSpaceProbeDef> makeDoc232ClientNcProbes(const OphelieF
     const Real R = french.glass_radius;
     const OphelieClientProbeDefinition thermo =
         makeClientNominalThermocoupleProbe(makeClientNaturalConvectionAssemblyCatalog());
-    probes.push_back({"thermocouple_nominal_tip",
+    probes.push_back({"legacy_centerline_probes_tip_proxy",
                       Vecd(thermo.solver_m.x, thermo.solver_m.y, thermo.solver_m.z), thermo.status, true,
-                      "CAD AABB tip candidate; not confirmed junction"});
+                      "CAD AABB tip; isolate from Doc248 midradius (legacy naming)"});
+    const OphelieClientProbeDefinition mid =
+        makeClientMidradiusDepth12cmProbe(R, z_bot, H, Real(1273.15));
+    probes.push_back({"client_midradius_probe", Vecd(mid.solver_m.x, mid.solver_m.y, mid.solver_m.z), mid.status,
+                      true, "Doc248 r=0.5R depth=0.12m below free surface; +X azimuth ASSUMED"});
     probes.push_back({"dev_axis_mid", Vecd(0, 0, z_mid), "development", true, "axis mid-height"});
     probes.push_back(
-        {"dev_r_half_mid", Vecd(Real(0.5) * R, 0, z_mid), "development", true, "mid-radius interior"});
+        {"dev_r_half_mid", Vecd(Real(0.5) * R, 0, z_mid), "development", true, "mid-radius mid-height"});
     probes.push_back({"dev_near_wall_mid", Vecd(std::max(R - Real(2) * french.dp, Real(0.5) * R), 0, z_mid),
                       "development", true, "near-wall diagnostic (not surface T)"});
     probes.push_back({"dev_axis_lower_quartile", Vecd(0, 0, z_bot + Real(0.25) * H), "development", true,
@@ -5892,27 +6477,59 @@ int main(int ac, char *av[])
             melt.glass_center = Vecd(0, 0, melt.glass_center_z_m);
             melt.melt_height_status = "user_cli_override";
         }
+        {
+            const Real lo = std::isfinite(static_cast<double>(local_cli.client_coil_z_lo_frac))
+                                ? local_cli.client_coil_z_lo_frac
+                                : Real(0.15);
+            const Real hi = std::isfinite(static_cast<double>(local_cli.client_coil_z_hi_frac))
+                                ? local_cli.client_coil_z_hi_frac
+                                : Real(0.92);
+            adaptClientNcCoilStackToMeltHeight(melt, lo, hi);
+        }
         // Client development default 10 mm (matches relax). Later filterFrenchReduced applies --dp= if set.
         applyClientNcMeltToFrenchReduced(french, melt, Real(0.010));
         std::cout << "[ophelie][client-nc] geometry: R=" << french.glass_radius
                   << " H=" << (Real(2) * french.glass_half_height) << " center_z=" << french.glass_center[2]
                   << " bottom_z=" << (french.glass_center[2] - french.glass_half_height)
                   << " dp=" << french.dp
-                  << " coil_loops=" << french.coil.num_loops << " f_Hz=" << french.frequency_hz
+                  << " coil_loops=" << french.coil.num_loops
+                  << " coil_z=[" << french.coil.z_min << "," << french.coil.z_max << "]"
+                  << " coil_frac=[" << melt.coil_z_lo_frac << "," << melt.coil_z_hi_frac << "]"
+                  << " coil_adapt=" << melt.coil_adapt_status
+                  << " f_Hz=" << french.frequency_hz
                   << " (avoid bare --glass-height= after this; use --melt-height=)\n";
     }
     if (local_cli.client_nc_material)
     {
         const OphelieClientCaseParams preset = makeClientNaturalConvectionDevelopmentParams();
+        // applyClientNcDevelopmentToLiterature zeroes absorbed target (unknown). Preserve any
+        // explicit --target-absorbed-power= / --target-power= so client NC never falls back to
+        // the French literature default 50 kW coil calibration (Doc248 C0 bug).
+        const bool keep_cli_absorbed = local_cli.target_power_flag_seen;
+        const Real cli_absorbed_w = local_cli.target_power_w;
         applyClientNcDevelopmentToLiterature(local_cli.literature, preset);
-        local_cli.enable_target_power = false;
         local_cli.beta = preset.beta;
         french.sigma_glass = local_cli.literature.material.sigma.evaluate(preset.t_initial_k);
         french.frequency_hz = preset.frequency_hz;
-        // Isothermal hydro short-run default: no EM Q unless user later enables heating.
-        if (!local_cli.literature.zero_q && !local_cli.prescribed_heat_mode)
+        if (keep_cli_absorbed && cli_absorbed_w > TinyReal)
         {
-            std::cout << "[ophelie][client-nc] tip: pass --zero-q for isothermal hydro (no EM Q / no 50 kW)\n";
+            local_cli.enable_target_power = true;
+            local_cli.target_power_w = cli_absorbed_w;
+            local_cli.literature.target_glass_absorbed_power_w = cli_absorbed_w;
+            local_cli.literature.em_control = EMControlMode::FixedAbsorbedPower;
+            std::cout << "[ophelie][client-nc] absorbed EM target from CLI=" << cli_absorbed_w
+                      << " W (overrides French 50 kW default; generator_input_W="
+                      << local_cli.literature.generator_power_w << " is ledger only)\n";
+        }
+        else
+        {
+            local_cli.enable_target_power = false;
+            // Isothermal hydro short-run default: no EM Q unless user enables heating.
+            if (!local_cli.literature.zero_q && !local_cli.prescribed_heat_mode)
+            {
+                std::cout << "[ophelie][client-nc] tip: pass --zero-q for isothermal hydro, or "
+                             "--target-absorbed-power= to set client EM watts (do not inherit French 50 kW)\n";
+            }
         }
         std::cout << "[ophelie][client-nc] material: id=" << preset.material_id
                   << " T0_K=" << preset.t_initial_k
@@ -5920,7 +6537,52 @@ int main(int ac, char *av[])
                   << " sigma=" << french.sigma_glass
                   << " rho=" << local_cli.literature.material.rho.evaluate(preset.t_initial_k)
                   << " boussinesq=" << (local_cli.literature.enable_boussinesq ? 1 : 0)
-                  << " generator_input_W=" << local_cli.literature.generator_power_w << "\n";
+                  << " generator_input_W=" << local_cli.literature.generator_power_w
+                  << " enable_target_power=" << (local_cli.enable_target_power ? 1 : 0)
+                  << " target_power_w=" << local_cli.target_power_w << "\n";
+    }
+    // Doc245: material dataset AFTER case identity so μ/k/cp can be swapped without
+    // rewriting 50 kW / β / ρ. Missing JAC thesis CSV → hard fail (no CES fallback).
+    if (!local_cli.material_dataset.empty())
+    {
+        if (local_cli.client_nc_material)
+        {
+            std::cerr << "[ophelie][doc245] FATAL: --material-dataset= cannot combine with "
+                         "--client-nc-material\n";
+            return 2;
+        }
+        const Real power_for_check =
+            local_cli.enable_target_power
+                ? local_cli.target_power_w
+                : local_cli.literature.target_glass_absorbed_power_w;
+        const auto mat = applyDoc245MaterialDataset(local_cli.material_dataset, local_cli.literature.material,
+                                                    power_for_check, local_cli.material_tables_dir,
+                                                    /*apply_cep1473_anchors=*/false);
+        if (!mat.ok)
+            return 2;
+        // Force particle-local thermal rheology when thesis/legacy tables are explicitly selected.
+        local_cli.literature.constant_thermal_rheology = false;
+        std::string ev_dir = local_cli.material_evidence_dir;
+        if (ev_dir.empty() && !local_cli.summary_json.empty())
+        {
+            const auto p = fs::path(local_cli.summary_json).parent_path();
+            if (!p.empty())
+                ev_dir = p.string();
+        }
+        if (!ev_dir.empty())
+        {
+            fs::create_directories(ev_dir);
+            OphelieFrenchGlassMaterialLaws legacy_snapshot;
+            installJacoutotCes2008Fig2ThermalRheology(legacy_snapshot);
+            writeDoc245MaterialEffectiveJson(ev_dir + "/material_effective.json", mat,
+                                             local_cli.literature.material, local_cli.literature.t_initial_k);
+            writeDoc245MaterialProbeCsv(ev_dir + "/material_probe.csv", mat.dataset_id,
+                                        local_cli.literature.material, &legacy_snapshot);
+            writeDoc245MaterialCurveCompareCsv(ev_dir + "/material_curve_compare.csv",
+                                               local_cli.literature.material, legacy_snapshot);
+            std::cout << "[ophelie][doc245][material] evidence_dir=" << ev_dir
+                      << " wrote material_effective.json material_probe.csv material_curve_compare.csv\n";
+        }
     }
     if (local_cli.prescribed_heat_mode)
     {
@@ -6321,14 +6983,51 @@ int main(int ac, char *av[])
     }
     if (local_cli.enable_target_power)
     {
+        // Must update french.target_joule_power too: syncFrenchReducedToParameters copies
+        // french → params and would otherwise wipe CLI P35/P65 back to the 50 kW default.
+        french.target_joule_power = local_cli.target_power_w;
         params.target_joule_power_ = local_cli.target_power_w;
-        params.enable_power_scaling_ = false;
+        params.enable_power_scaling_ = false; // French NC uses coil-I calibration, not field scaling
     }
     if (params.self_induction_phi_eq_res_tolerance_ > Real(1.0e-3))
     {
         params.self_induction_phi_eq_res_tolerance_ = Real(2.0e-4);
     }
     syncFrenchReducedToParameters(french, params);
+    if (local_cli.enable_target_power)
+    {
+        // Re-assert after sync (and before calibrate) so FixedAbsorbedPower hits CLI watts.
+        french.target_joule_power = local_cli.target_power_w;
+        params.target_joule_power_ = local_cli.target_power_w;
+    }
+    // Doc248: client NC must never silently calibrate to French 50 kW.
+    if ((local_cli.client_nc_geometry || local_cli.client_nc_material) && !local_cli.literature.zero_q &&
+        !local_cli.prescribed_heat_mode)
+    {
+        const bool french_50k =
+            std::abs(params.target_joule_power_ - Real(50000)) <= Real(50) ||
+            std::abs(french.target_joule_power - Real(50000)) <= Real(50);
+        const bool cli_wants_50k =
+            local_cli.target_power_flag_seen && std::abs(local_cli.target_power_w - Real(50000)) <= Real(50);
+        if (french_50k && !cli_wants_50k)
+        {
+            std::cerr << "[ophelie][client-nc] FATAL: absorbed target still French default 50 kW "
+                         "(params.target_joule_power_="
+                      << params.target_joule_power_ << ", french.target_joule_power="
+                      << french.target_joule_power
+                      << "). Pass --target-absorbed-power=<client watts>; do not inherit Jacoutot 50 kW.\n";
+            return 2;
+        }
+        if (local_cli.target_power_flag_seen && local_cli.target_power_w > TinyReal)
+        {
+            french.target_joule_power = local_cli.target_power_w;
+            params.target_joule_power_ = local_cli.target_power_w;
+            params.enable_power_scaling_ = false;
+            local_cli.literature.target_glass_absorbed_power_w = local_cli.target_power_w;
+            std::cout << "[ophelie][client-nc] calibrate_target_asserted_W=" << params.target_joule_power_
+                      << " generator_ledger_W=" << local_cli.literature.generator_power_w << std::endl;
+        }
+    }
     applyOphelieCoilCurrentScale(french, params);
     logOphelieFinalParams(params, cli_options);
 
@@ -6355,6 +7054,20 @@ int main(int ac, char *av[])
     ThermoEMCouplingState coupling_state;
     rh200::Rh200ScalarEulerianGrid q_grid;
     const bool periodic_coupling = local_cli.literature.coupling == ThermoEMCouplingMode::Periodic;
+    Doc247RzQGrid fig6_q_shape;
+    if (local_cli.fig6_q_correct)
+    {
+        std::string q_err;
+        if (!hostLoadDoc247RzQGrid(local_cli.init_Q_rz_csv, fig6_q_shape, q_err) || !fig6_q_shape.ok)
+        {
+            std::cerr << "[ophelie][doc247][Fig6Q-correct] FATAL: " << q_err
+                      << " path=" << local_cli.init_Q_rz_csv << "\n";
+            return 2;
+        }
+        std::cout << "[ophelie][doc247][Fig6Q-correct] loaded shape nodes=" << fig6_q_shape.n_nodes
+                  << " unit_box=" << (fig6_q_shape.looks_normalized_unit_box ? 1 : 0)
+                  << " Qshape=[" << fig6_q_shape.Q_min << "," << fig6_q_shape.Q_max << "]\n";
+    }
     fs::create_directories("output");
     logFrenchLiteratureParameters(local_cli.literature);
     {
@@ -6403,23 +7116,96 @@ int main(int ac, char *av[])
         else if (local_cli.prescribed_heat_mode)
         {
             // Doc232 H / Doc231 C1: uniform volumetric absorbed heat; EM NOT_RUN (current unknown).
+            // Doc247: optional --init-Q-rz-csv spatial shape scaled to prescribed-heat-power.
             // Armed by --prescribed-heat-power= presence; P=0 is valid (Q≡0) and must not fall back to EM.
             syncVariableToHost<Real>(particles, "VolumetricMeasure");
+            syncVariableToHost<Vecd>(particles, "Position");
             const Real *vol = particles.getVariableDataByName<Real>("VolumetricMeasure");
+            const Vecd *pos = particles.getVariableDataByName<Vecd>("Position");
             Real V = Real(0);
             for (size_t i = 0; i < n; ++i)
                 V += vol[i];
-            const Real q_uni = local_cli.prescribed_heat_power_w / std::max(V, TinyReal);
             const std::string q_field = ophelieJouleHeatSourceFieldForThermal(glass_em_names, params);
             syncVariableToHost<Real>(particles, q_field);
             Real *q = particles.getVariableDataByName<Real>(q_field);
-            for (size_t i = 0; i < n; ++i)
+
+            if (!local_cli.init_Q_rz_csv.empty())
             {
-                q[i] = q_uni;
-                frozen_q[i] = q_uni;
+                Doc247RzQGrid q_shape;
+                std::string q_err;
+                if (!hostLoadDoc247RzQGrid(local_cli.init_Q_rz_csv, q_shape, q_err) || !q_shape.ok)
+                {
+                    std::cerr << "[ophelie][doc247][Fig6Q] FATAL: " << q_err << " path=" << local_cli.init_Q_rz_csv
+                              << "\n";
+                    return 2;
+                }
+                const Vecd &gc = french.glass_center;
+                const Real R = french.glass_radius;
+                const Real H = Real(2) * french.glass_half_height;
+                const Real z_bottom = gc[2] - french.glass_half_height;
+                // Prefer physical (r_m,z_m) seed; if unit-box, map with live glass R,H.
+                const bool unit = q_shape.looks_normalized_unit_box;
+                Real P_raw = Real(0);
+                Real q_max_raw = Real(0);
+                for (size_t i = 0; i < n; ++i)
+                {
+                    const double dx = static_cast<double>(pos[i][0] - gc[0]);
+                    const double dy = static_cast<double>(pos[i][1] - gc[1]);
+                    const double r = std::sqrt(dx * dx + dy * dy);
+                    const double z = static_cast<double>(pos[i][2]);
+                    double q_raw = 0.0;
+                    if (unit)
+                    {
+                        const double rn = std::max(0.0, std::min(1.0, r / std::max(static_cast<double>(R), 1e-30)));
+                        const double zn =
+                            std::max(0.0, std::min(1.0, (z - static_cast<double>(z_bottom)) /
+                                                            std::max(static_cast<double>(H), 1e-30)));
+                        q_raw = q_shape.sample(rn, zn);
+                    }
+                    else
+                    {
+                        q_raw = q_shape.sample(r, z);
+                    }
+                    q[i] = static_cast<Real>(q_raw);
+                    frozen_q[i] = q[i];
+                    P_raw += q[i] * vol[i];
+                    q_max_raw = std::max(q_max_raw, q[i]);
+                }
+                const Real P_tgt = local_cli.prescribed_heat_power_w;
+                const Real scale =
+                    (P_raw > TinyReal && P_tgt > TinyReal) ? (P_tgt / P_raw) : Real(0);
+                Real P_after = Real(0);
+                Real q_max = Real(0);
+                for (size_t i = 0; i < n; ++i)
+                {
+                    q[i] *= scale;
+                    frozen_q[i] = q[i];
+                    P_after += q[i] * vol[i];
+                    q_max = std::max(q_max, q[i]);
+                }
+                syncVariableToDevice<Real>(particles, q_field);
+                p_joule = P_after;
+                std::cout << "[ophelie][doc247][Fig6Q] prescribed_shape_q: em_status=NOT_RUN; n=" << n
+                          << " V=" << V << " unit_box=" << (unit ? 1 : 0) << " nodes=" << q_shape.n_nodes
+                          << " Qshape=[" << q_shape.Q_min << "," << q_shape.Q_max << "]"
+                          << " P_raw=" << P_raw << " scale=" << scale << " P_abs=" << p_joule
+                          << " Q_max=" << q_max << " W/m3 csv=" << local_cli.init_Q_rz_csv << "\n";
+                (void)q_max_raw;
             }
-            syncVariableToDevice<Real>(particles, q_field);
-            p_joule = local_cli.prescribed_heat_power_w;
+            else
+            {
+                const Real q_uni = local_cli.prescribed_heat_power_w / std::max(V, TinyReal);
+                for (size_t i = 0; i < n; ++i)
+                {
+                    q[i] = q_uni;
+                    frozen_q[i] = q_uni;
+                }
+                syncVariableToDevice<Real>(particles, q_field);
+                p_joule = local_cli.prescribed_heat_power_w;
+                std::cout << "[ophelie][doc232][H] prescribed_uniform_q: em_status=NOT_RUN; n=" << n << " V=" << V
+                          << " Q=" << q_uni << " P_abs=" << p_joule
+                          << " W generator_power_w=" << local_cli.literature.generator_power_w << "\n";
+            }
             phi_eq = Real(0);
             coupling_state.calibrated_current_per_loop = french.coil.current_per_loop;
             coupling_state.coil_current_per_loop = french.coil.current_per_loop;
@@ -6428,9 +7214,6 @@ int main(int ac, char *av[])
             coupling_state.target_glass_absorbed_power_w = local_cli.prescribed_heat_power_w;
             coupling_state.reconstructed_glass_power_w = p_joule;
             coupling_state.last_phi_eq_res = Real(0);
-            std::cout << "[ophelie][doc232][H] prescribed_uniform_q: em_status=NOT_RUN; n=" << n << " V=" << V
-                      << " Q=" << q_uni << " P_abs=" << p_joule
-                      << " W generator_power_w=" << coupling_state.generator_power_w << "\n";
 
             const bool build_spatial_q = local_cli.spatial_frozen_q || periodic_coupling;
             if (build_spatial_q)
@@ -6450,8 +7233,10 @@ int main(int ac, char *av[])
                 lit_q.q_conservative_remap = true;
                 depositEmQAndRecord(particles, glass_em_names, params, frame, lit_q, q_grid, coupling_state,
                                     p_joule);
-                std::cout << "[ophelie][doc231] prescribed_uniform_q spatial grid built"
-                          << " spatial_frozen_q=" << (local_cli.spatial_frozen_q ? 1 : 0) << "\n";
+                writeAxisymmetricCsv("output/french_q_rz.csv", coupling_state.q_rz, "Q_Wpm3");
+                std::cout << "[ophelie][doc247] prescribed_q spatial grid built"
+                          << " spatial_frozen_q=" << (local_cli.spatial_frozen_q ? 1 : 0)
+                          << " fig6_shape=" << (!local_cli.init_Q_rz_csv.empty() ? 1 : 0) << "\n";
             }
         }
         else
@@ -6476,6 +7261,16 @@ int main(int ac, char *av[])
             coupling_state.last_phi_eq_res = phi_eq;
 
             const std::string q_field = ophelieJouleHeatSourceFieldForThermal(glass_em_names, params);
+            // Doc247: optional EM→Fig6 blend before freeze/deposit (update #1).
+            if (local_cli.fig6_q_correct &&
+                hostFig6QCorrectDue(/*update_count_after=*/1, local_cli.fig6_q_correct_every))
+            {
+                const Real P_tgt = local_cli.target_power_w > TinyReal ? local_cli.target_power_w : p_joule;
+                p_joule = hostBlendEmQWithFig6Shape(particles, q_field, fig6_q_shape, french.glass_center,
+                                                   french.glass_radius, french.glass_half_height, P_tgt,
+                                                   local_cli.fig6_q_correct_blend, /*verbose=*/true);
+                coupling_state.reconstructed_glass_power_w = p_joule;
+            }
             syncVariableToHost<Real>(particles, q_field);
             const Real *q = particles.getVariableDataByName<Real>(q_field);
             for (size_t i = 0; i < n; ++i)
@@ -6488,7 +7283,8 @@ int main(int ac, char *av[])
                       << " generator_power=" << coupling_state.generator_power_w
                       << " target_glass_absorbed_power=" << coupling_state.target_glass_absorbed_power_w
                       << " reconstructed_glass_power=" << p_joule
-                      << " coil_current=" << coupling_state.coil_current_per_loop << std::endl;
+                      << " coil_current=" << coupling_state.coil_current_per_loop
+                      << " fig6_q_correct=" << (local_cli.fig6_q_correct ? 1 : 0) << std::endl;
 
             // Doc219 E: always deposit frozen Q to Euler grid when spatial_frozen_q (default).
             const bool build_spatial_q = local_cli.spatial_frozen_q || periodic_coupling;
@@ -6748,6 +7544,9 @@ int main(int ac, char *av[])
         }
     }
     glass_particles.registerStateVariable<Real>("JouleHeat", Real(0));
+    // Doc246 Q1: raw EM deposit kept separately when upper-kappa weighting is enabled.
+    if (local_cli.doc246_q_upper_kappa > TinyReal)
+        glass_particles.registerStateVariable<Real>("JouleHeatEM", Real(0));
     {
         Real *q_host = glass_particles.getVariableDataByName<Real>("JouleHeat");
         const size_t n = glass_particles.TotalRealParticles();
@@ -6819,6 +7618,14 @@ int main(int ac, char *av[])
                 std::cout << "[ophelie][doc219][spatial-q] WARNING q_L2_rel>" << Real(0.01)
                           << " (Euler deposit/sample vs particle-ID; power gate still held)\n";
             }
+            // Doc246 Q1_UPPER: reshape fluid Q after EM/Euler sample (keeps JouleHeatEM = raw).
+            if (local_cli.doc246_q_upper_kappa > TinyReal)
+            {
+                const Real melt_h = Real(2) * french.glass_half_height;
+                const Real z_bot = french.glass_center[2] - french.glass_half_height;
+                applyDoc246QUpperControlled(glass_particles, local_cli.doc246_q_upper_kappa, z_bot, melt_h,
+                                            local_cli.target_power_w);
+            }
             recordFrenchFluidHeatPower(coupling_state, glass_particles);
             if (periodic_coupling)
             {
@@ -6829,6 +7636,13 @@ int main(int ac, char *av[])
         }
         else
         {
+            if (local_cli.doc246_q_upper_kappa > TinyReal)
+            {
+                const Real melt_h = Real(2) * french.glass_half_height;
+                const Real z_bot = french.glass_center[2] - french.glass_half_height;
+                applyDoc246QUpperControlled(glass_particles, local_cli.doc246_q_upper_kappa, z_bot, melt_h,
+                                            local_cli.target_power_w);
+            }
             recordFrenchFluidHeatPower(coupling_state, glass_particles);
         }
     }
@@ -6846,6 +7660,60 @@ int main(int ac, char *av[])
     thermal_bc.t_cool = Real(300);
     thermal_bc.t_ambient = Real(300);
     thermal_bc.t_rad_ambient = Real(300);
+    // Desktop --thermal-bc= (keeps EM/flow). Doc232 C gate still wins when armed.
+    if (!local_cli.doc232_adiabatic_heat)
+    {
+        auto norm_bc = [](std::string s) {
+            for (char &c : s)
+                if (c == '_')
+                    c = '-';
+            return s;
+        };
+        const std::string bc_mode = norm_bc(local_cli.thermal_bc_mode);
+        if (bc_mode == "adiabatic" || bc_mode == "adiabatic-walls")
+        {
+            thermal_bc.enable_french_natural_bc = false;
+            thermal_bc.enable_cold_wall_dirichlet = false;
+            thermal_bc.h_side = Real(0);
+            thermal_bc.h_bottom = Real(0);
+            thermal_bc.h_free = Real(0);
+            thermal_bc.emissivity = Real(0);
+            std::cout << "[ophelie][thermal-bc] mode=adiabatic (no Robin/radiation; EM/diffusion kept)\n";
+        }
+        else if (bc_mode == "isothermal-wall" || bc_mode == "isothermal" || bc_mode == "dirichlet-wall")
+        {
+            thermal_bc.enable_french_natural_bc = false;
+            thermal_bc.enable_cold_wall_dirichlet = true;
+            thermal_bc.h_side = Real(0);
+            thermal_bc.h_bottom = Real(0);
+            thermal_bc.h_free = Real(0);
+            thermal_bc.emissivity = Real(0);
+            std::cout << "[ophelie][thermal-bc] mode=isothermal-wall (Dirichlet boundary T→T0)\n";
+        }
+        else
+        {
+            thermal_bc.enable_french_natural_bc = true;
+            thermal_bc.enable_cold_wall_dirichlet = false;
+            if (local_cli.thermal_h_side_set)
+                thermal_bc.h_side = local_cli.thermal_h_side;
+            if (local_cli.thermal_h_bottom_set)
+                thermal_bc.h_bottom = local_cli.thermal_h_bottom;
+            if (local_cli.thermal_h_free_set)
+                thermal_bc.h_free = local_cli.thermal_h_free;
+            if (local_cli.thermal_emissivity_set)
+                thermal_bc.emissivity = local_cli.thermal_emissivity;
+            if (local_cli.thermal_t_cool_set)
+            {
+                thermal_bc.t_cool = local_cli.thermal_t_cool;
+                thermal_bc.t_ambient = local_cli.thermal_t_cool;
+                thermal_bc.t_rad_ambient = local_cli.thermal_t_cool;
+            }
+            std::cout << "[ophelie][thermal-bc] mode=french-natural"
+                      << " h_side/bottom/free=" << thermal_bc.h_side << "/" << thermal_bc.h_bottom << "/"
+                      << thermal_bc.h_free << " eps=" << thermal_bc.emissivity
+                      << " Tcool=" << thermal_bc.t_cool << "\n";
+        }
+    }
     if (local_cli.doc232_adiabatic_heat)
     {
         std::cout << "[ophelie][doc232][C] french natural BC disabled (adiabatic production heat)\n";
@@ -7685,9 +8553,39 @@ int main(int ac, char *av[])
                                         gc, french.glass_radius, z_bottom, z_free, french.dp);
     }
 
+    // Client GUI: settle was silent for minutes → looked "stuck after EM".
+    // Doc245: exit on U_quiet / dt collapse / max adv steps, not only max physical time
+    // (tiny acoustic dt can make a fixed settle_time take wall-clock forever).
+    size_t settle_heartbeat_last = 0;
+    size_t settle_quiet_streak = 0;
+    size_t settle_dt_collapse_streak = 0;
+    std::string settle_exit_reason = "max_time";
+    Real settle_dt_floor = local_cli.hydro_settle_dt_floor;
+    if (settle_dt_floor <= TinyReal && dt_ac_est > TinyReal)
+        settle_dt_floor = Real(1.0e-3) * dt_ac_est;
+    std::cout << "[ophelie][doc245][settle] criteria: max_t=" << local_cli.hydro_settle_time
+              << " min_t=" << local_cli.hydro_settle_min_time
+              << " U_quiet=" << local_cli.hydro_settle_u_quiet
+              << " quiet_steps=" << local_cli.hydro_settle_quiet_steps
+              << " max_adv_steps=" << local_cli.hydro_settle_max_adv_steps
+              << " dt_floor=" << settle_dt_floor
+              << " dt_collapse_steps=" << local_cli.hydro_settle_dt_collapse_steps << std::endl;
     while (time_stepper.getPhysicalTime() + TinyReal < local_cli.hydro_settle_time)
     {
         const Real acoustic_dt = time_stepper.incrementPhysicalTime(acoustic_time_step);
+        if (settle_dt_floor > TinyReal && acoustic_dt + TinyReal < settle_dt_floor)
+            ++settle_dt_collapse_streak;
+        else
+            settle_dt_collapse_streak = 0;
+        if (local_cli.hydro_settle_dt_collapse_steps > 0 &&
+            settle_dt_collapse_streak >= local_cli.hydro_settle_dt_collapse_steps)
+        {
+            settle_exit_reason = "dt_ac_collapse";
+            std::cout << "[ophelie][doc245][settle] WARNING acoustic_dt collapsed: dt_ac=" << acoustic_dt
+                      << " floor=" << settle_dt_floor << " streak=" << settle_dt_collapse_streak
+                      << " → end settle early (will zero-U and continue)\n";
+            break;
+        }
         run_acoustic(acoustic_dt);
         if (advection_step(advection_time_step))
         {
@@ -7712,6 +8610,47 @@ int main(int ac, char *av[])
                 kernel_grad_integral.exec();
                 transport_correction.exec();
             }
+
+            const Real t_settle = time_stepper.getPhysicalTime();
+            const Real u_settle_now = u_max_reduce.exec();
+            if (local_cli.hydro_settle_u_quiet > TinyReal &&
+                t_settle + TinyReal >= local_cli.hydro_settle_min_time)
+            {
+                if (u_settle_now < local_cli.hydro_settle_u_quiet)
+                    ++settle_quiet_streak;
+                else
+                    settle_quiet_streak = 0;
+                if (local_cli.hydro_settle_quiet_steps > 0 &&
+                    settle_quiet_streak >= local_cli.hydro_settle_quiet_steps)
+                {
+                    settle_exit_reason = "u_quiet";
+                    std::cout << "[ophelie][doc245][settle] U_quiet reached: U_max=" << u_settle_now
+                              << " < " << local_cli.hydro_settle_u_quiet << " for "
+                              << settle_quiet_streak << " adv steps at t=" << t_settle << std::endl;
+                    break;
+                }
+            }
+            if (local_cli.hydro_settle_max_adv_steps > 0 &&
+                advection_steps >= local_cli.hydro_settle_max_adv_steps)
+            {
+                settle_exit_reason = "max_adv_steps";
+                std::cout << "[ophelie][doc245][settle] WARNING hit max_adv_steps="
+                          << local_cli.hydro_settle_max_adv_steps << " at t=" << t_settle
+                          << " U_max=" << u_settle_now << " dt_ac~" << acoustic_dt
+                          << " → end settle early\n";
+                break;
+            }
+
+            if (advection_steps == 1 || advection_steps - settle_heartbeat_last >= 100)
+            {
+                settle_heartbeat_last = advection_steps;
+                const Real t_target = local_cli.hydro_settle_time;
+                const Real pct = t_target > TinyReal ? Real(100) * t_settle / t_target : Real(100);
+                std::cout << "[ophelie][stage4.1] hydro settle: N=" << advection_steps
+                          << " t=" << t_settle << " / " << t_target << " (" << pct << "%)"
+                          << " U_max=" << u_settle_now << " dt_ac=" << acoustic_dt
+                          << " quiet_streak=" << settle_quiet_streak << std::endl;
+            }
         }
     }
     if (local_cli.hydro_settle_time > TinyReal)
@@ -7719,7 +8658,8 @@ int main(int ac, char *av[])
         const Real u_settle = u_max_reduce.exec();
         const GlassEscapeCensus settle_escape = hostCountEscapedGlassParticles(
             glass_particles, gc, french.glass_radius, z_bottom, z_rim, french.dp);
-        std::cout << "[ophelie][stage4.1] hydro settle done: t=" << time_stepper.getPhysicalTime()
+        std::cout << "[ophelie][stage4.1] hydro settle done: reason=" << settle_exit_reason
+                  << " t=" << time_stepper.getPhysicalTime()
                   << " U_max=" << u_settle << " escaped=" << settle_escape.escaped << "/" << settle_escape.total
                   << " r_max=" << settle_escape.r_max << " z=[" << settle_escape.z_min << "," << settle_escape.z_max
                   << "]" << std::endl;
@@ -10897,6 +11837,13 @@ int main(int ac, char *av[])
             if (periodic_coupling && !local_cli.prescribed_heat_mode)
             {
                 hostSampleEulerQOntoParticles(glass_particles, q_grid);
+                if (local_cli.doc246_q_upper_kappa > TinyReal)
+                {
+                    const Real melt_h = Real(2) * french.glass_half_height;
+                    const Real z_bot = french.glass_center[2] - french.glass_half_height;
+                    applyDoc246QUpperControlled(glass_particles, local_cli.doc246_q_upper_kappa, z_bot, melt_h,
+                                                local_cli.target_power_w, /*verbose=*/false);
+                }
                 recordFrenchFluidHeatPower(coupling_state, glass_particles);
                 const Real t_now = time_stepper.getPhysicalTime();
                 if (shouldUpdateEM(t_now, local_cli.literature.em_update_interval_s, coupling_state.next_due_time))
@@ -10938,9 +11885,32 @@ int main(int ac, char *av[])
                     phi_eq = probe.phi_eq_res_vol;
                     coupling_state.coil_current_per_loop = french.coil.current_per_loop;
                     coupling_state.last_phi_eq_res = phi_eq;
+                    {
+                        const std::string q_field_em =
+                            ophelieJouleHeatSourceFieldForThermal(glass_em_names, params);
+                        const int due_count = static_cast<int>(coupling_state.update_count) + 1;
+                        if (local_cli.fig6_q_correct &&
+                            hostFig6QCorrectDue(due_count, local_cli.fig6_q_correct_every))
+                        {
+                            const Real P_tgt =
+                                local_cli.target_power_w > TinyReal ? local_cli.target_power_w : p_joule;
+                            p_joule = hostBlendEmQWithFig6Shape(
+                                em_particles, q_field_em, fig6_q_shape, french.glass_center, french.glass_radius,
+                                french.glass_half_height, P_tgt, local_cli.fig6_q_correct_blend,
+                                /*verbose=*/true);
+                            coupling_state.reconstructed_glass_power_w = p_joule;
+                        }
+                    }
                     depositEmQAndRecord(em_particles, glass_em_names, params, cyl_frame, local_cli.literature, q_grid,
                                         coupling_state, p_joule);
                     hostSampleEulerQOntoParticles(glass_particles, q_grid);
+                    if (local_cli.doc246_q_upper_kappa > TinyReal)
+                    {
+                        const Real melt_h = Real(2) * french.glass_half_height;
+                        const Real z_bot = french.glass_center[2] - french.glass_half_height;
+                        applyDoc246QUpperControlled(glass_particles, local_cli.doc246_q_upper_kappa, z_bot, melt_h,
+                                                    local_cli.target_power_w);
+                    }
                     recordFrenchFluidHeatPower(coupling_state, glass_particles);
                     const bool refresh_solver_ok =
                         std::isfinite(phi_eq) && phi_eq < Real(1.0e-2) && std::isfinite(p_joule) && p_joule > TinyReal;
@@ -11008,6 +11978,12 @@ int main(int ac, char *av[])
                 appendFrenchSpatialStatsCsv("output/french_spatial_stats.csv", t_now, spatial);
                 writeFluidTemperatureRzCsv("output/french_T_rz.csv", glass_particles, cyl_frame,
                                            kOphelieTemperatureField);
+                {
+                    char snap[128];
+                    std::snprintf(snap, sizeof(snap), "output/french_T_rz_t%07.2f.csv",
+                                  static_cast<double>(t_now));
+                    writeFluidTemperatureRzCsv(snap, glass_particles, cyl_frame, kOphelieTemperatureField);
+                }
                 if (t_now + TinyReal >= local_cli.meridional_average_start)
                 {
                     hostAccumulateFrenchMeridionalFlow(meridional, glass_particles, t_now);
@@ -11079,9 +12055,14 @@ int main(int ac, char *av[])
                 // Doc224 heated French NC: absolute U_max≫0.05 m/s was a red-line for quiet smokes.
                 // Doc230 isothermal (--zero-q) and Doc231 prescribed-heat client warm NC: use Ma-style
                 // gate vs c0 (settle/acoustic residual ~0.05–0.2 m/s is not heated French runaway).
+                // Explicit --doc224-u-blowup-gate= overrides both (client long demos).
                 const bool soft_u_blowup =
                     local_cli.literature.zero_q || local_cli.prescribed_heat_mode;
-                const Real u_blowup_gate = soft_u_blowup ? Real(0.05) * local_cli.c0 : Real(0.05);
+                const bool gate_overridden = local_cli.doc224_u_blowup_gate > Real(0);
+                const Real u_blowup_gate =
+                    gate_overridden
+                        ? local_cli.doc224_u_blowup_gate
+                        : (soft_u_blowup ? Real(0.05) * local_cli.c0 : Real(0.05));
                 if (!std::isfinite(u_now) || !std::isfinite(spatial.u_rms) || !std::isfinite(t_mean_now) ||
                     u_now > u_blowup_gate)
                 {
@@ -11089,8 +12070,10 @@ int main(int ac, char *av[])
                     numerical_abort_reason = !std::isfinite(u_now) || !std::isfinite(spatial.u_rms) ||
                                                     !std::isfinite(t_mean_now)
                                                 ? "non_finite_U_or_T_at_monitor"
-                                                : (soft_u_blowup ? "U_max_above_0p05_c0_blowup_gate"
-                                                                 : "U_max_above_0p05_blowup_gate");
+                                                : (gate_overridden ? "U_max_above_doc224_u_blowup_gate"
+                                                                   : (soft_u_blowup
+                                                                          ? "U_max_above_0p05_c0_blowup_gate"
+                                                                          : "U_max_above_0p05_blowup_gate"));
                     std::cerr << "[ophelie][doc224][numerical-abort] " << numerical_abort_reason
                               << " t=" << t_now << " U_max=" << u_now << " U_rms=" << spatial.u_rms
                               << " gate=" << u_blowup_gate << std::endl;
@@ -11327,7 +12310,18 @@ int main(int ac, char *av[])
               << " residual_rho0V_J=" << residual_rho0V_J << " residual_rho0V_rel=" << residual_rho0V_rel
               << " residual_norm=max(|E_source|,|E_boundary|,1)"
               << " legacy_ledger_residualH_rel=" << coupling_state.ledger.residualHRel(energy_end) << "\n";
-    const bool periodic_coupling_end = periodic_coupling;
+    // Doc246 §2.2: residual_mass_J above ignores H0 (IC enthalpy after prescribe). Correct gate uses H0.
+    {
+        const Real H0_ic = static_cast<Real>(coupling_state.ledger.h0);
+        const Real dH_from_H0 = energy_end - H0_ic;
+        const Real residual_vs_H0 = coupling_state.ledger.residualH(energy_end);
+        std::cout << "[ophelie][doc246][energy] H0_set=" << (coupling_state.ledger.h0_set ? 1 : 0)
+                  << " H0=" << H0_ic << " H_end=" << energy_end << " dH_from_H0=" << dH_from_H0
+                  << " E_Q=" << E_source_J << " E_boundary_out=" << E_boundary_out_J
+                  << " residual_vs_H0=" << residual_vs_H0
+                  << " residual_vs_H0_rel=" << coupling_state.ledger.residualHRel(energy_end)
+                  << " (doc234 residual_mass_J ignores H0 — do not treat as operator failure)\n";
+    }    const bool periodic_coupling_end = periodic_coupling;
     FrenchCouplingGateInputs gate_in;
     gate_in.periodic_coupling = periodic_coupling_end && !local_cli.prescribed_heat_mode;
     gate_in.zero_q = local_cli.literature.zero_q;

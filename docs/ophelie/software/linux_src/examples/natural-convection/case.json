@@ -1,111 +1,66 @@
 {
-    "acceptance_scope": {
-        "allows": [
-            "isothermal hydro short run",
-            "optional dT20 buoyancy smoke"
-        ],
-        "forbids": [
-            "claim 1000C probe quantitative PASS",
-            "claim full EM heating verified"
-        ]
-    },
-    "assembly": {
-        "roles": {
-            "coil": "assets/coil_NC.STL",
-            "cooling_pipes": "assets/cooling-pipes_NC.STL",
-            "crucible": "assets/glass_NC.STL",
-            "thermocouple": "assets/thermal-couple_NC.STL"
-        },
-        "stl_unit": "mm"
-    },
-    "case_id": "client_nc_dev_frozen_mu_sigma16",
-    "geometry": {
-        "auto_place_thermocouple": true,
-        "crucible_inner_diameter_m": 0.283,
-        "crucible_mode": "import_stl",
-        "melt_height_m": 0.18,
-        "paddle_offset_m": {
-            "x": 0,
-            "y": 0,
-            "z": 0
-        },
-        "thermocouple_immersion_m": 0.12,
-        "thermocouple_offset_m": {
-            "x": 0,
-            "y": 0,
-            "z": 0.06
-        }
-    },
-    "heating": {
-        "coil_current_A": 800,
-        "current_status": "assumed_demo_seed_not_client_measured",
-        "frequency_Hz": 1000,
-        "generator_input_power_W": 30000,
-        "melt_absorbed_power_W": 15000,
-        "mode": "spatial_frozen_q",
-        "note": "f=100kHz client default; I=800A assumed EM seed (not measured); 15kW assumed melt absorbed → target-absorbed-power + Doc223 flat-slip EM recipe (settle follows run.hydro_settle_s, default 0.05s; bare spatial_frozen_q without flat-slip hits U_max gate)"
-    },
-    "material": {
-        "beta_1_K": 1e-08,
-        "cp_J_kgK": 100,
-        "k_W_mK": 0.01,
-        "material_id": "french_table1_sigma16_borrowed",
-        "mu_Pa_s_at_ref": 0.001,
-        "mu_csv": "",
-        "mu_freeze_T_K": 1273.15,
-        "mu_model": "constant",
-        "mu_preset": "constant",
-        "notes": "frozen mu + borrowed sigma16; not full mu(T)/client-measured sigma",
-        "rho_kg_m3": 100,
-        "sigma_S_per_m_at_ref": 0.01,
-        "sigma_csv": "",
-        "sigma_model": "constant"
-    },
-    "numerics": {
-        "display_dp_coil_m": 0.0003,
-        "display_dp_cooling_m": 0.0003,
-        "dp_m": 0.005,
-        "prepare_bodies": [
-            "glass",
-            "coil",
-            "cooling_pipes"
-        ],
-        "relax_steps": 1,
-        "relax_vtp_every": 1
-    },
-    "project_name": "自然对流算例01",
-    "purpose": "client_demo",
-    "run": {
-        "backend": "nvidia_sycl_gpu",
-        "end_time_s": 0.1,
-        "hydro_settle_dt_collapse_steps": 50,
-        "hydro_settle_dt_floor": 0,
-        "hydro_settle_max_adv_steps": 100000,
-        "hydro_settle_min_time": 0.01,
-        "hydro_settle_quiet_steps": 20,
-        "hydro_settle_s": 0.05,
-        "hydro_settle_u_quiet": 0.005,
-        "output_interval_s": 0.002,
-        "profile": "isothermal_hydro"
-    },
-    "schema_version": "ophelie-case-2026-11-21",
-    "stirring": {
-        "clamp_top_band_m": 0,
-        "enabled": false,
-        "mechanics_mode": "none",
-        "omega_ramp_s": 0.05,
-        "paddle_lowest_height_m": 0.18,
-        "rpm": 10
-    },
-    "thermal": {
-        "boundary_mode": "french_natural",
-        "emissivity": 0,
-        "h_bottom_W_m2K": 0,
-        "h_free_W_m2K": 0,
-        "h_side_W_m2K": 0,
-        "note": "french_natural≈文献水冷坩埚（15kW时常净散热）；adiabatic=无壁散热便于看电磁升温；isothermal_wall=边界钉在T0",
-        "t_cool_K": 200,
-        "t_initial_k": 300,
-        "t_initial_status": "provisional"
-    }
+  "schema_version": 1,
+  "case_id": "doc248_C0_client_nc",
+  "project_name": "甲方自然对流",
+  "purpose": "Doc248 C0 client NC: GPT T IC + periodic EM + 18 kW target absorbed (ASSUMED, not literature PASS)",
+  "stirring": {
+    "enabled": false
+  },
+  "assembly": {
+    "mode": "none"
+  },
+  "geometry": {
+    "dp_m": 0.01,
+    "melt_height_m": 0.23,
+    "client_nc_geometry": true,
+    "client_nc_material": true,
+    "top_surface_model": "paper_flat_slip_top",
+    "coil_z_frac_lo": 0.68,
+    "coil_z_frac_hi": 0.97
+  },
+  "material": {
+    "id": "french_table1_sigma16_borrowed",
+    "note": "ASSUMED client NC material path; do not label literature PASS"
+  },
+  "thermal": {
+    "t_initial_k": 1273.15,
+    "init_T_rz_csv": "docs/ophelie/reference/doc248_client_cases/configs/client_nc_gpt_H230_T_rz.csv",
+    "boundary_mode": "robin",
+    "h_side_W_m2K": 70.0,
+    "h_bottom_W_m2K": 35.0,
+    "h_free_W_m2K": 10.0,
+    "emissivity": 0.4,
+    "t_cool_K": 300.0
+  },
+  "heating": {
+    "mode": "spatial_frozen_q",
+    "em_control": "fixed-power",
+    "target_absorbed_power_W": 18000,
+    "generator_input_power_W": 30000,
+    "power_status": "ASSUMED",
+    "em_update_interval_s": 0.5,
+    "aind": "off",
+    "doc246_q_upper_kappa": 3.5,
+    "note": "generator 30 kW ledger; absorbed target 18 kW ASSUMED; Q shape lever κ=3.5 + coil band 0.68–0.97H"
+  },
+  "numerics": {},
+  "run": {
+    "backend": "nvidia_sycl_gpu",
+    "end_time_s": 10.0,
+    "output_interval_s": 0.5,
+    "hydro_settle_s": 1.0,
+    "hydro_settle_u_quiet": 0.005,
+    "hydro_settle_quiet_steps": 20,
+    "hydro_settle_min_time": 0.01,
+    "u_blowup_gate_mps": 50.0
+  },
+  "acceptance_scope": {
+    "claims_forbidden": [
+      "Do not label as literature PASS",
+      "Do not claim stainless elastic paddle as default",
+      "30 kW is generator input only; 18 kW is ASSUMED absorbed target"
+    ]
+  },
+  "doc248_profile": "C0",
+  "software_default": true
 }

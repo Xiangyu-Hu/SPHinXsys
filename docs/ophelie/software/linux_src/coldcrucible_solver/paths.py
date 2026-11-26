@@ -30,6 +30,10 @@ TARGETS = {
     "nc_run": EXTRA_3D
     / "test_3d_ophelie_french_natural_convection_frozen_q/bin/test_3d_ophelie_french_natural_convection_frozen_q",
     "stir_relax": EXTRA_3D / "test_3d_ophelie_client_stirring_glass_relax/bin/test_3d_ophelie_client_stirring_glass_relax",
+    # Doc248 default stirring: prescribed rigid paddle + volumetric heat
+    "stir_rigid": EXTRA_3D
+    / "test_3d_ophelie_client_stirring_rigid_heated/bin/test_3d_ophelie_client_stirring_rigid_heated",
+    # Optional elastic FSI (advanced; not product default)
     "stir_f0": EXTRA_3D / "test_3d_ophelie_client_stirring_f0_elastic_fsi/bin/test_3d_ophelie_client_stirring_f0_elastic_fsi",
     "stir_f1": EXTRA_3D / "test_3d_ophelie_client_stirring_f1_heated_elastic/bin/test_3d_ophelie_client_stirring_f1_heated_elastic",
 }
@@ -57,6 +61,7 @@ def resolve_binary(key: str) -> Path:
             "nc_relax": "test_3d_ophelie_client_nc_glass_relax",
             "nc_run": "test_3d_ophelie_french_natural_convection_frozen_q",
             "stir_relax": "test_3d_ophelie_client_stirring_glass_relax",
+            "stir_rigid": "test_3d_ophelie_client_stirring_rigid_heated",
             "stir_f0": "test_3d_ophelie_client_stirring_f0_elastic_fsi",
             "stir_f1": "test_3d_ophelie_client_stirring_f1_heated_elastic",
         }

@@ -1,111 +1,85 @@
 {
-    "acceptance_scope": {
-        "allows": [
-            "elastic_driven short-window F0",
-            "optional F1 prescribed heat replay"
-        ],
-        "forbids": [
-            "label E2 short window as full 2pi revolution",
-            "label F1 prescribed heat as solved EM",
-            "claim 1400C quantitative PASS"
-        ]
-    },
-    "assembly": {
-        "roles": {
-            "coil": "assets/coil.STL",
-            "cooling_pipes": "assets/cooling-pipes-1.STL",
-            "crucible": "assets/glass.STL",
-            "paddle": "assets/stirring paddle.STL",
-            "paddle_solver": "assets/client_stir_paddle_solver_m.stl",
-            "thermocouple": "assets/thermal-couple-1.STL"
-        },
-        "stl_unit": "mm"
-    },
-    "case_id": "client_stir_dev_10rpm",
-    "geometry": {
-        "auto_place_thermocouple": true,
-        "crucible_inner_diameter_m": 0.283,
-        "crucible_mode": "import_stl",
-        "melt_height_m": 0.23,
-        "paddle_offset_m": {
-            "x": -0.067,
-            "y": 0,
-            "z": 0
-        },
-        "thermocouple_immersion_m": 0.12,
-        "thermocouple_offset_m": {
-            "x": 0.0708,
-            "y": 0,
-            "z": 0.11
-        }
-    },
-    "heating": {
-        "coil_current_A": 0,
-        "current_status": "unknown",
-        "frequency_Hz": 1000,
-        "generator_input_power_W": 30000,
-        "melt_absorbed_power_W": 0,
-        "mode": "none",
-        "note": "default F0 isothermal; F1 prescribed heat is NOT EM"
-    },
-    "material": {
-        "beta_1_K": 1e-08,
-        "cp_J_kgK": 100,
-        "k_W_mK": 0.01,
-        "material_id": "french_table1_sigma16_borrowed",
-        "mu_Pa_s_at_ref": 0.001,
-        "mu_csv": "",
-        "mu_freeze_T_K": 1273.15,
-        "mu_model": "constant",
-        "mu_preset": "constant",
-        "notes": "elastic_driven required; rigid animation forbidden",
-        "paddle_material": "stainless_304_dev_room_temp",
-        "rho_kg_m3": 100,
-        "sigma_S_per_m_at_ref": 0.01,
-        "sigma_csv": "",
-        "sigma_model": "constant"
-    },
-    "numerics": {
-        "display_dp_coil_m": 0.0003,
-        "display_dp_cooling_m": 0.0003,
-        "dp_m": 0.003,
-        "prepare_bodies": [
-            "glass",
-            "rotor",
-            "wall",
-            "coil",
-            "cooling_pipes"
-        ],
-        "relax_steps": 500,
-        "relax_vtp_every": 100
-    },
-    "project_name": "机械搅拌算例01",
-    "purpose": "client_demo",
-    "run": {
-        "backend": "nvidia_sycl_gpu",
-        "end_time_s": 0.001,
-        "hydro_settle_s": 0,
-        "output_interval_s": 0.001,
-        "profile": "f0_isothermal_elastic_fsi"
-    },
-    "schema_version": "ophelie-case-2026-11-21",
-    "stirring": {
-        "clamp_top_band_m": 0,
-        "enabled": true,
-        "mechanics_mode": "elastic_driven",
-        "omega_ramp_s": 0.05,
-        "paddle_lowest_height_m": 0.18,
-        "rpm": 10,
-        "rpm_status": "confirmed"
-    },
-    "thermal": {
-        "boundary_mode": "french_natural",
-        "emissivity": 0,
-        "h_bottom_W_m2K": 0,
-        "h_free_W_m2K": 0,
-        "h_side_W_m2K": 0,
-        "t_cool_K": 201,
-        "t_initial_k": 300,
-        "t_initial_status": "provisional"
+  "schema_version": 1,
+  "case_id": "doc248_C2r_client_stir_rigid",
+  "project_name": "甲方搅拌",
+  "purpose": "Doc248 C2r: prescribed rigid paddle + Fig8a T IC + Fig10 Q shape + 15 kW ASSUMED heat (not literature PASS)",
+  "doc248_profile": "C2r",
+  "software_default": true,
+  "stirring": {
+    "enabled": true,
+    "mechanics_mode": "prescribed_rigid_rotation",
+    "paddle_mode": "rigid",
+    "rpm": 10,
+    "rpm_status": "confirmed",
+    "omega_ramp_s": 0.5,
+    "paddle_lowest_height_m": 0.18
+  },
+  "assembly": {
+    "stl_unit": "mm",
+    "roles": {
+      "coil": "assets/coil.STL",
+      "cooling_pipes": "assets/cooling-pipes-1.STL",
+      "crucible": "assets/glass.STL",
+      "paddle": "assets/stirring paddle.STL",
+      "paddle_solver": "assets/client_stir_paddle_solver_m.stl",
+      "thermocouple": "assets/thermal-couple-1.STL"
     }
+  },
+  "geometry": {
+    "crucible_mode": "import_stl",
+    "crucible_inner_diameter_m": 0.283,
+    "melt_height_m": 0.23,
+    "auto_place_thermocouple": true,
+    "paddle_offset_m": { "x": -0.067, "y": 0, "z": 0 },
+    "thermocouple_immersion_m": 0.12,
+    "thermocouple_offset_m": { "x": 0.0708, "y": 0, "z": 0.11 }
+  },
+  "material": {
+    "material_id": "french_table1_sigma16_borrowed",
+    "notes": "Doc248 default is rigid paddle; elastic soft-E is advanced option only"
+  },
+  "heating": {
+    "mode": "assumed_volumetric",
+    "heat_power_W": 15000,
+    "target_absorbed_power_W": 15000,
+    "generator_input_power_W": 30000,
+    "power_status": "ASSUMED",
+    "note": "UI 目标焦耳热 ↔ heat-power; Q CSV shapes only; NOT Biot–Savart EM yet"
+  },
+  "thermal": {
+    "t_initial_k": 1273.15,
+    "target_t_k": 1400.0,
+    "init_T_rz_csv": "docs/ophelie/reference/standard_data/doc248_seeds/SEED_CLIENT_STIR_Fig8a_T_rz.csv",
+    "init_Q_rz_csv": "docs/ophelie/reference/standard_data/doc248_seeds/SEED_CLIENT_STIR_Fig10_Q_rz.csv",
+    "boundary_mode": "adiabatic",
+    "emissivity": 0,
+    "h_bottom_W_m2K": 0,
+    "h_free_W_m2K": 0,
+    "h_side_W_m2K": 0,
+    "t_cool_K": 300
+  },
+  "numerics": {
+    "dp_m": 0.005,
+    "display_dp_coil_m": 0.0003,
+    "display_dp_cooling_m": 0.0003,
+    "prepare_bodies": ["glass", "rotor", "wall", "coil", "cooling_pipes"],
+    "relax_steps": 500,
+    "relax_vtp_every": 100
+  },
+  "run": {
+    "backend": "nvidia_sycl_gpu",
+    "end_time_s": 10.0,
+    "output_interval_s": 5.0,
+    "max_wall_hours": 48,
+    "hydro_settle_s": 0,
+    "profile": "c2r_rigid_heated"
+  },
+  "acceptance_scope": {
+    "claims_forbidden": [
+      "Do not label as literature PASS",
+      "Do not claim stainless elastic paddle as default",
+      "Do not label volumetric heat-power as solved EM",
+      "30 kW is generator input only"
+    ]
+  }
 }

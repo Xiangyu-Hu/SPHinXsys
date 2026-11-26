@@ -46,13 +46,21 @@ def validate_case(case: dict[str, Any]) -> dict[str, Any]:
             p = asset_path(case, paddle)
             if not p.is_file():
                 issues.append(_issue("assembly.roles.paddle", "error", "MISSING_STL", f"paddle STL not found: {p}"))
-        if mode != "elastic_driven":
+        # Doc248: prescribed rigid is the product default; elastic remains allowed.
+        allowed_mech = {
+            "elastic_driven",
+            "prescribed_rigid_rotation",
+            "prescribed_rigid",
+            "rigid",
+            "rigid_driven",
+        }
+        if mode not in allowed_mech:
             issues.append(
                 _issue(
                     "stirring.mechanics_mode",
                     "error",
                     "MECHANICS",
-                    f"stirring project requires mechanics_mode=elastic_driven, got {mode!r}; rigid fallback forbidden",
+                    f"stirring mechanics_mode={mode!r} unsupported; use prescribed_rigid_rotation (default) or elastic_driven",
                 )
             )
         solver_paddle = roles.get("paddle_solver")
@@ -188,7 +196,16 @@ def validate_case(case: dict[str, Any]) -> dict[str, Any]:
     except ValueError as e:
         issues.append(_issue("run.backend", "error", "BACKEND", str(e)))
 
-    need = ["nc_relax", "nc_run"] if not stir_on else ["stir_relax", "stir_f0"]
+    if not stir_on:
+        need = ["nc_relax", "nc_run"]
+    else:
+        rigid = mode in {
+            "prescribed_rigid_rotation",
+            "prescribed_rigid",
+            "rigid",
+            "rigid_driven",
+        }
+        need = ["stir_relax", "stir_rigid" if rigid else "stir_f0"]
     for key in need:
         b = resolve_binary(key)
         if not b.is_file():

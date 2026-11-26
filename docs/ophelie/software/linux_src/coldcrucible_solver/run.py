@@ -12,8 +12,21 @@ from typing import Any
 from .backend import apply_backend_env, backend_from_case, ensure_backend_or_raise
 from .case_io import asset_path, mechanics_mode, stirring_enabled
 from .events import emit, log
-from .paths import resolve_binary
+from .paths import REPO_ROOT, resolve_binary
 from .validate import validate_case
+
+
+def _resolve_data_path(rel_or_abs: str | None) -> Path | None:
+    """Resolve case CSV paths relative to SPHinXsys repo root when needed."""
+    if not rel_or_abs:
+        return None
+    p = Path(str(rel_or_abs)).expanduser()
+    if p.is_file():
+        return p.resolve()
+    cand = (REPO_ROOT / p).resolve()
+    if cand.is_file():
+        return cand
+    return p if p.is_absolute() else cand
 
 
 def _normalize_thermal_bc_mode(raw: str) -> str:
@@ -167,10 +180,10 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
     geom = case.get("geometry") or {}
     run_cfg = case.get("run") or {}
     dp = float(numerics.get("dp_m", 0.010 if not stir else 0.005))
-    melt_h = float(geom.get("melt_height_m", 0.180))
-    end_time = float(run_cfg.get("end_time_s", 0.10 if not stir else 0.05))
-    hydro_settle = float(run_cfg.get("hydro_settle_s", 0.15 if not stir else 0.05))
-    out_interval = float(run_cfg.get("output_interval_s", 0.05))
+    melt_h = float(geom.get("melt_height_m", 0.230))
+    end_time = float(run_cfg.get("end_time_s", 10.0 if not stir else 10.0))
+    hydro_settle = float(run_cfg.get("hydro_settle_s", 1.0 if not stir else 0.05))
+    out_interval = float(run_cfg.get("output_interval_s", 0.5 if not stir else 5.0))
 
     effective = {
         "case_id": case.get("case_id") or case.get("project_name"),
@@ -186,11 +199,13 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
         "heating_mode": (case.get("heating") or {}).get("mode", "none"),
         "material_id": (case.get("material") or {}).get("material_id"),
         "claims_forbidden": [
+            "Do not label as literature PASS",
             "Do not label E2 short window as full revolution",
             "Do not label prescribed heat (F1) as solved EM",
             "30 kW is generator input only",
         ],
         "prepared_fingerprint": json.loads((prepared / "prepared.json").read_text(encoding="utf-8")).get("fingerprint"),
+        "doc248_profile": case.get("doc248_profile"),
     }
     effective_path.write_text(json.dumps(effective, indent=2) + "\n", encoding="utf-8")
 
@@ -199,20 +214,35 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
         profile = run_cfg.get("profile", "isothermal_hydro")
         heat_mode = (case.get("heating") or {}).get("mode", "none")
         heat = case.get("heating") or {}
+        thermal = case.get("thermal") or {}
         try:
-            target_power = float(heat.get("melt_absorbed_power_W") or heat.get("generator_input_power_W") or 0.0)
+            target_power = float(
+                heat.get("target_absorbed_power_W")
+                or heat.get("melt_absorbed_power_W")
+                or heat.get("em_scaling_target_W")
+                or 0.0
+            )
         except (TypeError, ValueError):
             target_power = 0.0
         try:
             coil_current = float(heat.get("coil_current_A") or 0.0)
         except (TypeError, ValueError):
             coil_current = 0.0
-        # spatial_frozen_q / prescribed heat: do NOT pass --zero-q (that forces JouleHeat≡0).
-        # Bare --spatial-frozen-q without paper-flat-slip hits doc224 U_max>0.05 abort.
-        # Keep flat-slip + periodic EM. Settle length follows case/UI (physics-machine
-        # style ~0.05 s). Doc242 E1 once used settle≥1 s as a conservative floor; that
-        # made client demos crawl (dt collapses late in settle) — do not re-force 1.0.
-        use_frozen_q = heat_mode in ("spatial_frozen_q", "prescribed_volume_heat") and target_power > 0
+        # Doc248 C0 / client EM: fixed-power + periodic refresh. Do NOT pass --zero-q.
+        # --spatial-frozen-q is optional (legacy short demos); C0 standard omits it.
+        em_control = str(heat.get("em_control") or "").strip().lower()
+        use_em = (
+            target_power > 0
+            and (
+                em_control in ("fixed-power", "fixed_power")
+                or heat_mode
+                in (
+                    "spatial_frozen_q",
+                    "fixed_absorbed_power",
+                    "prescribed_volume_heat",
+                )
+            )
+        )
         cmd = [
             str(binary),
             "--client-nc-geometry",
@@ -222,19 +252,14 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
             f"--reload-dir={reload_dir}",
             f"--summary-json={summary_path}",
         ]
-        if use_frozen_q:
+        if use_em:
             try:
-                em_iv = float(heat.get("em_update_interval_s", 0.1))
+                em_iv = float(heat.get("em_update_interval_s", 0.5))
             except (TypeError, ValueError):
-                em_iv = 0.1
+                em_iv = 0.5
             aind = str(heat.get("aind", "off") or "off")
-            # Respect case/UI hydro_settle_s; 0/missing → 0.05 s (not 1.0).
-            # Keep the user's run.output_interval_s for VTP frames — do NOT coarsen
-            # to end_time/4 (that left only ~3 mid-run frames).
-            em_settle = hydro_settle if hydro_settle > 0 else 0.05
+            em_settle = hydro_settle if hydro_settle > 0 else 1.0
             knobs0 = _hydro_settle_knobs(run_cfg)
-            # U_quiet needs headroom above min_time; short ceilings (e.g. 0.02 s)
-            # usually exit on max_time with O(1) acoustic ringing and look like a crash.
             settle_floor = max(0.05, knobs0["min_time"] + 0.04)
             if em_settle + 1e-12 < settle_floor:
                 emit(
@@ -246,8 +271,6 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
                     ),
                 )
                 em_settle = settle_floor
-            # Lit heated NC aborts at absolute U_max>0.05 (~t=0.05 s). Client long
-            # demos override via --doc224-u-blowup-gate (physics Doc224 CLI).
             try:
                 u_blowup_gate = float(run_cfg.get("u_blowup_gate_mps", 50.0))
             except (TypeError, ValueError):
@@ -264,10 +287,9 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
                         f"if flow finishes cleanly."
                     ),
                 )
-            state_iv = out_interval if out_interval > 0 else 0.02
+            state_iv = out_interval if out_interval > 0 else 0.5
             cmd += [
                 "--doc223-paper-flat-slip-top",
-                "--spatial-frozen-q",
                 "--em-control=fixed-power",
                 f"--target-absorbed-power={target_power}",
                 "--thermo-em-coupling=periodic",
@@ -276,9 +298,46 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
                 "--enable-thermal-diffusion",
                 f"--end-time={end_time}",
                 f"--state-record-interval={state_iv}",
-                "--meridional-average-start=0.5",
+                "--meridional-average-start=1.0",
+                "--boundary-face-t-mode=local_dt_dz",
                 f"--doc224-u-blowup-gate={u_blowup_gate}",
             ]
+            if heat_mode == "spatial_frozen_q" or bool(heat.get("spatial_frozen_q")):
+                cmd.append("--spatial-frozen-q")
+            # Doc248 Q-shape levers (ASSUMED engineering, not Maxwell PASS)
+            try:
+                kappa = float(heat.get("doc246_q_upper_kappa", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                kappa = 0.0
+            if kappa > 0:
+                cmd.append(f"--doc246-q-upper-kappa={kappa}")
+                effective["doc246_q_upper_kappa"] = kappa
+            try:
+                coil_lo = float(geom.get("coil_z_frac_lo", heat.get("coil_z_frac_lo", float("nan"))))
+            except (TypeError, ValueError):
+                coil_lo = float("nan")
+            try:
+                coil_hi = float(geom.get("coil_z_frac_hi", heat.get("coil_z_frac_hi", float("nan"))))
+            except (TypeError, ValueError):
+                coil_hi = float("nan")
+            if math.isfinite(coil_lo):
+                cmd.append(f"--client-nc-coil-z-frac-lo={coil_lo}")
+                effective["coil_z_frac_lo"] = coil_lo
+            if math.isfinite(coil_hi):
+                cmd.append(f"--client-nc-coil-z-frac-hi={coil_hi}")
+                effective["coil_z_frac_hi"] = coil_hi
+            init_t = _resolve_data_path(
+                thermal.get("init_T_rz_csv") or heat.get("init_T_rz_csv")
+            )
+            if init_t is not None and init_t.is_file():
+                cmd.append(f"--init-T-rz-csv={init_t}")
+                effective["init_T_rz_csv"] = str(init_t)
+            elif thermal.get("init_T_rz_csv"):
+                emit(
+                    "warning",
+                    stage="run",
+                    message=f"init_T_rz_csv not found: {thermal.get('init_T_rz_csv')}; falling back to isothermal T0",
+                )
             effective["u_blowup_gate_mps"] = u_blowup_gate
             _append_hydro_settle_flags(cmd, em_settle, run_cfg, effective)
             if coil_current > 0:
@@ -297,13 +356,14 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
                 "info",
                 stage="run",
                 message=(
-                    f"NC EM heating enabled: mode={heat_mode} target_power={target_power} W "
-                    f"coil_current={coil_current} A flat_slip_top settle_max={em_settle}s "
-                    f"U_quiet={knobs['u_quiet']} quiet_steps={knobs['quiet_steps']} "
-                    f"thermal_bc={bc} VTP_interval={state_iv}s (~{approx_frames} frames)"
+                    f"甲方 NC EM: mode={heat_mode} target_absorbed={target_power} W "
+                    f"(ASSUMED) em_iv={em_iv}s settle_max={em_settle}s "
+                    f"U_quiet={knobs['u_quiet']} thermal_bc={bc} "
+                    f"init_T={'yes' if effective.get('init_T_rz_csv') else 'isothermal'} "
+                    f"VTP_interval={state_iv}s (~{approx_frames} frames); 勿标文献 PASS"
                 ),
             )
-            phys_label = "nc_spatial_frozen_q"
+            phys_label = "nc_doc248_fixed_power_em"
         else:
             cmd.append("--zero-q")
             settle_s = hydro_settle if hydro_settle > 0 else 0.05
@@ -330,45 +390,111 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
             phys_label = "nc_flow"
         work = binary.parent
     else:
-        heat_mode = (case.get("heating") or {}).get("mode", "none")
-        if heat_mode in ("prescribed_volume_heat", "f1"):
+        heat = case.get("heating") or {}
+        thermal = case.get("thermal") or {}
+        stirring = case.get("stirring") or {}
+        heat_mode = heat.get("mode", "none")
+        mech = mechanics_mode(case)
+        # Doc248: product default = prescribed rigid; elastic is advanced option.
+        rigid_modes = {
+            "prescribed_rigid_rotation",
+            "prescribed_rigid",
+            "rigid",
+            "rigid_driven",
+        }
+        use_rigid = mech in rigid_modes or str(stirring.get("paddle_mode", "")).lower() in (
+            "rigid",
+            "prescribed_rigid",
+        )
+        use_elastic_heat = (not use_rigid) and heat_mode in ("prescribed_volume_heat", "f1", "assumed_volumetric")
+        if use_rigid:
+            binary = resolve_binary("stir_rigid")
+            phys_label = "stir_doc248_c2r_rigid_heated_ASSUMED"
+        elif use_elastic_heat:
             binary = resolve_binary("stir_f1")
-            if not binary.is_file():
-                emit("error", stage="run", message=f"F1 binary missing: {binary}")
-                return 2
             phys_label = "stir_f1_prescribed_heat_NOT_EM"
         else:
             binary = resolve_binary("stir_f0")
             phys_label = "stir_f0_isothermal_elastic_fsi"
+        if not binary.is_file():
+            emit("error", stage="run", message=f"stir binary missing: {binary}")
+            return 2
         roles = (case.get("assembly") or {}).get("roles") or {}
         rotor_rel = roles.get("paddle_solver") or roles.get("paddle")
         rotor = asset_path(case, rotor_rel)
-        # solver often expects rotor under its own data/; copy if needed
         data_rotor = binary.parent / "data" / "client_stir_paddle_solver_m.stl"
         if data_rotor.is_file():
             rotor_arg = str(data_rotor)
         else:
             rotor_arg = str(rotor)
+        try:
+            omega_ramp = float(stirring.get("omega_ramp_s", 0.5 if use_rigid else 0.05))
+        except (TypeError, ValueError):
+            omega_ramp = 0.5 if use_rigid else 0.05
+        try:
+            max_wall_h = float(run_cfg.get("max_wall_hours", 48.0 if use_rigid else 2.0))
+        except (TypeError, ValueError):
+            max_wall_h = 48.0 if use_rigid else 2.0
         cmd = [
             str(binary),
             f"--reload-dir={reload_dir}",
             f"--rotor-stl={rotor_arg}",
             f"--end-time={end_time}",
-            "--omega-ramp=0.05",
+            f"--omega-ramp={omega_ramp}",
             "--c0=8",
-            "--clamp-top-band=0.05",
-            "--max-wall-hours=2",
+            f"--max-wall-hours={max_wall_h}",
             f"--out-dir={run_dir / 'solver_out'}",
             f"--summary-json={summary_path}",
         ]
-        if "f1" in phys_label:
-            heat_w = float((case.get("heating") or {}).get("prescribed_heat_power_W", 1000.0))
-            cmd.append(f"--heat-power={heat_w}")
-            emit(
-                "warning",
-                stage="run",
-                message="prescribed volume heat path; NOT real EM / NOT verified 30 kW absorbed",
+        if not use_rigid:
+            cmd.append("--clamp-top-band=0.05")
+        # Target joule/heat power (UI: 目标焦耳热). Rigid/elastic use --heat-power=.
+        try:
+            heat_w = float(
+                heat.get("heat_power_W")
+                or heat.get("target_absorbed_power_W")
+                or heat.get("prescribed_heat_power_W")
+                or heat.get("melt_absorbed_power_W")
+                or 0.0
             )
+        except (TypeError, ValueError):
+            heat_w = 0.0
+        if use_rigid or use_elastic_heat:
+            if heat_w <= 0:
+                heat_w = 15000.0
+            cmd.append(f"--heat-power={heat_w}")
+            effective["target_heat_power_W"] = heat_w
+            effective["power_status"] = heat.get("power_status") or "ASSUMED"
+            emit(
+                "info",
+                stage="run",
+                message=(
+                    f"甲方搅拌: mode={'刚体' if use_rigid else '弹性'} "
+                    f"目标热功率={heat_w} W（ASSUMED 体热源/形状归一；勿标文献 PASS）"
+                ),
+            )
+        init_t = _resolve_data_path(thermal.get("init_T_rz_csv"))
+        init_q = _resolve_data_path(thermal.get("init_Q_rz_csv") or heat.get("init_Q_rz_csv"))
+        if init_t is not None and init_t.is_file():
+            cmd.append(f"--init-T-rz-csv={init_t}")
+            effective["init_T_rz_csv"] = str(init_t)
+        if init_q is not None and init_q.is_file():
+            cmd.append(f"--init-Q-rz-csv={init_q}")
+            effective["init_Q_rz_csv"] = str(init_q)
+        try:
+            target_t = float(thermal.get("target_t_k") or 0.0)
+        except (TypeError, ValueError):
+            target_t = 0.0
+        if use_rigid and target_t > 0:
+            cmd.append(f"--target-T-K={target_t}")
+            effective["target_t_k"] = target_t
+        if out_interval > 0:
+            cmd += [
+                f"--state-record-interval={out_interval}",
+                "--screen-every=20",
+                "--csv-every=20",
+            ]
+        effective_path.write_text(json.dumps(effective, indent=2) + "\n", encoding="utf-8")
         work = binary.parent
 
     cancel_path = run_dir / "cancel.request"

@@ -13,6 +13,10 @@
 # Ophelie software example cases + physics_contract schemas
 !docs/ophelie/software/linux_src/examples/**/case.json
 !docs/ophelie/software/linux_src/physics_contract/**/*.json
+!docs/ophelie/reference/doc248_client_cases/configs/**/*.json
+# Keep dense seed grids local (rebuild on demand); track ≤101² keepers only
+docs/ophelie/reference/standard_data/doc247_seeds/*_dense*.csv
+docs/ophelie/reference/standard_data/**/*_INITIAL_GUESS*.csv
 
 ##### Windows
 # Windows thumbnail cache files
@@ -1081,11 +1085,67 @@ RH200_OPHELIE_CLIENT_PROGRESS_REPORT.toc
 
 ##### OPHELIE round packs / run dumps under docs (keep local; never track)
 # Literature/standard CSV+PNG live in docs/ophelie/reference/standard_data/ and jacoutot_sigma_t/
+# Source of truth for code is tests/.../extra_src and case folders — never store .cpp/.h/.patch under docs/.
 docs/ophelie/reference/DOC*_ROUND_PACK*/
 docs/ophelie/reference/DOC*_ROUND_PACK*.tar.gz
 docs/ophelie/reference/DOC*_ROUND_PACK*.tar.gz.sha256
 docs/ophelie/reference/doc*_runs/
 docs/ophelie/reference/doc*_literature/
+docs/ophelie/reference/doc*_french_theses/
+docs/ophelie/reference/doc*_extracted/
+docs/ophelie/reference/client_physics_handoff_doc*/
+docs/ophelie/reference/client_physics_handoff_doc*.tar.gz
+docs/ophelie/reference/client_physics_handoff_doc*.tar.gz.sha256
+# Unpacked round handoffs + archives (keep on disk; do not track)
+docs/ophelie/reference/OPHELIE_Doc*_round_handoff_*/
+docs/ophelie/reference/OPHELIE_Doc*_*.tar.gz
+docs/ophelie/reference/OPHELIE_Doc*_*.tar.gz.sha256
+docs/ophelie/reference/OPHELIE_Doc*_*.sha256
+docs/ophelie/reference/OPHELIE_Doc*_round_handoff_*_README.md
+docs/ophelie/reference/OPHELIE_Doc*_WORK_SUMMARY_ZH.md
+# Full digitization kits (large grids/figures); keepers live under standard_data/doc247_*
+docs/ophelie/reference/doc247_french_digitization_kit/
+docs/ophelie/reference/doc247_longrun_four_cases/overnight_6h/
+docs/ophelie/reference/doc247_longrun_four_cases/**/out/
+docs/ophelie/reference/doc247_longrun_four_cases/**/trz_snaps/
+docs/ophelie/reference/doc247_longrun_four_cases/**/run.log
+docs/ophelie/reference/doc247_longrun_four_cases/**/summary.json
+docs/ophelie/reference/doc248_client_cases/runs/
+docs/ophelie/reference/doc248_client_cases/evidence/
+# Plot/export packs + local scratch (VTP/monitor dumps); keep on disk only
+docs/ophelie/reference/**/packs/
+docs/ophelie/搅拌*/
+docs/ophelie/**/*.pdf
+# Archives / binary dumps anywhere under docs/ophelie
+docs/ophelie/*.zip
+docs/ophelie/**/*.zip
+docs/ophelie/**/*.tar.gz
+docs/ophelie/**/*.tar.gz.sha256
+# Canonical Doc248 C0 GPT / hybrid IC under configs/ (track; zip exception below)
+!docs/ophelie/reference/doc248_client_cases/configs/client_nc_gpt_H230.meta.json
+!docs/ophelie/reference/doc248_client_cases/configs/client_nc_gpt_H230_T_rz.csv
+# csv/preview local-only:
+# hybrid IC local-only
+!docs/ophelie/reference/doc248_client_cases/configs/gpt_nc_ic/
+# zip/csv/previews are local-only (see Large local-only block below)
+# !docs/ophelie/reference/doc248_client_cases/configs/OPHELIE_Client_NC_Initial_Temperature_Field-230mm.zip
+# Optional leftover stir scripts/configs not used on this machine
+docs/ophelie/reference/doc248_client_cases/configs/fig8_seed_normalized_preview.png
+docs/ophelie/reference/doc248_client_cases/configs/C3_effective.json
+docs/ophelie/reference/doc248_client_cases/configs/C4_effective.json
+docs/ophelie/reference/doc248_client_cases/configs/C5_effective.json
+docs/ophelie/reference/doc248_client_cases/scripts/
+docs/ophelie/reference/doc248_client_cases/04_run_C3_stir_stainless.sh
+docs/ophelie/reference/doc248_client_cases/05_run_C4_stir_rigid.sh
+docs/ophelie/reference/doc248_client_cases/06_run_C5_stir_em30.sh
+local-deps/
+# Simulation outputs under docs (never track)
+docs/ophelie/**/*.vtp
+docs/ophelie/**/*.vtk
+docs/ophelie/**/*.log
+docs/ophelie/**/run.log
+docs/ophelie/**/output/
+docs/ophelie/**/output_backup/
 docs/ophelie/welding/**/gate*_smoke/
 docs/ophelie/welding/**/*_vtp/
 docs/ophelie/welding/**/*.vtp
@@ -1100,6 +1160,7 @@ tests/extra_source_and_tests/3d_examples/*/lib/
 # Heavy run dumps under docs (keep summary JSON via exceptions above; skip VTP/log)
 docs/ophelie/reference/elastic_paddle_runs_*/**/*.vtp
 docs/ophelie/reference/elastic_paddle_runs_*/**/*.log
+docs/ophelie/reference/elastic_paddle_runs_*/**/out/
 # Client proprietary Office blobs under software/ (keep the md plan only)
 docs/ophelie/software/*.docx
 docs/ophelie/software/*.DOCX
@@ -1122,3 +1183,14 @@ tests/extra_source_and_tests/3d_examples/test_3d_ophelie_induction_demo/scripts/
 /*.pdf
 /docs/ophelie_demo_baseline.md
 
+
+
+# Large local-only IC/assets (keep on disk; do not push)
+docs/ophelie/reference/doc248_client_cases/configs/OPHELIE_Client_NC_Initial_Temperature_Field-230mm.zip
+# client_nc_gpt_H230_T_rz.csv tracked (standard IC; ~1MB)
+docs/ophelie/reference/doc248_client_cases/configs/client_nc_gpt_H230_preview.png
+docs/ophelie/reference/doc248_client_cases/configs/client_nc_hybrid_tongue_v6_H230*
+docs/ophelie/reference/doc248_client_cases/configs/gpt_nc_ic/OPHELIE_Client_NC_Initial_Temperature.png
+docs/ophelie/reference/standard_data/doc247_seeds/SEED_STIR_Fig10_Qshape_PLACEHOLDER_from_Fig6*
+docs/ophelie/reference/standard_data/doc247_french_digitization/figures/
+docs/ophelie/reference/standard_data/doc248_seeds/figures/
