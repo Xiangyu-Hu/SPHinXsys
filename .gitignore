@@ -1054,3 +1054,6 @@ _codeql_detected_source_root
 
 # Codex
 .codex
+
+# Leftover Ophelie / Doc248 client artifacts from other branches (not part of feature/electromagnetic)
+docs/ophelie/
