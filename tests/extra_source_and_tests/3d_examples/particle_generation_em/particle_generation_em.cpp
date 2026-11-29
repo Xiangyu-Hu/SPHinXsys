@@ -2,9 +2,11 @@
  * @file  particle_generation_em.cpp
  * @brief Particle generation and relaxation for TEAM7 (native STL, SI meters).
  *
- * All bodies use framework AdaptiveBody + AdaptiveNearSurface (air uses distance to coil/plate union).
- * Uniform lattice: --team7-local-refinement-level=0 (same pattern as test_3d_particle_relaxation_sycl).
- * Multires (air only): --team7-local-refinement-level=N; coil/plate always uniform at dp_reference.
+ * All bodies use framework AdaptiveBody. Coil/plate: AdaptiveNearSurface (uniform levels=0).
+ * Air MR: AdaptiveWithinShape on coil∪plate AABB (+ --team7-air-fine-band-m pad), like free_stream MR.
+ * Uniform lattice: --team7-local-refinement-level=0.
+ * Multires (air only): --team7-local-refinement-level=N; coil uniform at dp_reference;
+ * plate uniform at --team7-dp-plate (default = dp_reference).
  *
  * Examples (published under ./reload_cases/<case_id>/):
  *   Uniform legacy 6 mm:  --team7-case=uniform-legacy-dp6
@@ -58,7 +60,7 @@ class AirShape : public ComplexShape
     }
 };
 
-constexpr Real k_kernel_h_spacing_ratio = 1.15;
+// Plate may inflate h/spacing via team7NativePlateKernelHSpacingRatio when dp_plate < dp_reference.
 
 } // namespace
 
@@ -73,7 +75,8 @@ int main(int ac, char *av[])
     printTeam7NativeGeometryConfig(config);
 
     const Real sph_system_resolution = team7NativeSphReferenceDp(config);
-    const Real solid_global_resolution = team7NativeSolidAdaptiveGlobalResolution(config);
+    const Real coil_global_resolution = team7NativeSolidAdaptiveGlobalResolution(config);
+    const Real plate_global_resolution = team7NativePlateAdaptiveGlobalResolution(config);
     const int air_refinement_levels = team7NativeAirRefinementLevels(config);
     const int solid_refinement_levels = team7NativeSolidRefinementLevels(config);
 
@@ -81,6 +84,7 @@ int main(int ac, char *av[])
               << " discretization=" << team7NativeDiscretizationLabel(config)
               << " reload_case_id=" << team7NativeReloadCaseId(config)
               << " dp_reference_m=" << config.dp_reference
+              << " dp_plate_m=" << plate_global_resolution
               << " sph_system_resolution_m=" << sph_system_resolution
               << " coil_plate_refinement_levels=" << solid_refinement_levels
               << " air_refinement_levels=" << air_refinement_levels
@@ -94,24 +98,30 @@ int main(int ac, char *av[])
     filterSphinxsysCommandlineArgs(ac, av, sph_arg_storage, sph_argv);
     sph_system.handleCommandlineOptions(static_cast<int>(sph_argv.size()), sph_argv.data());
 
-    auto &inner_boundary_shape =
-        sph_system.addShape<AphiTeam7NativeInnerBoundaryShape>("InnerBoundary", config.stl_scale);
+    auto &refinement_region_shape = sph_system.addShape<GeometricShapeBox>(
+        team7NativeConductorRefinementBounds(config), "AirRefinementRegion");
 
-    AphiTeam7NativeAdaptiveNearSurface solid_adaptation(solid_global_resolution, k_kernel_h_spacing_ratio, 1.0,
-                                                        solid_refinement_levels);
-    AphiTeam7NativeAdaptiveNearInnerSurface air_adaptation(
-        team7NativeAirAdaptiveGlobalResolution(config), k_kernel_h_spacing_ratio, 1.0, air_refinement_levels,
-        &inner_boundary_shape);
+    AphiTeam7NativeAdaptiveNearSurface coil_adaptation(
+        coil_global_resolution, team7NativeCoilKernelHSpacingRatio(config), 1.0, solid_refinement_levels);
+    AphiTeam7NativeAdaptiveNearSurface plate_adaptation(
+        plate_global_resolution, team7NativePlateKernelHSpacingRatio(config), 1.0, solid_refinement_levels);
+    AphiTeam7NativeAdaptiveWithinRefinement air_adaptation(
+        team7NativeAirAdaptiveGlobalResolution(config), team7NativeAirKernelHSpacingRatio(config), 1.0,
+        air_refinement_levels, &refinement_region_shape);
+    std::cout << "particle_generation_em plate_h_match_air=" << (team7NativePlateHMatchAirEnabled(config) ? 1 : 0)
+              << " plate_h_spacing_ratio=" << team7NativePlateKernelHSpacingRatio(config)
+              << " plate_h_ref_m=" << (team7NativePlateKernelHSpacingRatio(config) * plate_global_resolution)
+              << "\n";
 
     using Team7AdaptiveCoilBody = AdaptiveBody<AphiTeam7NativeAdaptiveNearSurface, SolidBody>;
     using Team7AdaptivePlateBody = AdaptiveBody<AphiTeam7NativeAdaptiveNearSurface, SolidBody>;
-    using Team7AdaptiveAirBody = AdaptiveBody<AphiTeam7NativeAdaptiveNearInnerSurface, RealBody>;
+    using Team7AdaptiveAirBody = AdaptiveBody<AphiTeam7NativeAdaptiveWithinRefinement, RealBody>;
 
     Team7AdaptiveCoilBody &coil_body = sph_system.addAdaptiveBody<SolidBody, AphiTeam7NativeAdaptiveNearSurface>(
-        solid_adaptation, makeShared<CoilShape>("Coil", config.stl_scale));
+        coil_adaptation, makeShared<CoilShape>("Coil", config.stl_scale));
     Team7AdaptivePlateBody &plate_body = sph_system.addAdaptiveBody<SolidBody, AphiTeam7NativeAdaptiveNearSurface>(
-        solid_adaptation, makeShared<PlateShape>("Plate", config.stl_scale));
-    Team7AdaptiveAirBody &air_body = sph_system.addAdaptiveBody<RealBody, AphiTeam7NativeAdaptiveNearInnerSurface>(
+        plate_adaptation, makeShared<PlateShape>("Plate", config.stl_scale));
+    Team7AdaptiveAirBody &air_body = sph_system.addAdaptiveBody<RealBody, AphiTeam7NativeAdaptiveWithinRefinement>(
         air_adaptation,
         makeShared<AirShape>("Air", config.air_box_lower, config.air_box_upper, config.stl_scale));
 
@@ -125,7 +135,9 @@ int main(int ac, char *av[])
         plate_body.defineBodyLevelSetShape(par_ck)->correctLevelSetSign()->cleanLevelSet()->writeLevelSet();
     LevelSetShape *air_level_set =
         air_body.defineBodyLevelSetShape(par_ck)->correctLevelSetSign()->cleanLevelSet()->writeLevelSet();
-    sph_system.addShape<LevelSetShape>(air_body, inner_boundary_shape).writeLevelSet();
+    // free_stream MR: UpdateSmoothingLengthRatio uses a dedicated refinement LevelSet.
+    LevelSetShape *refinement_region_level_set =
+        sph_system.addShape<LevelSetShape>(air_body, refinement_region_shape).writeLevelSet();
 
     coil_body.generateParticles<BaseParticles, Lattice>();
     plate_body.generateParticles<BaseParticles, Lattice>();
@@ -185,7 +197,7 @@ int main(int ac, char *av[])
     auto &plate_update_smoothing_length_ratio =
         main_methods.addStateDynamics<UpdateSmoothingLengthRatio>(plate_body, *plate_level_set);
     auto &air_update_smoothing_length_ratio =
-        main_methods.addStateDynamics<UpdateSmoothingLengthRatio>(air_body, *air_level_set);
+        main_methods.addStateDynamics<UpdateSmoothingLengthRatio>(air_body, *refinement_region_level_set);
 
     auto &body_state_recorder = main_methods.addBodyStateRecorder<BodyStatesRecordingToVtpCK>(sph_system);
     body_state_recorder.addToWrite<Real>(coil_body, "SmoothingLengthRatio");

@@ -1,0 +1,13 @@
+case_id,section,status,notes
+R0_fb08,R0,done,"best max L2≈10.24%"
+P1_vac_gap,P1,done,"~10.7% same-J floor"
+P2_box,P2,passed,"TEAM7 free-insul off"
+P3_slab,P3,passed,"ideal slab Bx 2.4%@1.5mm"
+R3_plate_1p5,R3,failed,"solver true_rel=0.29; L2~100%; peak collapse"
+R3_plate1p5_diagnose,R3,done,"contact asymmetric: plate nb_mean_nz 10→2; air near 9→74; joule 5.19→0.03"
+R3b_plate_h_match,R3b,failed,"nb restored (2→12) but joule 0.095 vs 5.19; true_rel 0.29; L2~99%"
+goal_four_l2_le_10pct,goal,not_met,"best remains fb08 ~10.2%"
+freeze_round_2026-11-29,freeze,done,"see FREEZE_ROUND_2026-11-29.md + archives/team7_aphi_next_round_freeze_2026-11-29.tar.gz"
+A_V1_vacuum_vs_BS,A,done,"A1/A2 L2 10.7%/11.5% vs particle BS"
+A_V2_curl_ABS_vs_BS,A,done,"A1/A2 L2 1.84%/1.94% — curl not the vacuum floor"
+A_gate_to_C,A,triggered,"A-V2 << A-V1 → start source/induction split (C)"

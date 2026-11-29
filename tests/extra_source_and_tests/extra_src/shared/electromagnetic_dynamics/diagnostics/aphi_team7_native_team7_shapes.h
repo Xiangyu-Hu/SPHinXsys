@@ -50,6 +50,7 @@ class Team7TolerantAdaptiveCellLinkedList : public CellLinkedList<AdaptiveSmooth
     }
 
   private:
+    /** level 0 is coarsest (MultiResolutionMeshField); clamp cutoff overshoot to level 0. */
     UnsignedInt getMeshLevelWithTolerance(Real particle_cutoff_radius)
     {
         for (UnsignedInt level = resolution_levels_; level != 0; --level)
@@ -63,13 +64,8 @@ class Team7TolerantAdaptiveCellLinkedList : public CellLinkedList<AdaptiveSmooth
         }
         if (resolution_levels_ > 0)
         {
-            const UnsignedInt coarsest_level = resolution_levels_ - 1;
-            const Real coarsest_spacing = getMesh(coarsest_level).GridSpacing();
-            const Real fallback_tolerance = SMAX(SqrtEps, Real(1.0e-4) * coarsest_spacing);
-            if (particle_cutoff_radius - coarsest_spacing < fallback_tolerance)
-            {
-                return coarsest_level;
-            }
+            // Relaxation / FP can leave coarse particles with rc slightly above coarsest grid.
+            return 0;
         }
         std::cout << "\n Error: Team7TolerantAdaptiveCellLinkedList level searching out of bound!" << std::endl;
         std::cout << __FILE__ << ':' << __LINE__ << std::endl;
@@ -96,7 +92,7 @@ class AphiTeam7NativeAdaptiveNearSurface : public AdaptiveNearSurface
     }
 };
 
-/** Air spacing vs distance to coil/plate union. */
+/** Air spacing vs distance to coil/plate union (surface-based; kept for diagnostics). */
 class AphiTeam7NativeAdaptiveNearInnerSurface : public AphiTeam7NativeAdaptiveNearSurface
 {
   public:
@@ -116,6 +112,38 @@ class AphiTeam7NativeAdaptiveNearInnerSurface : public AphiTeam7NativeAdaptiveNe
 
   private:
     Shape *inner_shape_;
+};
+
+/**
+ * Air MR finest band = interior of a conductor AABB (+ pad), matching free_stream MR
+ * AdaptiveWithinShape + dedicated refinement LevelSet. Covers the plate–coil air gap
+ * (incl. A1–B1 at z=34 mm) which surface-distance NearSurface leaves too coarse.
+ */
+class AphiTeam7NativeAdaptiveWithinRefinement : public AdaptiveWithinShape
+{
+  public:
+    AphiTeam7NativeAdaptiveWithinRefinement(Real global_resolution, Real h_spacing_ratio, Real refinement_to_global,
+                                            int local_refinement_level, Shape *refinement_shape)
+        : AdaptiveWithinShape(global_resolution, h_spacing_ratio, refinement_to_global, local_refinement_level),
+          refinement_shape_(refinement_shape)
+    {
+    }
+
+    UniquePtr<BaseCellLinkedList> createCellLinkedList(const BoundingBoxd &domain_bounds,
+                                                       BaseParticles &base_particles) override
+    {
+        return makeUnique<Team7TolerantAdaptiveCellLinkedList>(
+            domain_bounds, getKernel()->CutOffRadius(), LocalRefinementLevel() + 1, base_particles, *this);
+    }
+
+    Real getLocalSpacing(Shape &shape, const Vecd &position) override
+    {
+        (void)shape;
+        return AdaptiveWithinShape::getLocalSpacing(*refinement_shape_, position);
+    }
+
+  private:
+    Shape *refinement_shape_;
 };
 
 } // namespace test

@@ -6,9 +6,12 @@
 #include "electromagnetic_dynamics/aphi_multibody_contact_gmres_ck.h"
 #include "electromagnetic_dynamics/aphi_matrix_free_solve_ck.hpp"
 #include "electromagnetic_dynamics/diagnostics/aphi_source_driven_em_solve_helpers.h"
+#include "electromagnetic_dynamics/diagnostics/aphi_free_insulation_neumann_helpers.h"
 #include "electromagnetic_dynamics/diagnostics/aphi_team7_native_geometry_config.h"
 #include "electromagnetic_dynamics/diagnostics/aphi_team7_native_team7_shapes.h"
 #include "electromagnetic_dynamics/diagnostics/aphi_team7_native_coil_source_helpers.h"
+
+#include <memory>
 #include "electromagnetic_dynamics/test_helpers/aphi_em_observable_helpers.h"
 #include "electromagnetic_dynamics/test_helpers/aphi_gmres_benchmark_helpers.h"
 #include "electromagnetic_dynamics/test_helpers/aphi_team7_contact_test_helpers.h"
@@ -269,7 +272,7 @@ inline bool team7NativeGeometryAuditPassed(const AphiTeam7NativeGeometryAuditSum
 /** Framework adaptive bodies (same pattern as particle_generation_em / particle_relaxation). */
 using Team7NativeAdaptiveCoilBody = AdaptiveBody<AphiTeam7NativeAdaptiveNearSurface, SolidBody>;
 using Team7NativeAdaptivePlateBody = AdaptiveBody<AphiTeam7NativeAdaptiveNearSurface, SolidBody>;
-using Team7NativeAdaptiveAirBody = AdaptiveBody<AphiTeam7NativeAdaptiveNearInnerSurface, RealBody>;
+using Team7NativeAdaptiveAirBody = AdaptiveBody<AphiTeam7NativeAdaptiveWithinRefinement, RealBody>;
 using Team7NativeAdaptiveCoilInner = Inner<Relation<Team7NativeAdaptiveCoilBody>>;
 using Team7NativeAdaptivePlateInner = Inner<Relation<Team7NativeAdaptivePlateBody>>;
 using Team7NativeAdaptiveAirInner = Inner<Relation<Team7NativeAdaptiveAirBody>>;
@@ -317,22 +320,26 @@ struct AphiTeam7NativeReloadContactCase
             sph_system.handleCommandlineOptions(static_cast<int>(sph_argv.size()), sph_argv.data());
         }
 
-        const Real solid_global_resolution = team7NativeSolidAdaptiveGlobalResolution(geometry_config);
+        const Real coil_global_resolution = team7NativeSolidAdaptiveGlobalResolution(geometry_config);
+        const Real plate_global_resolution = team7NativePlateAdaptiveGlobalResolution(geometry_config);
         const int air_refinement_levels = team7NativeAirRefinementLevels(geometry_config);
         const int solid_refinement_levels = team7NativeSolidRefinementLevels(geometry_config);
-        auto &inner_boundary_shape =
-            sph_system.addShape<AphiTeam7NativeInnerBoundaryShape>("InnerBoundary", geometry_config.stl_scale);
+        auto &refinement_region_shape = sph_system.addShape<GeometricShapeBox>(
+            team7NativeConductorRefinementBounds(geometry_config), "AirRefinementRegion");
 
-        AphiTeam7NativeAdaptiveNearSurface solid_adaptation(solid_global_resolution, 1.15, 1.0, solid_refinement_levels);
-        AphiTeam7NativeAdaptiveNearInnerSurface air_adaptation(
-            team7NativeAirAdaptiveGlobalResolution(geometry_config), 1.15, 1.0, air_refinement_levels,
-            &inner_boundary_shape);
+        AphiTeam7NativeAdaptiveNearSurface coil_adaptation(
+            coil_global_resolution, team7NativeCoilKernelHSpacingRatio(geometry_config), 1.0, solid_refinement_levels);
+        AphiTeam7NativeAdaptiveNearSurface plate_adaptation(
+            plate_global_resolution, team7NativePlateKernelHSpacingRatio(geometry_config), 1.0, solid_refinement_levels);
+        AphiTeam7NativeAdaptiveWithinRefinement air_adaptation(
+            team7NativeAirAdaptiveGlobalResolution(geometry_config),
+            team7NativeAirKernelHSpacingRatio(geometry_config), 1.0, air_refinement_levels, &refinement_region_shape);
 
         Team7NativeAdaptiveCoilBody &coil = sph_system.addAdaptiveBody<SolidBody, AphiTeam7NativeAdaptiveNearSurface>(
-            solid_adaptation, makeShared<AphiTeam7NativeCoilShape>("Coil"));
+            coil_adaptation, makeShared<AphiTeam7NativeCoilShape>("Coil"));
         Team7NativeAdaptivePlateBody &plate = sph_system.addAdaptiveBody<SolidBody, AphiTeam7NativeAdaptiveNearSurface>(
-            solid_adaptation, makeShared<AphiTeam7NativePlateShape>("Plate"));
-        Team7NativeAdaptiveAirBody &air = sph_system.addAdaptiveBody<RealBody, AphiTeam7NativeAdaptiveNearInnerSurface>(
+            plate_adaptation, makeShared<AphiTeam7NativePlateShape>("Plate"));
+        Team7NativeAdaptiveAirBody &air = sph_system.addAdaptiveBody<RealBody, AphiTeam7NativeAdaptiveWithinRefinement>(
             air_adaptation,
             makeShared<AphiTeam7NativeAirShape>("Air", geometry_config.air_box_lower, geometry_config.air_box_upper));
 
@@ -348,6 +355,15 @@ struct AphiTeam7NativeReloadContactCase
                 if (team7NativeReloadXmlHasSmoothingLengthRatio(reload_body_name))
                 {
                     particles->reloadExtraVariable<Real>("SmoothingLengthRatio");
+                    // Clamp FP/relaxation overshoot past coarsest spacing (h_ratio < 1).
+                    Real *h_ratio = particles->getVariableDataByName<Real>("SmoothingLengthRatio");
+                    for (size_t i = 0; i != particles->TotalRealParticles(); ++i)
+                    {
+                        if (h_ratio[i] < Real(1))
+                        {
+                            h_ratio[i] = Real(1);
+                        }
+                    }
                 }
                 else if (team7NativeRefinementActive(geometry_config))
                 {
@@ -378,7 +394,10 @@ struct AphiTeam7NativeReloadContactCase
         setup_adaptive_body(air, "Air");
 
         std::cout << "team7_native_reload adaptive_bodies=1 coil_plate_levels=" << solid_refinement_levels
-                  << " air_levels=" << air_refinement_levels
+                  << " air_levels=" << air_refinement_levels << " dp_plate_m=" << plate_global_resolution
+                  << " plate_h_match_air=" << (team7NativePlateHMatchAirEnabled(geometry_config) ? 1 : 0)
+                  << " plate_h_spacing_ratio=" << team7NativePlateKernelHSpacingRatio(geometry_config)
+                  << " plate_h_ref_m=" << plate.getSPHAdaptation().ReferenceSmoothingLength()
                   << " air_particles=" << air.getBaseParticles().TotalRealParticles()
                   << " coil_particles=" << coil.getBaseParticles().TotalRealParticles()
                   << " plate_particles=" << plate.getBaseParticles().TotalRealParticles() << std::endl;
@@ -391,8 +410,11 @@ struct AphiTeam7NativeReloadContactCase
         coil_to_air_ck_ = &sph_system.addContactRelation(coil, StdVec<Team7NativeAdaptiveAirBody *>{&air});
         plate_to_air_ck_ = &sph_system.addContactRelation(plate, StdVec<Team7NativeAdaptiveAirBody *>{&air});
 
-        sph_system.initializeSystemCellLinkedLists();
-        sph_system.initializeSystemConfigurations();
+        // Match SYCL multires examples (e.g. free_stream_around_cylinder_mr_sycl): build
+        // cell lists / relations via CK UpdateCellLinkedList on the finest mesh. Host
+        // initializeSystemCellLinkedLists() uses AdaptiveSmoothingLength::getMeshLevel and
+        // aborts when coarse-particle cutoff slightly exceeds the coarsest grid spacing.
+        updateRelations();
     }
 
     Team7NativeAdaptiveAirInner &air_inner() { return *air_inner_ck_; }
@@ -503,6 +525,25 @@ struct AphiTeam7NativeReloadSourceDrivenSmokeSpec
     bool vacuum_plate_nonconductive = false;
 };
 
+/** Optional GMRES overrides for diagnostics (§1 tighter residual): TEAM7_GMRES_TOL,
+ *  TEAM7_GMRES_MAX_OUTER, TEAM7_GMRES_RESTART, TEAM7_DIAGNOSTIC_MAX_TRUE_REL. */
+inline void applyTeam7GmresEnvOverrides(AphiTeam7NativeReloadSourceDrivenSmokeSpec &spec)
+{
+    spec.tolerance = parseTeam7EnvReal("TEAM7_GMRES_TOL", spec.tolerance);
+    spec.diagnostic_max_true_rel =
+        parseTeam7EnvReal("TEAM7_DIAGNOSTIC_MAX_TRUE_REL", spec.diagnostic_max_true_rel);
+    const Real max_outer = parseTeam7EnvReal("TEAM7_GMRES_MAX_OUTER", static_cast<Real>(spec.max_outer_iterations));
+    if (max_outer > 0.0)
+    {
+        spec.max_outer_iterations = static_cast<UnsignedInt>(max_outer);
+    }
+    const Real restart = parseTeam7EnvReal("TEAM7_GMRES_RESTART", static_cast<Real>(spec.restart_dimension));
+    if (restart > 0.0)
+    {
+        spec.restart_dimension = static_cast<UnsignedInt>(restart);
+    }
+}
+
 struct AphiTeam7NativeReloadSourceDrivenSmokeMetrics
 {
     bool reload_files_present = false;
@@ -526,6 +567,106 @@ inline Real hostBodyJouleIntegral(SPHBody &body, const std::string &joule_variab
     const Vecd *positions = particles.getVariableDataByName<Vecd>("Position");
     const auto all_particles = [](const Vecd &) { return true; };
     return hostParticleRegionVolWeightedJoulePower(particles, positions, count, all_particles, joule_variable_name);
+}
+
+/** Host-side plate shell J·n stats (TEAM7 STL outer normal). Opt-in via TEAM7_PLATE_JN=1. */
+struct AphiTeam7PlateJnStats
+{
+    size_t shell_count = 0;
+    size_t face_count = 0;
+    size_t edge_count = 0;
+    Real rms_jn_re = 0.0;
+    Real rms_jn_im = 0.0;
+    Real max_abs_jn = 0.0;
+    Real rms_j_abs = 0.0;
+    Real j_ref = 0.0;
+    Real plate_joule_integral = 0.0;
+};
+
+inline AphiTeam7PlateJnStats hostTeam7PlateJnStats(SPHBody &plate_body, const AphiJouleHeatingFieldNames &joule_names,
+                                                   Real shell_thickness_m, Real j_ref)
+{
+    AphiTeam7PlateJnStats stats;
+    stats.j_ref = j_ref;
+    BaseParticles &particles = plate_body.getBaseParticles();
+    syncVariableToHost<Vecd>(particles, "Position");
+    syncVariableToHost<Vecd>(particles, joule_names.current_density_real);
+    syncVariableToHost<Vecd>(particles, joule_names.current_density_imag);
+    syncVariableToHost<Real>(particles, joule_names.joule_heat_source);
+    const Vecd *pos = particles.getVariableDataByName<Vecd>("Position");
+    const Vecd *jr = particles.getVariableDataByName<Vecd>(joule_names.current_density_real);
+    const Vecd *ji = particles.getVariableDataByName<Vecd>(joule_names.current_density_imag);
+    const Real *q = particles.getVariableDataByName<Real>(joule_names.joule_heat_source);
+    Shape &shape = plate_body.getInitialShape();
+    Real sum_jn_re2 = 0.0;
+    Real sum_jn_im2 = 0.0;
+    Real sum_j2 = 0.0;
+    Real sum_q = 0.0;
+    const size_t n = particles.TotalRealParticles();
+    for (size_t i = 0; i != n; ++i)
+    {
+        sum_q += q[i]; // volume weight later via hostBodyJouleIntegral preferred
+        const Real phi = shape.findSignedDistance(pos[i]);
+        if (std::fabs(phi) > shell_thickness_m)
+        {
+            continue;
+        }
+        Vecd nvec = shape.findNormalDirection(pos[i]);
+        const Real nnorm = nvec.norm();
+        if (nnorm > TinyReal)
+        {
+            nvec /= nnorm;
+        }
+        const Real jn_re = jr[i].dot(nvec);
+        const Real jn_im = ji[i].dot(nvec);
+        const Real jabs = std::sqrt(jr[i].squaredNorm() + ji[i].squaredNorm());
+        sum_jn_re2 += jn_re * jn_re;
+        sum_jn_im2 += jn_im * jn_im;
+        sum_j2 += jabs * jabs;
+        stats.max_abs_jn = std::max(stats.max_abs_jn, std::max(std::fabs(jn_re), std::fabs(jn_im)));
+        ++stats.shell_count;
+        if (std::fabs(nvec[2]) > Real(0.7))
+        {
+            ++stats.face_count;
+        }
+        else
+        {
+            ++stats.edge_count;
+        }
+    }
+    (void)sum_q;
+    if (stats.shell_count > 0)
+    {
+        const Real inv = 1.0 / static_cast<Real>(stats.shell_count);
+        stats.rms_jn_re = std::sqrt(sum_jn_re2 * inv);
+        stats.rms_jn_im = std::sqrt(sum_jn_im2 * inv);
+        stats.rms_j_abs = std::sqrt(sum_j2 * inv);
+    }
+    stats.plate_joule_integral = hostBodyJouleIntegral(plate_body, joule_names.joule_heat_source);
+    return stats;
+}
+
+inline bool writeTeam7PlateJnStatsCsv(const std::string &path, const AphiTeam7PlateJnStats &stats)
+{
+    std::ofstream output(path);
+    if (!output)
+    {
+        return false;
+    }
+    output << std::setprecision(10);
+    output << "metric,value\n";
+    output << "shell_count," << stats.shell_count << "\n";
+    output << "face_count," << stats.face_count << "\n";
+    output << "edge_count," << stats.edge_count << "\n";
+    output << "rms_jn_re," << stats.rms_jn_re << "\n";
+    output << "rms_jn_im," << stats.rms_jn_im << "\n";
+    output << "max_abs_jn," << stats.max_abs_jn << "\n";
+    output << "rms_j_abs," << stats.rms_j_abs << "\n";
+    output << "j_ref," << stats.j_ref << "\n";
+    output << "rms_jn_re_over_jref," << stats.rms_jn_re / (stats.j_ref + TinyReal) << "\n";
+    output << "rms_jn_im_over_jref," << stats.rms_jn_im / (stats.j_ref + TinyReal) << "\n";
+    output << "plate_joule_integral," << stats.plate_joule_integral << "\n";
+    return true;
 }
 
 inline void runTeam7NativeContactJoulePipeline(AphiTeam7NativeReloadContactCase &case_setup,
@@ -605,18 +746,29 @@ inline Real hostBodyRhsBlockNorm(SPHBody &body, const AphiBlockNames &rhs_block)
 template <typename InnerRelationType, typename ContactRelationType>
 inline void team7NativeBindGmresApplyOverride(AphiMultiBodyContactEntry &entry, SPHBody &body,
                                               InnerRelationType &inner_relation, ContactRelationType &contact_relation,
-                                              const AphiVariableNames &names, const AphiLhsAssemblyOptions &options)
+                                              const AphiVariableNames &names, const AphiLhsAssemblyOptions &options,
+                                              std::shared_ptr<const StdVec<FreeInsulationSurfaceTag>> free_insulation_tags =
+                                                  nullptr,
+                                              Real free_insulation_scale = Real(1))
 {
-    entry.apply_z_override = [&, inner_ptr = &inner_relation, contact_ptr = &contact_relation](
-                                 const AphiBlockNames &input_block, const AphiBlockNames &output_block) {
+    entry.apply_z_override = [&, inner_ptr = &inner_relation, contact_ptr = &contact_relation,
+                              tags = free_insulation_tags, neu_scale = free_insulation_scale,
+                              lhs_options = options,
+                              material = names.material](const AphiBlockNames &input_block,
+                                                         const AphiBlockNames &output_block) {
         StateDynamics<MainExecutionPolicy, AphiZeroBlockCK> zero_output(body, output_block);
         InteractionDynamicsCK<MainExecutionPolicy, AphiApplyCK<InnerRelationType>> apply_inner(
-            DynamicsArgs(*inner_ptr, input_block, output_block, names.material, options.omega, options, Real(0.01)));
+            DynamicsArgs(*inner_ptr, input_block, output_block, material, lhs_options.omega, lhs_options, Real(0.01)));
         InteractionDynamicsCK<MainExecutionPolicy, AphiApplyCK<ContactRelationType>> apply_contact(DynamicsArgs(
-            *contact_ptr, input_block, output_block, names.material, options.omega, options, Real(0.01)));
+            *contact_ptr, input_block, output_block, material, lhs_options.omega, lhs_options, Real(0.01)));
         zero_output.exec();
         apply_inner.exec();
         apply_contact.exec();
+        if (tags && !tags->empty())
+        {
+            hostSubtractFreeInsulationNeumannFromLhsPhi(body.getBaseParticles(), input_block, output_block, material,
+                                                        *tags, lhs_options.omega, neu_scale);
+        }
     };
 }
 
@@ -626,15 +778,17 @@ inline void team7NativeBindGmresAirApplyOverride(AphiMultiBodyContactEntry &entr
                                                  ContactPlateType &air_to_plate, const AphiVariableNames &names,
                                                  const AphiLhsAssemblyOptions &options)
 {
-    entry.apply_z_override = [&, inner_ptr = &inner_relation, coil_ptr = &air_to_coil, plate_ptr = &air_to_plate](
-                                 const AphiBlockNames &input_block, const AphiBlockNames &output_block) {
+    entry.apply_z_override = [&, inner_ptr = &inner_relation, coil_ptr = &air_to_coil, plate_ptr = &air_to_plate,
+                              lhs_options = options,
+                              material = names.material](const AphiBlockNames &input_block,
+                                                         const AphiBlockNames &output_block) {
         StateDynamics<MainExecutionPolicy, AphiZeroBlockCK> zero_output(body, output_block);
         InteractionDynamicsCK<MainExecutionPolicy, AphiApplyCK<InnerRelationType>> apply_inner(
-            DynamicsArgs(*inner_ptr, input_block, output_block, names.material, options.omega, options, Real(0.01)));
+            DynamicsArgs(*inner_ptr, input_block, output_block, material, lhs_options.omega, lhs_options, Real(0.01)));
         InteractionDynamicsCK<MainExecutionPolicy, AphiApplyCK<ContactCoilType>> apply_coil(DynamicsArgs(
-            *coil_ptr, input_block, output_block, names.material, options.omega, options, Real(0.01)));
+            *coil_ptr, input_block, output_block, material, lhs_options.omega, lhs_options, Real(0.01)));
         InteractionDynamicsCK<MainExecutionPolicy, AphiApplyCK<ContactPlateType>> apply_plate(DynamicsArgs(
-            *plate_ptr, input_block, output_block, names.material, options.omega, options, Real(0.01)));
+            *plate_ptr, input_block, output_block, material, lhs_options.omega, lhs_options, Real(0.01)));
         zero_output.exec();
         apply_inner.exec();
         apply_coil.exec();
@@ -647,11 +801,12 @@ inline void team7NativeBindGmresJacobiOverride(AphiMultiBodyContactEntry &entry,
                                                InnerRelationType &inner_relation, ContactRelationType &contact_relation,
                                                const AphiVariableNames &names, const AphiLhsAssemblyOptions &options)
 {
-    entry.compute_jacobi_override = [&, inner_ptr = &inner_relation, contact_ptr = &contact_relation]() {
+    entry.compute_jacobi_override = [&, inner_ptr = &inner_relation, contact_ptr = &contact_relation,
+                                     lhs_options = options, material = names.material]() {
         InteractionDynamicsCK<MainExecutionPolicy, AphiComputeBlockJacobiDiagonalCK<InnerRelationType>> compute_inner(
-            DynamicsArgs(*inner_ptr, names.material, options.omega, options));
+            DynamicsArgs(*inner_ptr, material, lhs_options.omega, lhs_options));
         InteractionDynamicsCK<MainExecutionPolicy, AphiComputeBlockJacobiDiagonalCK<ContactRelationType>>
-            compute_contact(DynamicsArgs(*contact_ptr, names.material, options.omega, options));
+            compute_contact(DynamicsArgs(*contact_ptr, material, lhs_options.omega, lhs_options));
         compute_inner.exec();
         compute_contact.exec();
     };
@@ -663,22 +818,25 @@ inline void team7NativeBindGmresAirJacobiOverride(AphiMultiBodyContactEntry &ent
                                                   ContactPlateType &air_to_plate, const AphiVariableNames &names,
                                                   const AphiLhsAssemblyOptions &options)
 {
-    entry.compute_jacobi_override = [&, inner_ptr = &inner_relation, coil_ptr = &air_to_coil, plate_ptr = &air_to_plate]() {
+    entry.compute_jacobi_override = [&, inner_ptr = &inner_relation, coil_ptr = &air_to_coil, plate_ptr = &air_to_plate,
+                                     lhs_options = options, material = names.material]() {
         InteractionDynamicsCK<MainExecutionPolicy, AphiComputeBlockJacobiDiagonalCK<InnerRelationType>> compute_inner(
-            DynamicsArgs(*inner_ptr, names.material, options.omega, options));
+            DynamicsArgs(*inner_ptr, material, lhs_options.omega, lhs_options));
         InteractionDynamicsCK<MainExecutionPolicy, AphiComputeBlockJacobiDiagonalCK<ContactCoilType>> compute_coil(
-            DynamicsArgs(*coil_ptr, names.material, options.omega, options));
+            DynamicsArgs(*coil_ptr, material, lhs_options.omega, lhs_options));
         InteractionDynamicsCK<MainExecutionPolicy, AphiComputeBlockJacobiDiagonalCK<ContactPlateType>> compute_plate(
-            DynamicsArgs(*plate_ptr, names.material, options.omega, options));
+            DynamicsArgs(*plate_ptr, material, lhs_options.omega, lhs_options));
         compute_inner.exec();
         compute_coil.exec();
         compute_plate.exec();
     };
 }
 
-inline StdVec<AphiMultiBodyContactEntry> buildTeam7NativeGmresEntries(AphiTeam7NativeReloadContactCase &case_setup,
-                                                                      const AphiVariableNames &names,
-                                                                      const AphiLhsAssemblyOptions &options)
+inline StdVec<AphiMultiBodyContactEntry> buildTeam7NativeGmresEntries(
+    AphiTeam7NativeReloadContactCase &case_setup, const AphiVariableNames &names,
+    const AphiLhsAssemblyOptions &options,
+    std::shared_ptr<const StdVec<FreeInsulationSurfaceTag>> plate_free_insulation_tags = nullptr,
+    Real plate_free_insulation_scale = Real(1))
 {
     AphiLhsAssemblyOptions operator_options = options;
     operator_options.use_a_divergence_penalty = false;
@@ -703,7 +861,8 @@ inline StdVec<AphiMultiBodyContactEntry> buildTeam7NativeGmresEntries(AphiTeam7N
     team7NativeBindGmresJacobiOverride(plate_entry, case_setup.plate_body(), case_setup.plate_inner(),
                                        case_setup.plate_to_air(), names, operator_options);
     team7NativeBindGmresApplyOverride(plate_entry, case_setup.plate_body(), case_setup.plate_inner(),
-                                      case_setup.plate_to_air(), names, operator_options);
+                                      case_setup.plate_to_air(), names, operator_options, plate_free_insulation_tags,
+                                      plate_free_insulation_scale);
     entries.push_back(plate_entry);
     return entries;
 }
@@ -764,7 +923,27 @@ inline AphiGMRESResult runTeam7NativeReloadEmSolve(AphiTeam7NativeReloadContactC
     zero_plate_solution.exec();
     case_setup.updateRelations();
 
-    const StdVec<AphiMultiBodyContactEntry> entries = buildTeam7NativeGmresEntries(case_setup, names, options);
+    std::shared_ptr<const StdVec<FreeInsulationSurfaceTag>> plate_free_tags;
+    Real plate_free_scale = Real(1);
+    if (parseTeam7EnvString("TEAM7_PHI_FREE_INSULATION", "0") == "1")
+    {
+        const Real dp = case_setup.geometry_config.dp_reference;
+        const Real shell = parseTeam7EnvReal("TEAM7_PHI_FREE_SHELL", Real(1.2) * dp);
+        const Real h_surf = parseTeam7EnvReal("TEAM7_PHI_FREE_H_SURF", dp);
+        // With w=1/h, box MMS α is O(1); default 1. (Legacy V/h fits were ≫1 — do not reuse.)
+        plate_free_scale = parseTeam7EnvReal("TEAM7_PHI_FREE_SCALE", Real(1));
+        auto tags = std::make_shared<StdVec<FreeInsulationSurfaceTag>>(
+            tagShapeShellSurfaceParticles(case_setup.plate_body(), shell, h_surf));
+        const FreeInsulationSurfaceCensus census = censusSurfaceTags(*tags);
+        std::cout << "team7_phi_free_insulation"
+                  << " surface=" << census.surface_count << " face=" << census.face_count
+                  << " edge=" << census.edge_count << " total_weight=" << census.total_weight << " shell=" << shell
+                  << " h_surf=" << h_surf << " scale=" << plate_free_scale << std::endl;
+        plate_free_tags = tags;
+    }
+
+    const StdVec<AphiMultiBodyContactEntry> entries =
+        buildTeam7NativeGmresEntries(case_setup, names, options, plate_free_tags, plate_free_scale);
     AphiMultiBodyContactGMRESSolverCK<MainExecutionPolicy> solver(entries, names, gmres_workspace, options,
                                                                   solver_options.gmres);
     const AphiGMRESResult solver_result = solver.solve();
@@ -1038,6 +1217,8 @@ inline AphiTeam7NativeSourceRhsAuditSummary runTeam7NativeSourceRhsAudit(int ac,
     summary.rhs_l2_team7 = hostBodyRhsBlockNorm(case_setup.coil_body(), names.rhs);
     summary.i_eff_particle = hostCoilIntegratedCurrentFromRhs(case_setup.coil_body(), names.rhs, summary.path_length);
     summary.i_eff_ratio_particle = summary.i_eff_particle / summary.ni_target;
+    /** P1: export actual path-source J before legacy overwrite. */
+    maybeExportTeam7CoilSourceParticles(case_setup.coil_body(), names.rhs, summary.j0_used);
 
     zero_rhs.exec();
     const Vecd legacy_direction(0.0, 0.0, 1.0);

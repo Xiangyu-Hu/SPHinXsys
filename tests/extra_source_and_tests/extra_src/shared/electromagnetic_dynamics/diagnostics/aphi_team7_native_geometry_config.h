@@ -22,8 +22,15 @@ namespace test
 /** SI geometry / discretization for native TEAM7 particle generation and reload tests. */
 struct AphiTeam7NativeGeometryConfig
 {
-    /** Minimum particle spacing [m] (finest resolution near surfaces). */
+    /** Minimum particle spacing [m] (air fine band + coil lattice when dp_plate unset). */
     Real dp_reference = 0.006;
+    /**
+     * Plate-only lattice spacing [m]. Negative/zero → use dp_reference (legacy).
+     * When set finer than dp_reference, SPHSystem resolution uses min(dp_reference, dp_plate).
+     * Contact search is source-h only; use team7NativePlateKernelHSpacingRatio to keep plate h
+     * matched to the air fine-band h (TEAM7_PLATE_H_MATCH_AIR, default on when independent).
+     */
+    Real dp_plate = -1.0;
     Real stl_scale = 0.001;
     Vec3d air_box_lower{-0.050, -0.050, -0.050};
     Vec3d air_box_upper{0.350, 0.350, 0.200};
@@ -33,6 +40,12 @@ struct AphiTeam7NativeGeometryConfig
      * Coil/plate always use local_refinement_levels=0 (single layer at dp_reference).
      */
     int local_refinement_levels = 0;
+    /**
+     * Half-padding [m] added around the coil∪plate AABB for the air finest band
+     * (AdaptiveWithinShape refinement region, same idea as free_stream MR).
+     * Negative = auto: 0.05 m when multires, 0 when uniform.
+     */
+    Real air_fine_band_m = -1.0;
     /** "uniform" | "multires" (empty = inferred from local_refinement_levels). */
     std::string discretization;
     /** If set, load/stage particles from ./reload_cases/<id>/ before solve. */
@@ -50,16 +63,34 @@ inline std::string team7NativeCliSuffix(const std::string &arg, const std::strin
     return arg.substr(prefix.size());
 }
 
-/** Coil/plate: uniform lattice at dp_reference (no dyadic levels). */
+/** Resolved plate spacing [m] (falls back to dp_reference). */
+inline Real team7NativePlateDp(const AphiTeam7NativeGeometryConfig &config)
+{
+    return config.dp_plate > TinyReal ? config.dp_plate : config.dp_reference;
+}
+
+/** Coil: uniform lattice at dp_reference (no dyadic levels). */
 inline Real team7NativeSolidAdaptiveGlobalResolution(const AphiTeam7NativeGeometryConfig &config)
 {
     return config.dp_reference;
+}
+
+/** Plate: uniform lattice at dp_plate (may differ from coil). */
+inline Real team7NativePlateAdaptiveGlobalResolution(const AphiTeam7NativeGeometryConfig &config)
+{
+    return team7NativePlateDp(config);
 }
 
 inline int team7NativeSolidRefinementLevels(const AphiTeam7NativeGeometryConfig &config)
 {
     (void)config;
     return 0;
+}
+
+inline bool team7NativePlateDpIndependent(const AphiTeam7NativeGeometryConfig &config)
+{
+    return config.dp_plate > TinyReal &&
+           std::abs(config.dp_plate - config.dp_reference) > Real(1.0e-12);
 }
 
 /** Air adaptive global_resolution / spacing_ref (coarsest air lattice spacing). */
@@ -74,10 +105,10 @@ inline int team7NativeAirRefinementLevels(const AphiTeam7NativeGeometryConfig &c
     return config.local_refinement_levels;
 }
 
-/** Domain SPHSystem GlobalResolution: finest spacing (coil/plate + air near conductors). */
+/** Domain SPHSystem GlobalResolution: finest spacing among air/coil/plate lattices. */
 inline Real team7NativeSphReferenceDp(const AphiTeam7NativeGeometryConfig &config)
 {
-    return config.dp_reference;
+    return std::min(config.dp_reference, team7NativePlateDp(config));
 }
 
 /** @deprecated alias; use team7NativeSphReferenceDp for SPHSystem ctor. */
@@ -95,6 +126,33 @@ inline bool team7NativeRefinementActive(const AphiTeam7NativeGeometryConfig &con
 inline Real team7NativeFinestSmoothingLengthRatio(const AphiTeam7NativeGeometryConfig &config)
 {
     return std::pow(2.0, static_cast<Real>(config.local_refinement_levels));
+}
+
+/** Resolved finest-band pad [m] around conductor AABB (0 for uniform). */
+inline Real team7NativeResolvedAirFineBandM(const AphiTeam7NativeGeometryConfig &config)
+{
+    if (!team7NativeRefinementActive(config))
+    {
+        return 0.0;
+    }
+    if (config.air_fine_band_m >= 0.0)
+    {
+        return config.air_fine_band_m;
+    }
+    return 0.05; // covers A1–B1 (z=34 mm) air gap between plate and coil
+}
+
+/**
+ * Axis-aligned refinement region for air AdaptiveWithinShape: SI AABB of TEAM7 coil∪plate
+ * plus resolved fine-band pad. Probe line y=72 mm, z=34 mm lies inside even with pad=0.
+ */
+inline BoundingBoxd team7NativeConductorRefinementBounds(const AphiTeam7NativeGeometryConfig &config)
+{
+    // From native STL reload extents (SI meters).
+    const Vec3d conductor_lower(0.0, 0.0, 0.0);
+    const Vec3d conductor_upper(0.294, 0.294, 0.150);
+    const Real pad = team7NativeResolvedAirFineBandM(config);
+    return BoundingBoxd(conductor_lower - Vec3d::Constant(pad), conductor_upper + Vec3d::Constant(pad));
 }
 
 inline std::string team7NativeDiscretizationLabel(const AphiTeam7NativeGeometryConfig &config)
@@ -150,6 +208,17 @@ inline std::string team7NativeReloadCaseId(const AphiTeam7NativeGeometryConfig &
     if (disc == "multires" && config.local_refinement_levels > 0)
     {
         id << "_l" << config.local_refinement_levels;
+    }
+    if (team7NativePlateDpIndependent(config))
+    {
+        // 0.0015 m → plate1p5 ; 0.002 m → plate2
+        const int plate_tenths = static_cast<int>(std::lround(team7NativePlateDp(config) * Real(10000)));
+        // tenths of mm: 15 → 1p5
+        id << "_plate" << (plate_tenths / 10);
+        if (plate_tenths % 10 != 0)
+        {
+            id << "p" << (plate_tenths % 10);
+        }
     }
     return id.str();
 }
@@ -373,6 +442,53 @@ inline std::string parseTeam7EnvString(const char *name, const std::string &fall
     return fallback;
 }
 
+/** Default Wendland h / spacing used for TEAM7 native air/coil/plate adaptations. */
+inline Real team7NativeKernelHSpacingRatioBase()
+{
+    return Real(1.15);
+}
+
+/**
+ * When plate lattice is finer than air fine-band, inflate plate h/spacing so plate ReferenceSmoothingLength
+ * matches air fine-band h. Restores plate→air contact neighbor counts (source-sided CutOff).
+ * Default ON if dp_plate independent; disable with TEAM7_PLATE_H_MATCH_AIR=0.
+ */
+inline bool team7NativePlateHMatchAirEnabled(const AphiTeam7NativeGeometryConfig &config)
+{
+    if (!team7NativePlateDpIndependent(config))
+    {
+        return false;
+    }
+    return parseTeam7EnvString("TEAM7_PLATE_H_MATCH_AIR", "1") != "0";
+}
+
+inline Real team7NativePlateKernelHSpacingRatio(const AphiTeam7NativeGeometryConfig &config)
+{
+    const Real base = team7NativeKernelHSpacingRatioBase();
+    if (!team7NativePlateHMatchAirEnabled(config))
+    {
+        return base;
+    }
+    const Real dp_plate = team7NativePlateDp(config);
+    if (dp_plate <= TinyReal)
+    {
+        return base;
+    }
+    return base * (config.dp_reference / dp_plate);
+}
+
+inline Real team7NativeCoilKernelHSpacingRatio(const AphiTeam7NativeGeometryConfig &config)
+{
+    (void)config;
+    return team7NativeKernelHSpacingRatioBase();
+}
+
+inline Real team7NativeAirKernelHSpacingRatio(const AphiTeam7NativeGeometryConfig &config)
+{
+    (void)config;
+    return team7NativeKernelHSpacingRatioBase();
+}
+
 inline Vec3d parseTeam7CommaVec3(const std::string &text, const Vec3d &fallback)
 {
     std::stringstream stream(text);
@@ -398,6 +514,7 @@ inline void applyTeam7NativeGeometryEnvironment(AphiTeam7NativeGeometryConfig &c
     }
     config.dp_reference = parseTeam7EnvReal("TEAM7_DP_REFERENCE",
                                             parseTeam7EnvReal("TEAM7_DP_0", config.dp_reference));
+    config.dp_plate = parseTeam7EnvReal("TEAM7_DP_PLATE", config.dp_plate);
     config.stl_scale = parseTeam7EnvReal("TEAM7_STL_SCALE", config.stl_scale);
     config.air_box_lower[0] = parseTeam7EnvReal("TEAM7_AIR_BOX_LOWER_X", config.air_box_lower[0]);
     config.air_box_lower[1] = parseTeam7EnvReal("TEAM7_AIR_BOX_LOWER_Y", config.air_box_lower[1]);
@@ -420,7 +537,8 @@ inline void printTeam7NativeGeometryConfigHelp()
               << "  --team7-case=<preset>       uniform-legacy-dp6 | uniform-small-dp6 | multires-small-dp6-l1 | multires-small-dp6-l2 | uniform | multires\n"
               << "  --team7-discretization=uniform|multires  uniform forces level 0; multires needs air refinement level\n"
               << "  --team7-reload-case=<id>    stage ./reload_cases/<id>/ into ./reload/ before solve\n"
-              << "  --team7-dp=<m>              minimum particle spacing dp_reference (default 0.006)\n"
+              << "  --team7-dp=<m>              air/coil finest spacing dp_reference (default 0.006)\n"
+              << "  --team7-dp-plate=<m>        plate-only spacing (default: same as --team7-dp)\n"
               << "  --team7-air=<preset>        small | big | legacy\n"
               << "  --team7-air-lower=x,y,z     explicit air box lower [m]\n"
               << "  --team7-air-upper=x,y,z     explicit air box upper [m]\n"
@@ -430,8 +548,9 @@ inline void printTeam7NativeGeometryConfigHelp()
               << "  --team7-refinement-level=N         alias for --team7-local-refinement-level\n"
               << "  --team7-air-mr              alias: set local_refinement_level=1 if still 0\n"
               << "  --team7-air-mr-levels=N     alias for --team7-local-refinement-level\n"
+              << "  --team7-air-fine-band-m=<m> pad around coil∪plate AABB for finest air (default 0.05 if MR)\n"
               << "  --team7-help                print this help\n"
-              << "Environment: TEAM7_DP_REFERENCE, TEAM7_DP_0, TEAM7_AIR_PRESET, TEAM7_AIR_BOX_* , TEAM7_WRITE_VTP=1\n"
+              << "Environment: TEAM7_DP_REFERENCE, TEAM7_DP_0, TEAM7_DP_PLATE, TEAM7_AIR_PRESET, TEAM7_AIR_BOX_* , TEAM7_WRITE_VTP=1\n"
               << "Air presets (SI [m], outer box minus coil/plate STL):\n"
               << "  small   (-0.05,-0.05,-0.05) .. (0.35,0.35,0.20)   ~0.04 m^3  fast dev\n"
               << "  legacy  (-0.20,-0.20,-0.20) .. (0.50,0.50,0.30)   ~0.25 m^3  slightly larger than small\n"
@@ -506,6 +625,10 @@ inline bool parseTeam7NativeGeometryCli(int ac, char *av[], AphiTeam7NativeGeome
         {
             config.reload_case_id = value;
         }
+        else if (const std::string value = team7NativeCliSuffix(arg, "--team7-dp-plate="); !value.empty())
+        {
+            config.dp_plate = static_cast<Real>(std::atof(value.c_str()));
+        }
         else if (const std::string value = team7NativeCliSuffix(arg, "--team7-dp="); !value.empty())
         {
             config.dp_reference = static_cast<Real>(std::atof(value.c_str()));
@@ -547,6 +670,10 @@ inline bool parseTeam7NativeGeometryCli(int ac, char *av[], AphiTeam7NativeGeome
         {
             config.local_refinement_levels = std::atoi(value.c_str());
         }
+        else if (const std::string value = team7NativeCliSuffix(arg, "--team7-air-fine-band-m="); !value.empty())
+        {
+            config.air_fine_band_m = static_cast<Real>(std::atof(value.c_str()));
+        }
         else if (arg.rfind("--team7-dp-air-finest=", 0) == 0)
         {
             std::cerr << "warning: --team7-dp-air-finest is deprecated; use --team7-dp and --team7-local-refinement-level\n";
@@ -570,6 +697,8 @@ inline bool writeTeam7NativeGeometryMetadata(const std::string &path, const Aphi
     output << std::setprecision(10);
     output << "dp_reference_m," << config.dp_reference << "\n";
     output << "dp_0_m," << config.dp_reference << "\n";
+    output << "dp_plate_m," << team7NativePlateDp(config) << "\n";
+    output << "dp_plate_independent," << (team7NativePlateDpIndependent(config) ? 1 : 0) << "\n";
     output << "stl_scale," << config.stl_scale << "\n";
     output << "air_preset," << config.air_preset << "\n";
     output << "air_lower_x_m," << config.air_box_lower[0] << "\n";
@@ -585,8 +714,11 @@ inline bool writeTeam7NativeGeometryMetadata(const std::string &path, const Aphi
     output << "dp_air_coarsest_m," << team7NativeAirAdaptiveGlobalResolution(config) << "\n";
     output << "solid_refinement_levels,0\n";
     output << "dp_air_finest_m," << config.dp_reference << "\n";
+    output << "air_fine_band_m," << team7NativeResolvedAirFineBandM(config) << "\n";
     output << "sph_reference_dp_m," << team7NativeSphReferenceDp(config) << "\n";
     output << "sph_system_resolution_m," << team7NativeSphReferenceDp(config) << "\n";
+    output << "plate_h_match_air," << (team7NativePlateHMatchAirEnabled(config) ? 1 : 0) << "\n";
+    output << "plate_h_spacing_ratio," << team7NativePlateKernelHSpacingRatio(config) << "\n";
     output << "discretization," << team7NativeDiscretizationLabel(config) << "\n";
     output << "reload_case_id," << team7NativeReloadCaseId(config) << "\n";
     return true;
@@ -612,6 +744,10 @@ inline bool loadTeam7NativeGeometryMetadata(const std::string &path, AphiTeam7Na
         if (key == "dp_reference_m" || key == "dp_0_m")
         {
             config.dp_reference = static_cast<Real>(std::atof(value.c_str()));
+        }
+        else if (key == "dp_plate_m")
+        {
+            config.dp_plate = static_cast<Real>(std::atof(value.c_str()));
         }
         else if (key == "stl_scale")
         {
@@ -661,6 +797,10 @@ inline bool loadTeam7NativeGeometryMetadata(const std::string &path, AphiTeam7Na
                  key == "air_refinement_levels")
         {
             config.local_refinement_levels = std::atoi(value.c_str());
+        }
+        else if (key == "air_fine_band_m")
+        {
+            config.air_fine_band_m = static_cast<Real>(std::atof(value.c_str()));
         }
         else if (key == "discretization")
         {
@@ -797,13 +937,17 @@ inline void printTeam7NativeGeometryConfig(const AphiTeam7NativeGeometryConfig &
               << " team7_case=" << (config.team7_case_preset.empty() ? "(none)" : config.team7_case_preset)
               << " discretization=" << team7NativeDiscretizationLabel(config)
               << " reload_case_id=" << team7NativeReloadCaseId(config)
-              << " dp_reference_m=" << config.dp_reference << " stl_scale=" << config.stl_scale
+              << " dp_reference_m=" << config.dp_reference
+              << " dp_plate_m=" << team7NativePlateDp(config) << " stl_scale=" << config.stl_scale
               << " air_preset=" << config.air_preset << " air_lower_m=(" << config.air_box_lower.transpose()
               << ") air_upper_m=(" << config.air_box_upper.transpose() << ")"
               << " air_local_refinement_levels=" << config.local_refinement_levels
               << " coil_plate_refinement_levels=0"
+              << " air_fine_band_m=" << team7NativeResolvedAirFineBandM(config)
               << " air_coarsest_spacing_m=" << team7NativeAirAdaptiveGlobalResolution(config)
-              << " sph_reference_dp_m=" << team7NativeSphReferenceDp(config) << "\n";
+              << " sph_reference_dp_m=" << team7NativeSphReferenceDp(config)
+              << " plate_h_match_air=" << (team7NativePlateHMatchAirEnabled(config) ? 1 : 0)
+              << " plate_h_spacing_ratio=" << team7NativePlateKernelHSpacingRatio(config) << "\n";
 }
 
 } // namespace test

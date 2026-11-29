@@ -1057,3 +1057,24 @@ _codeql_detected_source_root
 
 # Leftover Ophelie / Doc248 client artifacts from other branches (not part of feature/electromagnetic)
 docs/ophelie/
+
+# Local SYCL build tree (symlink build -> build-sycl-gpu) and vendored deps
+/build
+/build-sycl-gpu/
+/local-deps/
+
+# TEAM7 A–φ pack: keep scripts + markdown + baselines/; do not track bulky run products
+docs/electromagnetic_aphi/pack/next_round/logs/
+docs/electromagnetic_aphi/pack/next_round/reports/
+docs/electromagnetic_aphi/pack/archives/
+docs/electromagnetic_aphi/pack/results/
+docs/electromagnetic_aphi/pack/validation_scratch/
+docs/electromagnetic_aphi/pack/**/*.tar.gz
+docs/electromagnetic_aphi/pack/**/coil_source_particles.csv
+docs/electromagnetic_aphi/pack/**/plate_current_particles.csv
+docs/electromagnetic_aphi/pack/code/
+docs/electromagnetic_aphi/pack/diagnostics/
+docs/electromagnetic_aphi/pack/docs/
+docs/electromagnetic_aphi/pack/prior_pack_meta/
+docs/electromagnetic_aphi/pack/git/
+docs/electromagnetic_aphi/pack/scripts/

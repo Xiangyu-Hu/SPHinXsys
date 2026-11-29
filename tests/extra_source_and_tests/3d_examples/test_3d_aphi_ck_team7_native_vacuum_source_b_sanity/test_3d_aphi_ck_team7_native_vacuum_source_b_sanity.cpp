@@ -22,6 +22,12 @@ int main(int ac, char *av[])
     spec.max_max_abs_bz_a1b1_mT = 100.0;
     spec.require_a1b1_profile_gate = false;
     spec.require_bz_magnitude_sanity = true;
+    /** Match P3 frozen TEAM7 signs so vacuum/total CSVs can be subtracted offline. */
+    spec.use_frozen_team7_bz_sign = true;
+    spec.frozen_sign_bz_real = 1;
+    spec.frozen_sign_bz_imag = -1;
+    spec.run_sign_scan_diagnostic = true;
+    spec.require_frozen_sign_matches_scan = false;
 
     const AphiTeam7NativeBzReferenceProbeSummary summary = runTeam7NativeBzReferenceProbe(ac, av, spec);
     const bool bz_ok = team7NativeBzReferenceProbePassed(summary, spec);

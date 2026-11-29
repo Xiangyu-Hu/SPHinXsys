@@ -7,7 +7,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <limits>
+#include <string>
 #include <vector>
 
 namespace SPH
@@ -259,6 +264,65 @@ inline Real team7CoilPathCurrentDensityJ0(const Team7CoilBoundingBox &coil_bbox,
                            ? coil_volume / path_length
                            : spec.fallback_cross_section_area;
     return spec.source_scale * spec.totalAmpereTurns() / (a_eff + TinyReal);
+}
+
+/**
+ * Opt-in dump of coil source particles after TEAM7 path RHS assign (real J only).
+ * Enable with TEAM7_EXPORT_COIL_SOURCE=1. Optional TEAM7_EXPORT_COIL_SOURCE_CSV=path.
+ * Columns: x_m,y_m,z_m,V_m3,tx,ty,tz,Jx_re,Jy_re,Jz_re,Jx_im,Jy_im,Jz_im [SI].
+ */
+inline bool exportTeam7CoilSourceParticlesCsv(SPHBody &coil_body, const AphiBlockNames &rhs_block, Real j0_used,
+                                              const std::string &csv_path)
+{
+    BaseParticles &particles = coil_body.getBaseParticles();
+    syncVariableToHost<Vecd>(particles, "Position");
+    syncVariableToHost<Real>(particles, "VolumetricMeasure");
+    syncVariableToHost<Vecd>(particles, kTeam7CoilSourceTangentName);
+    syncVariableToHost<Vecd>(particles, rhs_block.a_real);
+    syncVariableToHost<Vecd>(particles, rhs_block.a_imag);
+    const Vecd *pos = particles.getVariableDataByName<Vecd>("Position");
+    const Real *vol = particles.getVariableDataByName<Real>("VolumetricMeasure");
+    const Vecd *tan = particles.getVariableDataByName<Vecd>(kTeam7CoilSourceTangentName);
+    const Vecd *j_re = particles.getVariableDataByName<Vecd>(rhs_block.a_real);
+    const Vecd *j_im = particles.getVariableDataByName<Vecd>(rhs_block.a_imag);
+    const size_t count = particles.TotalRealParticles();
+
+    std::error_code ec;
+    const std::filesystem::path out(csv_path);
+    if (out.has_parent_path())
+    {
+        std::filesystem::create_directories(out.parent_path(), ec);
+    }
+    std::ofstream csv(csv_path);
+    if (!csv)
+    {
+        return false;
+    }
+    csv << std::setprecision(16);
+    csv << "x_m,y_m,z_m,V_m3,tx,ty,tz,Jx_re,Jy_re,Jz_re,Jx_im,Jy_im,Jz_im,j0_used\n";
+    for (size_t i = 0; i != count; ++i)
+    {
+        csv << pos[i][0] << ',' << pos[i][1] << ',' << pos[i][2] << ',' << vol[i] << ',' << tan[i][0] << ','
+            << tan[i][1] << ',' << tan[i][2] << ',' << j_re[i][0] << ',' << j_re[i][1] << ',' << j_re[i][2] << ','
+            << j_im[i][0] << ',' << j_im[i][1] << ',' << j_im[i][2] << ',' << j0_used << '\n';
+    }
+    std::cout << "team7_coil_source_export wrote=" << csv_path << " n=" << count << " j0_used=" << j0_used
+              << std::endl;
+    return true;
+}
+
+inline void maybeExportTeam7CoilSourceParticles(SPHBody &coil_body, const AphiBlockNames &rhs_block, Real j0_used)
+{
+    const char *flag = std::getenv("TEAM7_EXPORT_COIL_SOURCE");
+    if (flag == nullptr || std::string(flag) != "1")
+    {
+        return;
+    }
+    const char *path_env = std::getenv("TEAM7_EXPORT_COIL_SOURCE_CSV");
+    const std::string path =
+        (path_env != nullptr && path_env[0] != '\0') ? std::string(path_env)
+                                                    : std::string("team7_native_source_rhs_audit/coil_source_particles.csv");
+    (void)exportTeam7CoilSourceParticlesCsv(coil_body, rhs_block, j0_used, path);
 }
 
 } // namespace test

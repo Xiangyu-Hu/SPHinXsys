@@ -1,0 +1,19 @@
+===== A-V1 / A-V2 vacuum =====
+--- A-V1 (SPH vacuum B vs particle BS) ---
+label=A-V1 coil_n=57947
+A1 vs particle-BS L2=0.107475 n=17 peak_sph=11.4534 peak_bs=10.3612
+A2 vs particle-BS L2=0.114594 n=17 peak_sph=11.2464 peak_bs=10.1555
+max_of_two_lines=0.114594
+--- A-V2 (curl(A_BS) vs particle BS) ---
+label=A-V2 coil_n=57947
+A1 vs particle-BS L2=0.018425 n=17 peak_sph=10.3918 peak_bs=10.3612
+A2 vs particle-BS L2=0.019419 n=17 peak_sph=10.2732 peak_bs=10.1555
+max_of_two_lines=0.019419
+--- av2 meta ---
+metric,value
+coil_sources,57947
+air_overwritten,11809
+radius_m,0.01379999984
+fine_cutoff_m,0.00689999992
+soft_m,9.999999747e-05
+foci,34

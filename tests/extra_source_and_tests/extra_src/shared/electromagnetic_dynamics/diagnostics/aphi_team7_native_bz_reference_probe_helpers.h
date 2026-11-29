@@ -3,11 +3,13 @@
 
 #include "electromagnetic_dynamics/diagnostics/aphi_curl_b_dual_track_diagnostic_helpers.h"
 #include "electromagnetic_dynamics/diagnostics/aphi_probe_metric_helpers.h"
+#include "electromagnetic_dynamics/diagnostics/aphi_team7_native_contact_census_helpers.h"
 #include "electromagnetic_dynamics/diagnostics/aphi_team7_native_reload_geometry_helpers.h"
 #include "electromagnetic_dynamics/diagnostics/aphi_team7_native_solve_field_audit_helpers.h"
 #include "electromagnetic_dynamics/diagnostics/aphi_team7_native_mr_probe_helpers.h"
 #include "electromagnetic_dynamics/diagnostics/aphi_team7_probe_reference_alignment_helpers.h"
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -19,6 +21,15 @@ namespace electromagnetics
 {
 namespace test
 {
+
+struct AphiTeam7NativeReloadContactCase;
+struct AphiTeam7BzSignConventionAudit;
+inline void replayTeam7Av2CoilBsAirCurl(AphiTeam7NativeReloadContactCase &case_setup, const AphiVariableNames &names,
+                                        const std::string &report_dir, const AphiTeam7BzSignConventionAudit &a1_sign,
+                                        const AphiTeam7BzSignConventionAudit &a2_sign);
+inline void maybeExportTeam7PlateJouleCurrent(AphiTeam7NativeReloadContactCase &case_setup,
+                                              const AphiJouleHeatingFieldNames &joule_names,
+                                              const std::string &report_dir);
 
 /** muFEM/COMSOL TEAM7 probe lines in SI [m] (official TEAM7 diagram values × 0.001). */
 struct AphiTeam7NativeProbeLineDefinition
@@ -113,8 +124,15 @@ struct AphiTeam7NativeBzReferenceProbeSummary
 inline StdVec<Vecd> buildTeam7NativeProbeLinePositionsSi(const AphiTeam7NativeProbeLineDefinition &definition)
 {
     StdVec<Vecd> positions;
-    for (Real x_m = definition.x_start_m; x_m <= definition.x_end_m + TinyReal; x_m += definition.x_step_m)
+    // Integer count avoids FP drop of the last station (x=288 mm) when stepping 0.018 m.
+    const Real span = definition.x_end_m - definition.x_start_m;
+    const int n_steps = static_cast<int>(std::llround(span / definition.x_step_m));
+    const int n_points = std::max(1, n_steps + 1);
+    positions.reserve(static_cast<size_t>(n_points));
+    for (int i = 0; i < n_points; ++i)
     {
+        const Real x_m = (i + 1 == n_points) ? definition.x_end_m
+                                             : definition.x_start_m + static_cast<Real>(i) * definition.x_step_m;
         positions.push_back(Vecd(x_m, definition.y_m, definition.z_m));
     }
     return positions;
@@ -423,6 +441,50 @@ inline AphiTeam7NativeBzProbeLineResult runNativeBzProbeLine(AphiTeam7NativeRelo
     result.probe_csv_written = writeNativeBzProbeCsv(probe_csv_path, result.samples, result.sign_audit);
     result.comparison_csv_written =
         writeNativeBzComparisonCsv(comparison_csv_path, result.samples, result.reference, result.sign_audit);
+
+    // §2.3: same-snapshot nearest vs kernel-weighted resample (opt-in).
+    if (parseTeam7EnvString("TEAM7_PROBE_RESAMPLE", "0") == "1")
+    {
+        static constexpr const char *k_b_real = "NativeProbeBReal";
+        static constexpr const char *k_b_imag = "NativeProbeBImag";
+        BaseParticles &air_particles = case_setup.air_body().getBaseParticles();
+        const Kernel &kernel = *case_setup.air_body().getSPHAdaptation().getKernel();
+        const std::string resample_csv_path = report_dir + "/probe_resample_" + definition.probe_id + ".csv";
+        std::ofstream resample_csv(resample_csv_path);
+        if (resample_csv)
+        {
+            resample_csv << std::setprecision(10);
+            resample_csv << "x_mm,nearest_distance_mm,neighbor_count,weight_sum,local_dp_mean_mm,kernel_ok,"
+                            "Bz_near_re_mT,Bz_near_im_mT,Bz_kern_re_mT,Bz_kern_im_mT,"
+                            "dBz_re_mT,dBz_im_mT,rel_abs_dB\n";
+            Real max_abs_dB = 0.0;
+            Real max_rel = 0.0;
+            for (size_t i = 0; i != result.samples.size(); ++i)
+            {
+                const AphiTeam7ProbeResamplePoint rs = sampleAirBNearestAndKernelWeighted(
+                    air_particles, kernel, case_setup.geometry_config, result.samples[i].position, k_b_real, k_b_imag);
+                const Real s_re = result.sign_audit.sign_bz_real * result.sign_audit.tesla_to_mT_scale;
+                const Real s_im = result.sign_audit.sign_bz_imag * result.sign_audit.tesla_to_mT_scale;
+                const Real near_re = s_re * rs.nearest_b_real[2];
+                const Real near_im = s_im * rs.nearest_b_imag[2];
+                const Real kern_re = s_re * rs.kernel_b_real[2];
+                const Real kern_im = s_im * rs.kernel_b_imag[2];
+                const Real d_re = kern_re - near_re;
+                const Real d_im = kern_im - near_im;
+                const Real abs_near = std::max(std::fabs(near_re), std::fabs(near_im));
+                const Real abs_d = std::max(std::fabs(d_re), std::fabs(d_im));
+                const Real rel = abs_near > TinyReal ? abs_d / abs_near : 0.0;
+                max_abs_dB = std::max(max_abs_dB, abs_d);
+                max_rel = std::max(max_rel, rel);
+                resample_csv << (1.0e3 * rs.position[0]) << "," << (1.0e3 * rs.nearest_distance) << ","
+                             << rs.neighbor_count << "," << rs.weight_sum << "," << (1.0e3 * rs.local_dp_mean) << ","
+                             << (rs.kernel_ok ? 1 : 0) << "," << near_re << "," << near_im << "," << kern_re << ","
+                             << kern_im << "," << d_re << "," << d_im << "," << rel << "\n";
+            }
+            std::cout << "team7_probe_resample probe=" << definition.probe_id << " csv=" << resample_csv_path
+                      << " max_abs_dB_mT=" << max_abs_dB << " max_rel=" << max_rel << std::endl;
+        }
+    }
     return result;
 }
 
@@ -454,6 +516,7 @@ inline AphiTeam7NativeBzReferenceProbeSummary runTeam7NativeBzReferenceProbe(int
 
     AphiTeam7NativeReloadContactCase case_setup(ac, av);
     AphiTeam7NativeBzReferenceProbeSpec effective_spec = spec;
+    applyTeam7GmresEnvOverrides(effective_spec.solve_spec);
     if (!effective_spec.write_vtp)
     {
         effective_spec.write_vtp = team7NativeCliRequestsWriteVtp(ac, av);
@@ -464,6 +527,12 @@ inline AphiTeam7NativeBzReferenceProbeSummary runTeam7NativeBzReferenceProbe(int
         effective_spec.max_probe_nearest_distance_m =
             3.0 * team7NativeProbeQuerySpacingM(case_setup.geometry_config);
     }
+    std::cout << "team7_gmres_overrides"
+              << " tol=" << effective_spec.solve_spec.tolerance
+              << " max_outer=" << effective_spec.solve_spec.max_outer_iterations
+              << " restart=" << effective_spec.solve_spec.restart_dimension
+              << " diagnostic_max_true_rel=" << effective_spec.solve_spec.diagnostic_max_true_rel
+              << " phi_free_insulation=" << parseTeam7EnvString("TEAM7_PHI_FREE_INSULATION", "0") << std::endl;
     AphiVariableNames names;
     AphiJouleHeatingFieldNames joule_names;
     const AphiGMRESResult solver_result =
@@ -483,7 +552,37 @@ inline AphiTeam7NativeBzReferenceProbeSummary runTeam7NativeBzReferenceProbe(int
         printTeam7NativeAirSolveFieldAudit("post_gmres", field_audit);
     }
 
+    if (parseTeam7EnvString("TEAM7_CONTACT_CENSUS", "0") == "1")
+    {
+        const AphiTeam7NativeContactCensusReport contact_census = censusTeam7NativeReloadContacts(case_setup);
+        printTeam7NativeContactCensusReport(contact_census);
+        std::filesystem::create_directories(effective_spec.report_dir);
+        writeTeam7NativeContactCensusCsv(effective_spec.report_dir + "/contact_census.csv", contact_census);
+        std::cout << "team7_contact_census_csv=" << effective_spec.report_dir << "/contact_census.csv" << std::endl;
+    }
+
     execCurlBOnNativeReloadCase(case_setup, names);
+
+    if (parseTeam7EnvString("TEAM7_PLATE_JN", "0") == "1")
+    {
+        const Real dp = team7NativeProbeQuerySpacingM(case_setup.geometry_config);
+        const Real omega = effective_spec.solve_spec.omega;
+        // J_ref ~ σ ω |A| scale; use |B|~μ0 J L crude — prefer σ*ω*|A0| with |A|~1e-3 placeholder if unknown.
+        // Use rms |J| itself as scale fallback via j_ref = max(σ*ω*1e-4, TinyReal).
+        const Real sigma_plate = effective_spec.solve_spec.vacuum_plate_nonconductive
+                                     ? Real(0)
+                                     : AphiTeam7NativeGeometryConstants::sigma_aluminum;
+        const Real j_ref = std::max(sigma_plate * omega * Real(1.0e-4), TinyReal);
+        const AphiTeam7PlateJnStats jn =
+            hostTeam7PlateJnStats(case_setup.plate_body(), joule_names, Real(1.5) * dp, j_ref);
+        std::filesystem::create_directories(effective_spec.report_dir);
+        const std::string jn_path = effective_spec.report_dir + "/plate_jn_stats.csv";
+        writeTeam7PlateJnStatsCsv(jn_path, jn);
+        std::cout << "team7_plate_jn shell=" << jn.shell_count << " face=" << jn.face_count
+                  << " edge=" << jn.edge_count << " rms_jn_im/jref="
+                  << (jn.rms_jn_im / (jn.j_ref + TinyReal)) << " plate_joule=" << jn.plate_joule_integral
+                  << " csv=" << jn_path << std::endl;
+    }
 
     summary.a1_b1.definition.probe_id = "A1_B1";
     summary.a1_b1.definition.y_m = 0.072;
@@ -496,6 +595,13 @@ inline AphiTeam7NativeBzReferenceProbeSummary runTeam7NativeBzReferenceProbe(int
 
     summary.a1_b1 = runNativeBzProbeLine(case_setup, summary.a1_b1.definition, effective_spec);
     summary.a2_b2 = runNativeBzProbeLine(case_setup, summary.a2_b2.definition, effective_spec);
+
+    if (parseTeam7EnvString("TEAM7_AV2_CURL_REPLAY", "0") == "1")
+    {
+        replayTeam7Av2CoilBsAirCurl(case_setup, names, effective_spec.report_dir, summary.a1_b1.sign_audit,
+                                    summary.a2_b2.sign_audit);
+    }
+    maybeExportTeam7PlateJouleCurrent(case_setup, joule_names, effective_spec.report_dir);
 
     if (effective_spec.write_vtp)
     {
@@ -606,5 +712,7 @@ inline void printTeam7NativeBzReferenceProbeSummary(const char *test_name,
 } // namespace test
 } // namespace electromagnetics
 } // namespace SPH
+
+#include "electromagnetic_dynamics/diagnostics/aphi_team7_av2_bs_curl_replay_helpers.h"
 
 #endif // APHI_TEAM7_NATIVE_BZ_REFERENCE_PROBE_HELPERS_H
