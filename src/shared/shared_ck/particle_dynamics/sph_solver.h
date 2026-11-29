@@ -30,7 +30,10 @@
 #ifndef SPH_SOLVER_H
 #define SPH_SOLVER_H
 
-#include "particle_method_container.h"
+#include "base_dynamics.h"
+#include "execution_policy.h"
+#include "ownership.h"
+#include "sphinxsys_containers.h"
 
 #include <cstdint>
 #include <functional>
@@ -38,6 +41,13 @@
 
 namespace SPH
 {
+using namespace execution;
+
+class SPHSystem;
+template <typename T>
+class SingleVariable;
+template <class ExecutionPolicy>
+class ParticleMethodContainer;
 class EventScheduler
 {
   public:
@@ -200,8 +210,8 @@ class SPHSolver
     UniquePtrKeeper<SequenceMethods> seq_methods_keeper_;
 
   public:
-    SPHSolver(SPHSystem &sph_system) : sph_system_(sph_system), time_stepper_(sph_system) {};
-    virtual ~SPHSolver() {};
+    SPHSolver(SPHSystem &sph_system);
+    virtual ~SPHSolver();
     MainMethods &getMainMethodContainer();
     HostMethods &getHostMethodContainer();
     SequenceMethods &getSequenceMethodContainer();
