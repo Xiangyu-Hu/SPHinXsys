@@ -1055,8 +1055,11 @@ _codeql_detected_source_root
 # Codex
 .codex
 
-# Leftover Ophelie / Doc248 client artifacts from other branches (not part of feature/electromagnetic)
+# Leftover Ophelie / Doc248 artifacts from other branches (not part of feature/electromagnetic)
 docs/ophelie/
+**/test_3d_ophelie_*/
+**/electromagnetic_ophelie/
+**/*ophelie*
 
 # Local SYCL build tree (symlink build -> build-sycl-gpu) and vendored deps
 /build
