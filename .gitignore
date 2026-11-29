@@ -1072,6 +1072,9 @@ build_test/
 
 ##### OPHELIE / RH200 local artifacts (do not commit)
 build_ophelie_cpu/
+build_cpu_fsi2/
+# Other local CMake build trees
+/build_*/
 discussion_bundle/team7_l2_outputs/
 discussion_bundle/**/p5_outputs/
 discussion_bundle/**/outputs/
@@ -1194,3 +1197,31 @@ docs/ophelie/reference/doc248_client_cases/configs/gpt_nc_ic/OPHELIE_Client_NC_I
 docs/ophelie/reference/standard_data/doc247_seeds/SEED_STIR_Fig10_Qshape_PLACEHOLDER_from_Fig6*
 docs/ophelie/reference/standard_data/doc247_french_digitization/figures/
 docs/ophelie/reference/standard_data/doc248_seeds/figures/
+
+##### OPHELIE FSI-thermal (CHT / Zheng Fig.12 handoff)
+# Curated JSON under this tree (overrides global *.json ignore)
+!docs/ophelie/tests/FSI-thermal/**/*.json
+# Simulation run trees: keep drivers only, never track outputs
+docs/ophelie/tests/FSI-thermal/runs/**
+!docs/ophelie/tests/FSI-thermal/runs/RUN_*.sh
+docs/ophelie/tests/FSI-thermal/scripts/__pycache__/
+docs/ophelie/tests/FSI-thermal/compare/
+docs/ophelie/tests/FSI-thermal/packs/
+# Large Gibanov literature blobs (keep CSV/JSON/md/py only)
+docs/ophelie/tests/FSI-thermal/reference/fig2_gibanov/*.pdf
+docs/ophelie/tests/FSI-thermal/reference/fig2_gibanov/*.png
+docs/ophelie/tests/FSI-thermal/reference/H4_evidence/**/output/
+docs/ophelie/tests/FSI-thermal/reference/H4_evidence/**/*.vtp
+docs/ophelie/tests/FSI-thermal/reference/H4_evidence/**/*.log
+
+##### OPHELIE Zheng Fig.12 formal case (tests/)
+# Allow case manifest JSON (global *.json ignore)
+!tests/extra_source_and_tests/2d_examples/test_2d_ophelie_zheng_fig12_cht/**/*.json
+# Never track solver run outputs next to the case or under its build bin
+tests/extra_source_and_tests/2d_examples/test_2d_ophelie_zheng_fig12_cht/output*/
+tests/extra_source_and_tests/2d_examples/test_2d_ophelie_zheng_fig12_cht/**/output*/
+tests/extra_source_and_tests/2d_examples/test_2d_ophelie_conjugate_cavity/output*/
+
+##### OPHELIE FSI-thermal docs archive (pointer README only; no cases / no run outputs)
+docs/ophelie/tests/FSI-thermal/**
+!docs/ophelie/tests/FSI-thermal/README.md

@@ -1,0 +1,40 @@
+{
+  "case_id": "zheng_fig12_z2_n48",
+  "version": "1.0.0",
+  "title": "Zheng et al. (2015) Fig.12 two-layer conjugate heat transfer",
+  "doi": "10.1016/j.ijheatmasstransfer.2014.11.052",
+  "target": "test_2d_ophelie_zheng_fig12_cht",
+  "fixed_argv": [
+    "--layers", "two",
+    "--mode", "coupled",
+    "--n", "48",
+    "--end-time", "80.1"
+  ],
+  "properties": {
+    "rho": 1.0,
+    "cp": 1.0,
+    "mu": 0.01,
+    "kf": 0.015,
+    "ks": 0.005,
+    "ax": 1.0,
+    "c0": 31.25
+  },
+  "geometry": {
+    "X": "[0, 3] periodic (paper z)",
+    "Y_fluid": "[-0.5, 0]",
+    "Y_solid": "[0, 0.5]",
+    "T_bottom": 1.0,
+    "T_top": 0.0
+  },
+  "outputs": [
+    "profiles.csv",
+    "resolved_config.json",
+    "solver_report.json"
+  ],
+  "reference_files": [
+    "reference/zheng_fig12_z2_n48_reference.csv",
+    "reference/exact_velocity.csv",
+    "reference/exact_temperature_two.csv"
+  ],
+  "notes": "Formal validation case under tests/ only. Run outputs stay in the build tree and are not tracked. Client compares profiles.csv to reference/ offline; no automated pass/fail gate."
+}
