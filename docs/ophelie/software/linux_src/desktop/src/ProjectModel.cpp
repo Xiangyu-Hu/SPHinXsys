@@ -70,12 +70,45 @@ bool ProjectModel::stirringEnabled() const {
 void ProjectModel::setStirringEnabled(bool on) {
   auto stirring = ensureObject(QStringLiteral("stirring"));
   stirring.insert(QStringLiteral("enabled"), on);
-  stirring.insert(QStringLiteral("mechanics_mode"), on ? QStringLiteral("elastic_driven") : QStringLiteral("none"));
+  if (!on) {
+    stirring.insert(QStringLiteral("mechanics_mode"), QStringLiteral("none"));
+    stirring.insert(QStringLiteral("paddle_mode"), QStringLiteral("none"));
+  } else {
+    // Doc248 product default: prescribed rigid paddle (elastic is opt-in).
+    const QString cur = stirring.value(QStringLiteral("mechanics_mode")).toString();
+    if (cur.isEmpty() || cur == QStringLiteral("none")) {
+      stirring.insert(QStringLiteral("mechanics_mode"), QStringLiteral("prescribed_rigid_rotation"));
+      stirring.insert(QStringLiteral("paddle_mode"), QStringLiteral("rigid"));
+    }
+  }
   putObject(QStringLiteral("stirring"), stirring);
 }
 
 QString ProjectModel::mechanicsMode() const {
   return ensureObject(QStringLiteral("stirring")).value(QStringLiteral("mechanics_mode")).toString(QStringLiteral("none"));
+}
+
+void ProjectModel::setMechanicsMode(const QString &mode) {
+  auto stirring = ensureObject(QStringLiteral("stirring"));
+  const QString m = mode.trimmed();
+  stirring.insert(QStringLiteral("mechanics_mode"), m);
+  const bool rigid = (m == QStringLiteral("prescribed_rigid_rotation") || m == QStringLiteral("prescribed_rigid") ||
+                      m == QStringLiteral("rigid") || m == QStringLiteral("rigid_driven"));
+  stirring.insert(QStringLiteral("paddle_mode"),
+                  rigid ? QStringLiteral("rigid")
+                        : (m == QStringLiteral("elastic_driven") ? QStringLiteral("elastic") : QStringLiteral("none")));
+  putObject(QStringLiteral("stirring"), stirring);
+}
+
+bool ProjectModel::paddleIsRigid() const {
+  const QString m = mechanicsMode();
+  if (m == QStringLiteral("elastic_driven")) return false;
+  if (m == QStringLiteral("prescribed_rigid_rotation") || m == QStringLiteral("prescribed_rigid") ||
+      m == QStringLiteral("rigid") || m == QStringLiteral("rigid_driven"))
+    return true;
+  const QString pm =
+      ensureObject(QStringLiteral("stirring")).value(QStringLiteral("paddle_mode")).toString(QStringLiteral("rigid"));
+  return pm != QStringLiteral("elastic");
 }
 
 double ProjectModel::meltHeightM() const {
@@ -153,23 +186,35 @@ QString ProjectModel::heatingMode() const {
 void ProjectModel::setHeatingMode(const QString &mode) {
   auto h = ensureObject(QStringLiteral("heating"));
   h.insert(QStringLiteral("mode"), mode);
+  if (mode == QStringLiteral("fixed_absorbed_power") || mode == QStringLiteral("spatial_frozen_q"))
+    h.insert(QStringLiteral("em_control"), QStringLiteral("fixed-power"));
   putObject(QStringLiteral("heating"), h);
 }
 
 double ProjectModel::meltAbsorbedPowerW() const {
   const auto h = ensureObject(QStringLiteral("heating"));
+  // Doc248: prefer target absorbed / heat-power; fall back to legacy melt_absorbed.
+  if (h.contains(QStringLiteral("target_absorbed_power_W")))
+    return h.value(QStringLiteral("target_absorbed_power_W")).toDouble(18000.0);
+  if (h.contains(QStringLiteral("heat_power_W")))
+    return h.value(QStringLiteral("heat_power_W")).toDouble(15000.0);
   if (h.contains(QStringLiteral("melt_absorbed_power_W")))
-    return h.value(QStringLiteral("melt_absorbed_power_W")).toDouble(30000.0);
+    return h.value(QStringLiteral("melt_absorbed_power_W")).toDouble(15000.0);
   return h.value(QStringLiteral("generator_input_power_W")).toDouble(30000.0);
 }
 void ProjectModel::setMeltAbsorbedPowerW(double v) {
   auto h = ensureObject(QStringLiteral("heating"));
   h.insert(QStringLiteral("melt_absorbed_power_W"), v);
+  h.insert(QStringLiteral("target_absorbed_power_W"), v);
+  h.insert(QStringLiteral("heat_power_W"), v);
   putObject(QStringLiteral("heating"), h);
 }
 
 double ProjectModel::dpM() const {
-  return ensureObject(QStringLiteral("numerics")).value(QStringLiteral("dp_m")).toDouble(0.01);
+  const auto n = ensureObject(QStringLiteral("numerics"));
+  if (n.contains(QStringLiteral("dp_m"))) return n.value(QStringLiteral("dp_m")).toDouble(0.01);
+  // Doc248 C0 NC stores dp under geometry.
+  return ensureObject(QStringLiteral("geometry")).value(QStringLiteral("dp_m")).toDouble(0.01);
 }
 void ProjectModel::setDpM(double v) {
   auto n = ensureObject(QStringLiteral("numerics"));
@@ -626,15 +671,19 @@ void ProjectModel::setResultsRoot(const QString &absolutePath) {
 QString ProjectModel::purpose() const { return root_.value(QStringLiteral("purpose")).toString(); }
 
 QString ProjectModel::paramTitle() const {
-  if (stirringEnabled()) return QStringLiteral("仿真参数 — 机械搅拌");
-  return QStringLiteral("仿真参数 — 自然对流");
+  if (stirringEnabled()) {
+    return paddleIsRigid() ? QStringLiteral("仿真参数 — 甲方搅拌（刚体桨）")
+                           : QStringLiteral("仿真参数 — 甲方搅拌（弹性桨）");
+  }
+  return QStringLiteral("仿真参数 — 甲方自然对流");
 }
 
 QString ProjectModel::acceptanceSummary() const {
   QStringList lines;
   lines << QStringLiteral("项目名: %1").arg(projectName());
-  lines << QStringLiteral("模式: %1").arg(stirringEnabled() ? QStringLiteral("机械搅拌") : QStringLiteral("自然对流"));
+  lines << QStringLiteral("模式: %1").arg(stirringEnabled() ? QStringLiteral("甲方搅拌") : QStringLiteral("甲方自然对流"));
   if (stirringEnabled()) {
+    lines << QStringLiteral("桨模式: %1").arg(paddleIsRigid() ? QStringLiteral("刚体（默认）") : QStringLiteral("弹性（高级）"));
     lines << QStringLiteral("力学: %1").arg(mechanicsMode());
     lines << QStringLiteral("桨偏心: X=%1 mm, Y=%2 mm")
                  .arg(paddleOffsetXM() * 1000.0, 0, 'f', 1)

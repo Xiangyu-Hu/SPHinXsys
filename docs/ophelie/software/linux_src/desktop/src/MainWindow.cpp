@@ -128,9 +128,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   auto *top = new QHBoxLayout;
   top->addWidget(new QLabel(QStringLiteral("工况")));
   case_box_ = new QComboBox;
-  case_box_->addItem(QStringLiteral("自然对流"), QStringLiteral("nc"));
-  case_box_->addItem(QStringLiteral("机械搅拌"), QStringLiteral("stir"));
-  case_box_->setMinimumWidth(160);
+  case_box_->addItem(QStringLiteral("甲方自然对流"), QStringLiteral("nc"));
+  case_box_->addItem(QStringLiteral("甲方搅拌"), QStringLiteral("stir"));
+  case_box_->setToolTip(
+      QStringLiteral("Doc248 出厂工况：\n"
+                     "· 甲方自然对流 — GPT 温场初场 + 周期 EM + 18 kW 目标吸收（ASSUMED）\n"
+                     "· 甲方搅拌 — 默认刚体桨；可在参数里改选弹性（高级）"));
+  case_box_->setMinimumWidth(180);
   top->addWidget(case_box_);
   top->addSpacing(16);
   top->addWidget(new QLabel(QStringLiteral("计算设备")));
@@ -312,8 +316,10 @@ void MainWindow::buildParamPanel(QWidget *host) {
   t0_spin_->setSuffix(QStringLiteral(" K"));
   heat_mode_ = new QComboBox;
   heat_mode_->addItem(QStringLiteral("无加热 / 等温"), QStringLiteral("none"));
-  heat_mode_->addItem(QStringLiteral("电磁加热"), QStringLiteral("spatial_frozen_q"));
-  heat_mode_->addItem(QStringLiteral("规定体积热 (非 EM)"), QStringLiteral("prescribed_volume_heat"));
+  heat_mode_->addItem(QStringLiteral("电磁加热（周期 EM）"), QStringLiteral("fixed_absorbed_power"));
+  heat_mode_->addItem(QStringLiteral("电磁加热（spatial frozen Q）"), QStringLiteral("spatial_frozen_q"));
+  heat_mode_->addItem(QStringLiteral("目标体积热（搅拌 ASSUMED）"), QStringLiteral("assumed_volumetric"));
+  heat_mode_->addItem(QStringLiteral("规定体积热 (F1 弹性)"), QStringLiteral("prescribed_volume_heat"));
   power_kw_ = new QDoubleSpinBox;
   power_kw_->setRange(0, 500);
   power_kw_->setDecimals(1);
@@ -323,12 +329,13 @@ void MainWindow::buildParamPanel(QWidget *host) {
   dp_mm_->setDecimals(2);
   dp_mm_->setSuffix(QStringLiteral(" mm"));
   end_spin_ = new QDoubleSpinBox;
-  end_spin_->setRange(0.001, 100);
-  end_spin_->setDecimals(4);
+  end_spin_->setRange(0.001, 100000);
+  end_spin_->setDecimals(3);
   end_spin_->setSuffix(QStringLiteral(" s"));
+  end_spin_->setToolTip(QStringLiteral("模拟物理时长。甲方 NC 短烟常用 10–60 s；搅拌长跑可达数千秒。"));
   out_int_spin_ = new QDoubleSpinBox;
-  out_int_spin_->setRange(0.001, 10);
-  out_int_spin_->setDecimals(4);
+  out_int_spin_->setRange(0.001, 100);
+  out_int_spin_->setDecimals(3);
   out_int_spin_->setSuffix(QStringLiteral(" s"));
   // backend_box_ kept as sync mirror of top_backend_box_ (not shown in basic form)
   backend_box_ = new QComboBox;
@@ -360,8 +367,8 @@ void MainWindow::buildParamPanel(QWidget *host) {
   // 吸收功率 / 线圈参数紧挨加热模式，切换时灰显看得见（勿只放在「材料」页）。
   bf->addRow(QStringLiteral("熔体吸收功率"), power_kw_);
   power_kw_->setToolTip(
-      QStringLiteral("熔体吸收功率（写入 heating.melt_absorbed_power_W）。"
-                     "电磁加热时作为 target-power；无加热时不可用。"));
+      QStringLiteral("目标焦耳热 / 熔体吸收功率（写入 target_absorbed_power_W / heat_power_W）。\n"
+                     "甲方 NC 默认 18 kW；甲方搅拌默认 15 kW。均为工程 ASSUMED，勿标文献 PASS。"));
   bf->addRow(QStringLiteral("线圈频率"), freq_spin_ = new QDoubleSpinBox);
   freq_spin_->setRange(1e3, 1e7);
   freq_spin_->setDecimals(0);
@@ -436,12 +443,26 @@ void MainWindow::buildParamPanel(QWidget *host) {
   bf->addRow(QStringLiteral("计算结果目录"), res_row);
   results_root_edit_->setToolTip(QStringLiteral("计算输出保存在本机该目录下的时间戳子目录中。"));
   QObject::connect(res_browse, &QPushButton::clicked, this, &MainWindow::browseResultsRoot);
+  paddle_mode_box_ = new QComboBox;
+  paddle_mode_box_->addItem(QStringLiteral("刚体桨（默认）"), QStringLiteral("prescribed_rigid_rotation"));
+  paddle_mode_box_->addItem(QStringLiteral("弹性桨（高级）"), QStringLiteral("elastic_driven"));
+  paddle_mode_box_->setToolTip(
+      QStringLiteral("甲方搅拌默认刚体规定转动（Doc248 C2r）。\n"
+                     "弹性 = FSI / 软 E 观察窗口，勿作生产长跑默认；勿标不锈钢证书。"));
+  paddle_mode_label_ = new QLabel(QStringLiteral("桨模式"));
+  bf->addRow(paddle_mode_label_, paddle_mode_box_);
   bf->addRow(QStringLiteral("转速"), rpm_spin_);
   bf->addRow(QStringLiteral("桨叶最低高度"), paddle_h_mm_);
   bf->addRow(QStringLiteral("启动斜坡 (转速升速时间)"), ramp_spin_);
   ramp_spin_->setToolTip(
       QStringLiteral("搅拌专用：角速度从 0 线性升到目标 rpm 的时间（omega ramp）。"
                      "避免桨叶瞬间全速造成数值冲击。自然对流工况忽略此项。"));
+  connect(paddle_mode_box_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+    validated_ok_ = false;
+    prep_check_acked_ = false;
+    run_check_acked_ = false;
+    applyPaddleModeUi();
+  });
   param_tabs_->addTab(basic, QStringLiteral("基本"));
 
   auto *mat = new QWidget;
@@ -814,11 +835,15 @@ void MainWindow::buildParamPanel(QWidget *host) {
       validated_ok_ = false;
       prep_check_acked_ = false;
       run_check_acked_ = false;
-      if (heat_mode_->currentData().toString() == QStringLiteral("spatial_frozen_q"))
-        applyElectromagneticHeatingDefaults();
+      {
+        const QString hm = heat_mode_->currentData().toString();
+        if (hm == QStringLiteral("spatial_frozen_q") || hm == QStringLiteral("fixed_absorbed_power"))
+          applyElectromagneticHeatingDefaults();
+      }
       applyHeatingModeUi();
     });
   applyHeatingModeUi();
+  applyPaddleModeUi();
 }
 
 QWidget *MainWindow::buildPrePage() {
@@ -1321,6 +1346,7 @@ void MainWindow::loadProjectPath(const QString &path) {
     QMessageBox::warning(this, QStringLiteral("打开失败"), err);
     return;
   }
+  case_allows_stir_toggle_ = project_.stirringEnabled();
   case_box_->blockSignals(true);
   case_box_->setCurrentIndex(project_.stirringEnabled() ? 1 : 0);
   case_box_->blockSignals(false);
@@ -1339,7 +1365,8 @@ void MainWindow::loadProjectPath(const QString &path) {
 void MainWindow::refreshUiFromProject() {
   if (project_name_edit_) {
     QString nm = project_.projectName().trimmed();
-    if (nm.isEmpty() || nm.contains(QStringLiteral("开发短跑")) || nm.contains(QStringLiteral("甲方")))
+    // Keep Doc248 product names; only replace empty / legacy "开发短跑" placeholders.
+    if (nm.isEmpty() || nm.contains(QStringLiteral("开发短跑")))
       nm = defaultProjectName(project_.stirringEnabled());
     project_name_edit_->setText(nm);
     project_.setProjectName(nm);
@@ -1350,6 +1377,18 @@ void MainWindow::refreshUiFromProject() {
     stir_box_->setChecked(project_.stirringEnabled());
     stir_box_->blockSignals(false);
     stir_box_->setEnabled(case_allows_stir_toggle_);
+  }
+  if (paddle_mode_box_) {
+    const bool show = case_allows_stir_toggle_ && project_.stirringEnabled();
+    paddle_mode_box_->setVisible(show);
+    if (paddle_mode_label_) paddle_mode_label_->setVisible(show);
+    const QString want = project_.paddleIsRigid() ? QStringLiteral("prescribed_rigid_rotation")
+                                                 : QStringLiteral("elastic_driven");
+    const int i = paddle_mode_box_->findData(want);
+    paddle_mode_box_->blockSignals(true);
+    paddle_mode_box_->setCurrentIndex(i >= 0 ? i : 0);
+    paddle_mode_box_->blockSignals(false);
+    paddle_mode_box_->setEnabled(show);
   }
 
   melt_mm_->setValue(project_.meltHeightM() * 1000.0);
@@ -1396,6 +1435,7 @@ void MainWindow::refreshUiFromProject() {
   paddle_h_mm_->setEnabled(project_.stirringEnabled());
   ramp_spin_->setValue(project_.omegaRampS());
   ramp_spin_->setEnabled(project_.stirringEnabled());
+  applyPaddleModeUi();
   if (display_dp_coil_mm_) display_dp_coil_mm_->setValue(project_.displayDpCoilM() * 1000.0);
   if (display_dp_cooling_mm_) display_dp_cooling_mm_->setValue(project_.displayDpCoolingM() * 1000.0);
   sigma_spin_->setValue(project_.sigma());
@@ -1426,9 +1466,12 @@ void MainWindow::refreshUiFromProject() {
   beta_spin_->setValue(project_.beta());
   freq_spin_->setValue(project_.frequencyHz());
   current_spin_->setValue(project_.coilCurrentA());
-  if (project_.heatingMode() == QStringLiteral("spatial_frozen_q") &&
-      (current_spin_->value() <= 0.0 || freq_spin_->value() <= 0.0)) {
-    applyElectromagneticHeatingDefaults();
+  {
+    const QString hm = project_.heatingMode();
+    if ((hm == QStringLiteral("spatial_frozen_q") || hm == QStringLiteral("fixed_absorbed_power")) &&
+        (current_spin_->value() <= 0.0 || freq_spin_->value() <= 0.0)) {
+      applyElectromagneticHeatingDefaults();
+    }
   }
   applyHeatingModeUi();
   {
@@ -1447,15 +1490,20 @@ void MainWindow::refreshUiFromProject() {
   if (hydro_min_time_spin_) hydro_min_time_spin_->setValue(project_.hydroSettleMinTimeS());
 
   param_title_->setText(project_.paramTitle());
-  status_mode_->setText(project_.stirringEnabled() ? QStringLiteral("模式: 机械搅拌 / elastic_driven")
-                                                   : QStringLiteral("模式: 自然对流"));
+  if (project_.stirringEnabled()) {
+    status_mode_->setText(project_.paddleIsRigid()
+                              ? QStringLiteral("模式: 甲方搅拌 / 刚体桨")
+                              : QStringLiteral("模式: 甲方搅拌 / 弹性桨"));
+  } else {
+    status_mode_->setText(QStringLiteral("模式: 甲方自然对流"));
+  }
   prep_hint_->setPlainText(
       case_allows_stir_toggle_
-          ? QStringLiteral("机械搅拌算例：可关闭「启用机械搅拌」以按无桨工况运行。\n"
-                           "流程：填写项目名 → 检查输入（前处理汇总）→ 生成粒子 → 计算页检查/开始。\n"
-                           "线圈与水冷壁可生成粒子；热电偶为几何参考。")
-          : QStringLiteral("自然对流算例流程：填写项目名 → 检查输入（前处理汇总）→ 生成粒子 → 计算页检查/开始。\n"
-                           "线圈与水冷壁可生成粒子；热电偶为几何参考。"));
+          ? QStringLiteral("甲方搅拌（Doc248）：默认刚体桨 + Fig8a 温场初场 + Fig10 Q 形状 + 15 kW 目标热。\n"
+                           "可在「桨模式」改选弹性（高级，短窗观察）；长跑请保持刚体。\n"
+                           "流程：填写项目名 → 检查输入 → 生成粒子（须 H=230 mm Reload）→ 计算。")
+          : QStringLiteral("甲方自然对流（Doc248 C0）：GPT 温场初场 + 周期 EM + 18 kW 目标吸收（ASSUMED）。\n"
+                           "勿标文献 PASS。流程：填写项目名 → 检查输入 → 生成粒子（H=230）→ 计算。"));
   project_info_->setPlainText(QStringLiteral("%1\n路径: %2")
                                   .arg(project_.acceptanceSummary(), project_.casePath()));
 
@@ -1733,6 +1781,8 @@ void MainWindow::applyParamsToProject() {
   if (project_name_edit_) project_.setProjectName(project_name_edit_->text());
   if (case_allows_stir_toggle_ && stir_box_) project_.setStirringEnabled(stir_box_->isChecked());
   else if (!case_allows_stir_toggle_) project_.setStirringEnabled(false);
+  if (case_allows_stir_toggle_ && project_.stirringEnabled() && paddle_mode_box_)
+    project_.setMechanicsMode(paddle_mode_box_->currentData().toString());
   project_.setMeltHeightM(melt_mm_->value() / 1000.0);
   project_.setTInitialK(t0_spin_->value());
   project_.setHeatingMode(heat_mode_->currentData().toString());
@@ -1749,10 +1799,19 @@ void MainWindow::applyParamsToProject() {
   if (results_root_edit_) project_.setResultsRoot(results_root_edit_->text().trimmed());
   if (top_backend_box_) project_.setBackend(top_backend_box_->currentData().toString());
   else project_.setBackend(backend_box_->currentData().toString());
-  if (stir_box_->isChecked()) {
+  if (project_.stirringEnabled()) {
     project_.setRpm(rpm_spin_->value());
     project_.setPaddleLowestHeightM(paddle_h_mm_->value() / 1000.0);
     project_.setOmegaRampS(ramp_spin_->value());
+    // Elastic heat path uses prescribed_volume_heat; rigid uses assumed_volumetric.
+    if (paddle_mode_box_ && paddle_mode_box_->currentData().toString() == QStringLiteral("elastic_driven")) {
+      if (heat_mode_->currentData().toString() == QStringLiteral("assumed_volumetric") ||
+          heat_mode_->currentData().toString() == QStringLiteral("none"))
+        project_.setHeatingMode(QStringLiteral("prescribed_volume_heat"));
+    } else if (paddle_mode_box_ &&
+               heat_mode_->currentData().toString() == QStringLiteral("prescribed_volume_heat")) {
+      project_.setHeatingMode(QStringLiteral("assumed_volumetric"));
+    }
   }
   if (display_dp_coil_mm_) project_.setDisplayDpCoilM(display_dp_coil_mm_->value() / 1000.0);
   if (display_dp_cooling_mm_) project_.setDisplayDpCoolingM(display_dp_cooling_mm_->value() / 1000.0);
@@ -3039,9 +3098,11 @@ void MainWindow::setBusy(bool busy) {
   if (!busy) {
     applyCoolingBoundaryPreset(false);
     applyHeatingModeUi();
+    applyPaddleModeUi();
   }
-  stir_box_->setEnabled(!busy);
-  const bool stir_on = stir_box_->isChecked();
+  stir_box_->setEnabled(!busy && case_allows_stir_toggle_);
+  const bool stir_on = case_allows_stir_toggle_ && stir_box_ && stir_box_->isChecked();
+  if (paddle_mode_box_) paddle_mode_box_->setEnabled(!busy && stir_on);
   rpm_spin_->setEnabled(!busy && stir_on);
   paddle_h_mm_->setEnabled(!busy && stir_on);
   ramp_spin_->setEnabled(!busy && stir_on);
@@ -3727,7 +3788,7 @@ void MainWindow::openInParaView() {
 }
 
 QString MainWindow::defaultProjectName(bool stirring) const {
-  return stirring ? QStringLiteral("机械搅拌算例01") : QStringLiteral("自然对流算例01");
+  return stirring ? QStringLiteral("甲方搅拌") : QStringLiteral("甲方自然对流");
 }
 
 QString MainWindow::userProjectsRoot() const {
@@ -3770,20 +3831,22 @@ void MainWindow::applyElectromagneticHeatingDefaults() {
 
 void MainWindow::applyHeatingModeUi() {
   // 无加热：功率/线圈/σ 不可用。
-  // 规定体积热：只需吸收功率；频率/电流/σ 灰显。
+  // 规定体积热 / 搅拌 ASSUMED：只需目标热功率；频率/电流/σ 灰显。
   // 电磁加热：功率 + 频率 + 电流 + σ 均可编辑。
   if (!heat_mode_) return;
   const QString mode = heat_mode_->currentData().toString();
-  const bool em = (mode == QStringLiteral("spatial_frozen_q"));
-  const bool prescribed = (mode == QStringLiteral("prescribed_volume_heat"));
+  const bool em =
+      (mode == QStringLiteral("spatial_frozen_q") || mode == QStringLiteral("fixed_absorbed_power"));
+  const bool prescribed =
+      (mode == QStringLiteral("prescribed_volume_heat") || mode == QStringLiteral("assumed_volumetric"));
   const bool has_heat = em || prescribed;
 
   if (power_kw_) {
     power_kw_->setEnabled(has_heat);
     power_kw_->setToolTip(
         has_heat
-            ? (em ? QStringLiteral("熔体吸收功率 → 电磁 target-absorbed-power / spatial frozen Q（演示常用 15 kW）。")
-                  : QStringLiteral("规定体积热总功率（非电磁）。"))
+            ? (em ? QStringLiteral("目标吸收功率 → --target-absorbed-power（甲方 NC 默认 18 kW，ASSUMED）。")
+                  : QStringLiteral("目标热功率 → --heat-power（甲方搅拌默认 15 kW，ASSUMED；Q CSV 只定形状）。"))
             : QStringLiteral("当前为「无加热 / 等温」，不使用吸收功率。"));
   }
   if (freq_spin_) {
@@ -3804,15 +3867,36 @@ void MainWindow::applyHeatingModeUi() {
   if (heating_note_) {
     if (em) {
       heating_note_->setText(
-          QStringLiteral("电磁加热：吸收功率、频率、电流可改；材料页电导率 σ 也可改。演示升温请配合冷却「绝热」。"));
+          QStringLiteral("电磁加热（ASSUMED）：目标吸收功率 + 周期 EM；界面勿标文献 PASS。"));
     } else if (prescribed) {
       heating_note_->setText(
-          QStringLiteral("规定体积热：只使用「熔体吸收功率」。线圈频率/电流与 σ 已灰显。"));
+          QStringLiteral("搅拌目标热（ASSUMED）：只使用「熔体吸收功率」/ heat-power；Q 形状 CSV 不定总功率。"));
     } else {
       heating_note_->setText(
           QStringLiteral("无加热 / 等温：吸收功率、线圈频率/电流、电导率均不可用（已灰显）。"));
     }
   }
+}
+
+void MainWindow::applyPaddleModeUi() {
+  const bool stir = case_allows_stir_toggle_ && project_.stirringEnabled();
+  if (paddle_mode_box_) {
+    paddle_mode_box_->setVisible(stir);
+    paddle_mode_box_->setEnabled(stir);
+  }
+  if (paddle_mode_label_) paddle_mode_label_->setVisible(stir);
+  if (!stir || !paddle_mode_box_ || !heat_mode_) return;
+  const bool rigid = paddle_mode_box_->currentData().toString() == QStringLiteral("prescribed_rigid_rotation");
+  // Soft-suggest heating mode when user switches paddle mode (do not fight explicit EM choices).
+  const QString hm = heat_mode_->currentData().toString();
+  if (rigid && (hm == QStringLiteral("prescribed_volume_heat") || hm == QStringLiteral("none"))) {
+    const int i = heat_mode_->findData(QStringLiteral("assumed_volumetric"));
+    if (i >= 0) heat_mode_->setCurrentIndex(i);
+  } else if (!rigid && (hm == QStringLiteral("assumed_volumetric") || hm == QStringLiteral("none"))) {
+    const int i = heat_mode_->findData(QStringLiteral("prescribed_volume_heat"));
+    if (i >= 0) heat_mode_->setCurrentIndex(i);
+  }
+  applyHeatingModeUi();
 }
 
 void MainWindow::applyCoolingBoundaryPreset(bool fill_defaults) {

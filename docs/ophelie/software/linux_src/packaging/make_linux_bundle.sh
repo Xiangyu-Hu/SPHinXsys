@@ -10,12 +10,12 @@ while [[ "$ROOT" != "/" ]]; do
   fi
   ROOT="$(dirname "$ROOT")"
 done
-VER="${OPHELIE_BUNDLE_VERSION:-0.2.0-client-preview}"
+VER="${OPHELIE_BUNDLE_VERSION:-0.2.1-doc248}"
 SHA="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 OUT="${1:-$LINUX_SRC/dist/ophelie-linux-${VER}-${SHA}}"
 STAGE="$OUT"
 rm -rf "$STAGE"
-mkdir -p "$STAGE"/{bin,examples,docs,share}
+mkdir -p "$STAGE"/{bin,examples,docs,share,solver,lib}
 
 # Prefer explicit OPHELIE_BUILD (this host keeps solver artifacts under SPHinXsys/build).
 BUILD_ROOT="${OPHELIE_BUILD:-}"
@@ -92,10 +92,36 @@ copy_bin() {
 copy_bin test_3d_ophelie_client_nc_glass_relax test_3d_ophelie_client_nc_glass_relax
 copy_bin test_3d_ophelie_french_natural_convection_frozen_q test_3d_ophelie_french_natural_convection_frozen_q
 copy_bin test_3d_ophelie_client_stirring_glass_relax test_3d_ophelie_client_stirring_glass_relax
+# Doc248 product default: prescribed rigid paddle
+copy_bin test_3d_ophelie_client_stirring_rigid_heated test_3d_ophelie_client_stirring_rigid_heated
+# Elastic options (advanced; not product default)
 copy_bin test_3d_ophelie_client_stirring_f0_elastic_fsi test_3d_ophelie_client_stirring_f0_elastic_fsi
+copy_bin test_3d_ophelie_client_stirring_f1_heated_elastic test_3d_ophelie_client_stirring_f1_heated_elastic
+
+# Doc248 seed CSVs (paths in case.json are relative to OPHELIE_REPO_ROOT)
+REF_SRC="$ROOT/docs/ophelie/reference"
+if [[ -d "$REF_SRC" ]]; then
+  mkdir -p "$STAGE/docs/ophelie/reference"
+  for rel in \
+    "doc248_client_cases/configs/client_nc_gpt_H230_T_rz.csv" \
+    "doc248_client_cases/configs/client_nc_gpt_H230.meta.json" \
+    "standard_data/doc248_seeds/SEED_CLIENT_STIR_Fig8a_T_rz.csv" \
+    "standard_data/doc248_seeds/SEED_CLIENT_STIR_Fig8a_T.meta.json" \
+    "standard_data/doc248_seeds/SEED_CLIENT_STIR_Fig10_Q_rz.csv" \
+    "standard_data/doc248_seeds/SEED_CLIENT_STIR_Fig10_Q.meta.json"
+  do
+    src="$REF_SRC/$rel"
+    if [[ -f "$src" ]]; then
+      mkdir -p "$STAGE/docs/ophelie/reference/$(dirname "$rel")"
+      cp -a "$src" "$STAGE/docs/ophelie/reference/$rel"
+      echo "  + docs/ophelie/reference/$rel"
+    else
+      echo "  ! missing seed $src" >&2
+    fi
+  done
+fi
 
 # Bundle redistributable oneAPI/SYCL libs (NOT libcuda — that comes from NVIDIA driver).
-mkdir -p "$STAGE/lib"
 ONEAPI_LIB="${ONEAPI_ROOT:-/opt/intel/oneapi}/compiler/2025.2/lib"
 copy_lib() {
   local f="$1"
@@ -173,7 +199,9 @@ unset OPHELIE_BUILD || true
 export OPHELIE_BIN_NC_RELAX="\$OPHELIE_BUNDLE_ROOT/solver/test_3d_ophelie_client_nc_glass_relax/test_3d_ophelie_client_nc_glass_relax"
 export OPHELIE_BIN_NC_RUN="\$OPHELIE_BUNDLE_ROOT/solver/test_3d_ophelie_french_natural_convection_frozen_q/test_3d_ophelie_french_natural_convection_frozen_q"
 export OPHELIE_BIN_STIR_RELAX="\$OPHELIE_BUNDLE_ROOT/solver/test_3d_ophelie_client_stirring_glass_relax/test_3d_ophelie_client_stirring_glass_relax"
+export OPHELIE_BIN_STIR_RIGID="\$OPHELIE_BUNDLE_ROOT/solver/test_3d_ophelie_client_stirring_rigid_heated/test_3d_ophelie_client_stirring_rigid_heated"
 export OPHELIE_BIN_STIR_F0="\$OPHELIE_BUNDLE_ROOT/solver/test_3d_ophelie_client_stirring_f0_elastic_fsi/test_3d_ophelie_client_stirring_f0_elastic_fsi"
+export OPHELIE_BIN_STIR_F1="\$OPHELIE_BUNDLE_ROOT/solver/test_3d_ophelie_client_stirring_f1_heated_elastic/test_3d_ophelie_client_stirring_f1_heated_elastic"
 export OPHELIE_SOLVER="\$OPHELIE_BUNDLE_ROOT/bin/coldcrucible-solver"
 EOF
 
@@ -210,30 +238,36 @@ OPHELIE Linux 甲方预览包（$VER / git $SHA）
   ./启动OPHELIE.sh
   # 或：./bin/ophelie-desktop.sh
 
-二、密码
+二、软件内两个默认算例（Doc248）
+  - 甲方自然对流：周期 EM + 18 kW 目标吸收（ASSUMED）
+  - 甲方搅拌：默认刚体桨 + 15 kW 目标体积热；可改选弹性（高级，短窗）
+  - 默认模拟时长 10 s 为烟测；长跑请在界面加大「模拟时长」
+
+三、密码
   访问密码只存在「当前用户」本机配置（~/.config/OPHELIE/），不会打进本压缩包。
   甲方电脑首次启动：若未设置密码，直接进入；可在「高级」自行设置。
 
-三、目录约定
+四、目录约定
   - 本包目录建议只读：bin、lib、solver、examples 模板
   - 计算项目/结果请放到可写目录（界面可设「计算结果目录」）
   - 不要把结果写回安装包内部
 
-四、CLI（可选）
+五、CLI（可选）
   source bin/env.sh
   coldcrucible-solver info --json
   coldcrucible-solver selfcheck
   coldcrucible-solver validate --config examples/natural-convection/case.json
+  coldcrucible-solver validate --config examples/mechanical-stirring/case.json
 
-五、目标机要求
+六、目标机要求
   - Ubuntu 类 Linux + 图形桌面
   - NVIDIA 驱动（提供 libcuda.so.1；GPU 计算）
   - 包内已带 Qt5/VTK/SYCL 运行库（见 docs/BUNDLED_LIBS.txt）
 
-六、已知限制（预览）
-  - 短时间窗演示 ≠ 实验定量验证；E2 短窗 ≠ 整圈搅拌
-  - 电磁加热默认 15 kW 为假定熔体吸收；30 kW 为电源输入口径
-  - 冷却边界选「水冷 Robin」时 15 kW 常净散热、整体降温；演示升温请选「绝热」
+七、已知限制（预览）
+  - 勿标文献 PASS；功率为工程 ASSUMED
+  - 30 kW 为电源输入口径；NC 18 kW / 搅拌 15 kW 为目标吸收/热
+  - 弹性桨勿作生产长跑默认
   - 高级「前处理松弛 VTP 间隔」只影响生成粒子，结果帧看「后处理帧间隔」（秒）
 EOF
 

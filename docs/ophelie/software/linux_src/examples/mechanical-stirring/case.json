@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": "ophelie-case-2026-11-21",
   "case_id": "doc248_C2r_client_stir_rigid",
   "project_name": "甲方搅拌",
   "purpose": "Doc248 C2r: prescribed rigid paddle + Fig8a T IC + Fig10 Q shape + 15 kW ASSUMED heat (not literature PASS)",

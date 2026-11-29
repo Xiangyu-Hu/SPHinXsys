@@ -83,7 +83,8 @@ def validate_case(case: dict[str, Any]) -> dict[str, Any]:
     try:
         melt_h = float(geom.get("melt_height_m", 0.18))
         id_m = float(geom.get("crucible_inner_diameter_m", 0.283))
-        dp = float(numerics.get("dp_m", 0.005))
+        # Doc248 C0 may store dp under geometry when numerics is empty.
+        dp = float(numerics.get("dp_m", geom.get("dp_m", 0.005)))
         end_t = float(run_cfg.get("end_time_s", 0.5))
         out_dt = float(run_cfg.get("output_interval_s", 0.02))
         hydro = float(run_cfg.get("hydro_settle_s", 0.01))

@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": "ophelie-case-2026-11-21",
   "case_id": "doc248_C0_client_nc",
   "project_name": "甲方自然对流",
   "purpose": "Doc248 C0 client NC: GPT T IC + periodic EM + 18 kW target absorbed (ASSUMED, not literature PASS)",
@@ -7,16 +7,26 @@
     "enabled": false
   },
   "assembly": {
-    "mode": "none"
+    "stl_unit": "mm",
+    "roles": {
+      "coil": "assets/coil_NC.STL",
+      "cooling_pipes": "assets/cooling-pipes_NC.STL",
+      "crucible": "assets/glass_NC.STL",
+      "thermocouple": "assets/thermal-couple_NC.STL"
+    }
   },
   "geometry": {
     "dp_m": 0.01,
     "melt_height_m": 0.23,
+    "crucible_inner_diameter_m": 0.283,
     "client_nc_geometry": true,
     "client_nc_material": true,
     "top_surface_model": "paper_flat_slip_top",
     "coil_z_frac_lo": 0.68,
     "coil_z_frac_hi": 0.97
+  },
+  "numerics": {
+    "dp_m": 0.01
   },
   "material": {
     "id": "french_table1_sigma16_borrowed",
@@ -33,7 +43,7 @@
     "t_cool_K": 300.0
   },
   "heating": {
-    "mode": "spatial_frozen_q",
+    "mode": "fixed_absorbed_power",
     "em_control": "fixed-power",
     "target_absorbed_power_W": 18000,
     "generator_input_power_W": 30000,
@@ -43,7 +53,6 @@
     "doc246_q_upper_kappa": 3.5,
     "note": "generator 30 kW ledger; absorbed target 18 kW ASSUMED; Q shape lever κ=3.5 + coil band 0.68–0.97H"
   },
-  "numerics": {},
   "run": {
     "backend": "nvidia_sycl_gpu",
     "end_time_s": 10.0,

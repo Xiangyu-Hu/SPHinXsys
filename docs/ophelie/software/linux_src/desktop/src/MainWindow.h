@@ -122,6 +122,7 @@ private:
   void applyDefaultProjectNameIfNeeded(bool stirring);
   void applyElectromagneticHeatingDefaults();
   void applyHeatingModeUi();
+  void applyPaddleModeUi();
   void applyCoolingBoundaryPreset(bool fill_defaults);
   void refreshGeometryOffsetSpinsFromProject();
   void applyGeometryOffsetsToView();
@@ -185,6 +186,8 @@ private:
   QLabel *melt_banner_ = nullptr;
 
   QCheckBox *stir_box_ = nullptr;
+  QComboBox *paddle_mode_box_ = nullptr;  // Doc248: 刚体(默认) / 弹性
+  QLabel *paddle_mode_label_ = nullptr;
   QTextEdit *prep_hint_ = nullptr;
   QTreeWidget *body_gen_tree_ = nullptr;
   QLabel *particle_info_ = nullptr;

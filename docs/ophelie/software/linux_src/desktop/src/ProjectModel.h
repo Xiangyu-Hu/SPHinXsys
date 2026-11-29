@@ -19,6 +19,9 @@ public:
   bool stirringEnabled() const;
   void setStirringEnabled(bool on);
   QString mechanicsMode() const;
+  void setMechanicsMode(const QString &mode);
+  /** Doc248: rigid (default) | elastic */
+  bool paddleIsRigid() const;
 
   // Basic (SI internally; UI converts)
   double meltHeightM() const;
