@@ -1,5 +1,6 @@
 #include "sph_solver.h"
 
+#include "particle_method_container.h"
 #include "sph_system.h"
 
 namespace SPH
@@ -169,6 +170,11 @@ Real TimeStepper::getGlobalTimeStepSizeWithScalingRef()
 {
     return getGlobalTimeStepSize() * sv_physical_time_->getScalingRef();
 }
+//=================================================================================================//
+SPHSolver::SPHSolver(SPHSystem &sph_system)
+    : sph_system_(sph_system), time_stepper_(sph_system) {}
+//=================================================================================================//
+SPHSolver::~SPHSolver() = default;
 //=================================================================================================//
 MainMethods &SPHSolver::getMainMethodContainer()
 {
