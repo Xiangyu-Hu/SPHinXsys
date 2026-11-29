@@ -2,6 +2,7 @@
 #define SOLID_CONSTRAINT_HPP
 
 #include "solid_constraint.h"
+#include "vector_functions.h"
 
 namespace SPH
 {
