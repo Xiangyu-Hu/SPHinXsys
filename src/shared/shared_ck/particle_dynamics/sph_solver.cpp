@@ -53,7 +53,14 @@ bool TimeStepper::TriggerByPhysicalTime::operator()()
 //=================================================================================================//
 TimeStepper::TriggerByInterval::TriggerByInterval(TimeStepper &time_stepper, Real initial_interval)
     : sv_physical_time_(time_stepper.sv_physical_time_),
-      present_time_(0.0), interval_(initial_interval) {}
+      present_time_(0.0), initial_interval_(initial_interval), interval_(initial_interval) {}
+//=================================================================================================//
+void TimeStepper::TriggerByInterval::resetInitialInterval(Real initial_interval)
+{
+    initial_interval_ = initial_interval;
+    interval_ = initial_interval_;
+    present_time_ = 0.0;
+}
 //=================================================================================================//
 bool TimeStepper::TriggerByInterval::operator()(BaseDynamics<Real> &interval_evaluator)
 {

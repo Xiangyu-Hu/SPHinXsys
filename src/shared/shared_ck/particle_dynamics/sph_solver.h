@@ -172,7 +172,7 @@ class TimeStepper : public IteravtiveStepper
     {
       public:
         TriggerByInterval(TimeStepper &time_stepper, Real initial_interval = 0.0);
-        void resetInitialInterval(Real new_interval) { interval_ = new_interval; };
+        void resetInitialInterval(Real initial_interval);
         bool operator()(BaseDynamics<Real> &interval_evaluator);
         bool operator()();
         Real getInterval() const;
@@ -181,6 +181,7 @@ class TimeStepper : public IteravtiveStepper
 
       private:
         SingleVariable<Real> *sv_physical_time_;
+        Real initial_interval_;
         Real present_time_, interval_;
     };
 
