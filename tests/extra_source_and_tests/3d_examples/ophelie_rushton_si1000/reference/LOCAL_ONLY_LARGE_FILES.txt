@@ -1,0 +1,14 @@
+Large PDFs / kit zips stay local-only (repo gitignores docs/**/*.pdf and **/*.zip):
+
+- docs/ophelie/tests/Mechanical stirring/RUSHTON_SI1000_CURSOR_KIT_2026-11-29.zip
+- docs/ophelie/tests/Mechanical stirring/RUSHTON_SI1000_EXECUTION_3STL_2026-11-30.zip
+- Hall_2005_LDA_thesis.pdf / Rice_2011_thesis.pdf / COMSOL PDFs (inside kits)
+- geometry/client_geometry_original.zip if present
+
+Run artifacts (never commit; live under build-*/.../bin/ or copied next to binaries):
+
+- reload/ , output/ , *.vtp , *_monitor.csv , *_summary.json , compare_*/
+
+Local snapshot dumps (gitignored under docs):
+
+- docs/ophelie/tests/Mechanical stirring/RUSHTON_SI1000_SNAPSHOT_*
