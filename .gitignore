@@ -1153,10 +1153,37 @@ docs/ophelie/welding/**/*.log
 
 ##### OPHELIE / test run artifacts (must live under build/, not source trees)
 tests/extra_source_and_tests/3d_examples/*/reload/
+tests/extra_source_and_tests/3d_examples/*/reload_*/
 tests/extra_source_and_tests/3d_examples/*/bin/
 tests/extra_source_and_tests/3d_examples/*/output/
 tests/extra_source_and_tests/3d_examples/*/output_backup/
 tests/extra_source_and_tests/3d_examples/*/lib/
+# Nested under bin/ when CMake build tree is inside source (should not happen) or copied back
+tests/extra_source_and_tests/3d_examples/**/reload/
+tests/extra_source_and_tests/3d_examples/**/reload_*/
+tests/extra_source_and_tests/3d_examples/**/output/
+tests/extra_source_and_tests/3d_examples/**/*.vtp
+tests/extra_source_and_tests/3d_examples/**/rushton_si1000_*_monitor.csv
+tests/extra_source_and_tests/3d_examples/**/rushton_si1000_*_summary.json
+tests/extra_source_and_tests/3d_examples/**/sphinxsys.log
+tests/extra_source_and_tests/3d_examples/**/compare_*/
+tests/extra_source_and_tests/3d_examples/**/sph_*.csv
+tests/extra_source_and_tests/3d_examples/**/phase_bin_coverage.csv
+tests/extra_source_and_tests/3d_examples/**/disk_height_radial_profile*.csv
+tests/extra_source_and_tests/3d_examples/**/probe_timeseries.csv
+tests/extra_source_and_tests/3d_examples/ophelie_rushton_si1000/**/__pycache__/
+tests/extra_source_and_tests/3d_examples/ophelie_rushton_si1000/results/
+# Keep kit configs tracked even if a broader *.json rule exists
+!tests/extra_source_and_tests/3d_examples/ophelie_rushton_si1000/configs/*.json
+
+##### Rushton Si1000 — never track run results / local kits / snapshot dumps
+docs/ophelie/tests/Mechanical stirring/**/results/
+docs/ophelie/tests/Mechanical stirring/RUSHTON_SI1000_SNAPSHOT_*/
+docs/ophelie/tests/Mechanical stirring/**/__pycache__/
+# Hall/Rice PDFs and kit zips already covered by docs/ophelie/**/*.pdf and **/*.zip
+# Local build trees (also matched by *build-* above; listed explicitly for clarity)
+build-rushton/
+build-rushton-*/
 # Heavy run dumps under docs (keep summary JSON via exceptions above; skip VTP/log)
 docs/ophelie/reference/elastic_paddle_runs_*/**/*.vtp
 docs/ophelie/reference/elastic_paddle_runs_*/**/*.log
