@@ -1,23 +1,25 @@
-# 下一轮工作纪要（更新至迁 4090 / C1）
+# TEAM7 A–φ 一页状态（2026-12-02）
 
-**Cursor 入口** → [`AGENTS.md`](AGENTS.md)  
-**完整交接** → [`HANDOFF_4090_2026-11-29.md`](HANDOFF_4090_2026-11-29.md)  
-**对照数据** → [`baselines/`](baselines/)  
-冻结原文 → [`FREEZE_ROUND_2026-11-29.md`](FREEZE_ROUND_2026-11-29.md)
+**过线冻结（四项 L₂ ≤10%）**  
+[`FROZEN_FB08_FOUR_L2_PASS.md`](../../../../tests/extra_source_and_tests/3d_examples/test_3d_aphi_ck_team7_native_geometry_bz_reference_probe/FROZEN_FB08_FOUR_L2_PASS.md)  
+脚本：`run_frozen_fb08_four_l2_pass.sh`（同目录）
 
-## 状态
-
-四项 L₂ ≤10%：**未达成**。生产最佳 fb08 **max≈10.2–10.3%**。
-
-| 阶段 | 结论 |
+| 口径 | max_of_four |
 | --- | --- |
-| 冻结轮 | 容差 / 自由绝缘直挂 / 板 1.5 mm 否决或用尽 |
-| A-V1/V2 | curl~2%；真空~10.7% 来自有限域 A → 启动 C |
-| C0/C0b | 分裂代数成立；真空 A_src 无 TEAM7 增益 |
-| C1 | BS 开放空间 A_src 已接好；**下一步在 4090 跑** |
+| 生产冻结 fb08 + 默认 kernel | **≈9.74%–9.76%** |
+| 诊断 θ≈8° / 11°（非生产） | ≈9.26% / ≈9.76% |
 
-## 下一步
+## 本目录现在只留这些
 
-```bash
-bash docs/electromagnetic_aphi/pack/next_round/run_C1_bs_source_induction.sh
-```
+| 文件 | 用途 |
+| --- | --- |
+| [`AGENTS.md`](AGENTS.md) | Cursor 入口 |
+| [`TEST_CAMPAIGN_LOG.md`](TEST_CAMPAIGN_LOG.md) | 全部战役记分板（含冻结/论文/否决杠杆） |
+| [`SUMMARY_A2_PHASE90_DIAGNOSTIC_2026-12-01.md`](SUMMARY_A2_PHASE90_DIAGNOSTIC_2026-12-01.md) | A2-90 诊断收束 |
+| [`CODE_MAP.md`](CODE_MAP.md) | 源码入口 |
+| [`SUMMARY.md`](SUMMARY.md) | 本页 |
+| `baselines/reference/` | 实验参考 CSV |
+| `scripts/report_four_l2.py` | 四项 L₂ |
+
+历史 stage/Cursor 长计划 → [`../../archive_plans/`](../../archive_plans/)。  
+**勿再扫** TEAM7 σ / reaction 相位；下一刀见 A2 收束文（小系统表面相位 MMS）。

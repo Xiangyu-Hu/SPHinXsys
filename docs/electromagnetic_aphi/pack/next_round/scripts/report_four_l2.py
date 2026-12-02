@@ -66,23 +66,34 @@ def main():
     ap.add_argument("--a2-ref", type=Path, required=True)
     ap.add_argument("--label", default="case")
     ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument(
+        "--gate",
+        type=float,
+        default=None,
+        help="If set, exit 1 when max of four relative L2 exceeds this value (e.g. 0.10).",
+    )
     args = ap.parse_args()
 
     m1 = line_metrics(load_probe(args.a1_probe), load_ref(args.a1_ref), "A1_B1")
     m2 = line_metrics(load_probe(args.a2_probe), load_ref(args.a2_ref), "A2_B2")
+    max4 = max(m1["L2_0"], m1["L2_90"], m2["L2_0"], m2["L2_90"])
     lines = [
         f"label={args.label}",
         f"A1_B1 L2 0/90/comb={m1['L2_0']:.6f}/{m1['L2_90']:.6f}/{m1['L2_comb']:.6f} n={m1['n']} "
         f"peak0={m1['peak0_B']:.4f}@{m1['peak0_x']} exp={m1['ref_peak0_B']:.4f}@{m1['ref_peak0_x']}",
         f"A2_B2 L2 0/90/comb={m2['L2_0']:.6f}/{m2['L2_90']:.6f}/{m2['L2_comb']:.6f} n={m2['n']} "
         f"peak0={m2['peak0_B']:.4f}@{m2['peak0_x']} exp={m2['ref_peak0_B']:.4f}@{m2['ref_peak0_x']}",
-        f"max_of_four={max(m1['L2_0'], m1['L2_90'], m2['L2_0'], m2['L2_90']):.6f}",
+        f"max_of_four={max4:.6f}",
     ]
+    if args.gate is not None:
+        lines.append(f"gate={args.gate:.6f} passed={1 if max4 <= args.gate else 0}")
     text = "\n".join(lines) + "\n"
     print(text, end="")
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(text)
+    if args.gate is not None and max4 > args.gate:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,10 @@
-/** Stage 10.17: native TEAM7 reload Bz probe vs muFEM reference (50 Hz, SYCL CK). */
+/**
+ * Stage 10.17: native TEAM7 reload Bz probe vs muFEM reference (50 Hz, SYCL CK).
+ *
+ * FROZEN PASS (four L2 ≤10%): reload alias multires_legacy_dp3_l2 from snapshot
+ * multires_legacy_dp3_l2_fb08, default Shepard kernel probe, diagnostic levers OFF.
+ * See FROZEN_FB08_FOUR_L2_PASS.md and run_frozen_fb08_four_l2_pass.sh in this directory.
+ */
 #include "electromagnetic_dynamics/diagnostics/aphi_team7_native_bz_reference_probe_helpers.h"
 
 #include <iostream>

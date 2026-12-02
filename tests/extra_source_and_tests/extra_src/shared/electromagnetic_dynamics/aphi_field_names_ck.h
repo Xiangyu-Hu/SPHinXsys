@@ -20,6 +20,8 @@ struct AphiMaterialNames
 {
     std::string sigma = "Sigma";
     std::string nu = "Nu";
+    /** Optional reaction phase [rad] on iωσA; 0 = production. TEAM7 top-face diagnostic. */
+    std::string reaction_phase_rad = "AphiReactionPhaseRad";
 };
 
 struct AphiDiagnosticNames

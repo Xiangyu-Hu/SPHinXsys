@@ -10,6 +10,7 @@
 #include "electromagnetic_dynamics/diagnostics/aphi_team7_native_geometry_config.h"
 #include "electromagnetic_dynamics/diagnostics/aphi_team7_native_team7_shapes.h"
 #include "electromagnetic_dynamics/diagnostics/aphi_team7_native_coil_source_helpers.h"
+#include "electromagnetic_dynamics/diagnostics/aphi_team7_shell_a_tau_bc_helpers.h"
 
 #include <memory>
 #include "electromagnetic_dynamics/test_helpers/aphi_em_observable_helpers.h"
@@ -19,6 +20,7 @@
 
 #include "io_vtk.h"
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -478,6 +480,123 @@ inline void initializeTeam7NativeReloadAphiFields(AphiTeam7NativeReloadContactCa
     set_plate_material.exec();
 }
 
+/**
+ * A2S10/S13: zone-scale plate σ.
+ * Env:
+ *   TEAM7_PLATE_TOPFACE_SIGMA_SCALE (default 1)
+ *   TEAM7_PLATE_BULK_SIGMA_SCALE    (default 1) — interior between top/bottom shells
+ *   TEAM7_PLATE_TOPFACE_SHELL_M    (default max(1.5*dp, 1.5 mm))
+ * Bottom shell left at baseline σ (not bulk). No-op when both scales == 1.
+ */
+inline size_t maybeScaleTeam7PlateTopFaceSigma(SPHBody &plate_body, const AphiMaterialNames &material_names,
+                                              Real dp_reference)
+{
+    const Real top_scale = parseTeam7EnvReal("TEAM7_PLATE_TOPFACE_SIGMA_SCALE", 1.0);
+    const Real bulk_scale = parseTeam7EnvReal("TEAM7_PLATE_BULK_SIGMA_SCALE", 1.0);
+    const bool touch_top =
+        std::isfinite(top_scale) && top_scale > 0.0 && std::abs(top_scale - Real(1)) >= Real(1.0e-12);
+    const bool touch_bulk =
+        std::isfinite(bulk_scale) && bulk_scale > 0.0 && std::abs(bulk_scale - Real(1)) >= Real(1.0e-12);
+    if (!touch_top && !touch_bulk)
+    {
+        return 0;
+    }
+    BaseParticles &particles = plate_body.getBaseParticles();
+    syncVariableToHost<Vecd>(particles, "Position");
+    syncVariableToHost<Real>(particles, material_names.sigma);
+    const Vecd *pos = particles.getVariableDataByName<Vecd>("Position");
+    Real *sigma = particles.getVariableDataByName<Real>(material_names.sigma);
+    const size_t n = particles.TotalRealParticles();
+    if (n == 0)
+    {
+        return 0;
+    }
+    Real zmin = pos[0][2];
+    Real zmax = pos[0][2];
+    for (size_t i = 1; i != n; ++i)
+    {
+        zmin = std::min(zmin, pos[i][2]);
+        zmax = std::max(zmax, pos[i][2]);
+    }
+    const Real shell =
+        parseTeam7EnvReal("TEAM7_PLATE_TOPFACE_SHELL_M", std::max(Real(1.5) * dp_reference, Real(1.5e-3)));
+    size_t n_top = 0;
+    size_t n_bulk = 0;
+    for (size_t i = 0; i != n; ++i)
+    {
+        const Real z = pos[i][2];
+        if (z >= zmax - shell)
+        {
+            if (touch_top)
+            {
+                sigma[i] *= top_scale;
+                ++n_top;
+            }
+        }
+        else if (z > zmin + shell)
+        {
+            if (touch_bulk)
+            {
+                sigma[i] *= bulk_scale;
+                ++n_bulk;
+            }
+        }
+        // else: bottom shell — leave baseline
+    }
+    syncVariableToDevice<Real>(particles, material_names.sigma);
+    std::cout << "team7_plate_zoned_sigma"
+              << " top_scale=" << top_scale << " bulk_scale=" << bulk_scale << " shell_m=" << shell
+              << " n_top=" << n_top << " n_bulk=" << n_bulk << " n_plate=" << n << " z=[" << zmin << ","
+              << zmax << "]" << std::endl;
+    return n_top + n_bulk;
+}
+
+/**
+ * A2S14: set reaction phase θ on plate top-face shell so LHS uses iωσ e^{iθ} A (S8 +15° diagnostic).
+ * Env: TEAM7_TOPFACE_REACTION_PHASE_DEG (default 0), TEAM7_PLATE_TOPFACE_SHELL_M.
+ */
+inline size_t maybeApplyTeam7TopFaceReactionPhase(SPHBody &plate_body, const AphiMaterialNames &material_names,
+                                                  Real dp_reference)
+{
+    const Real phase_deg = parseTeam7EnvReal("TEAM7_TOPFACE_REACTION_PHASE_DEG", 0.0);
+    if (!std::isfinite(phase_deg) || std::abs(phase_deg) < Real(1.0e-12))
+    {
+        return 0;
+    }
+    BaseParticles &particles = plate_body.getBaseParticles();
+    syncVariableToHost<Vecd>(particles, "Position");
+    syncVariableToHost<Real>(particles, material_names.reaction_phase_rad);
+    const Vecd *pos = particles.getVariableDataByName<Vecd>("Position");
+    Real *phase = particles.getVariableDataByName<Real>(material_names.reaction_phase_rad);
+    const size_t n = particles.TotalRealParticles();
+    if (n == 0)
+    {
+        return 0;
+    }
+    Real zmax = pos[0][2];
+    for (size_t i = 1; i != n; ++i)
+    {
+        zmax = std::max(zmax, pos[i][2]);
+    }
+    const Real shell =
+        parseTeam7EnvReal("TEAM7_PLATE_TOPFACE_SHELL_M", std::max(Real(1.5) * dp_reference, Real(1.5e-3)));
+    const Real theta = phase_deg * Pi / Real(180);
+    size_t n_set = 0;
+    for (size_t i = 0; i != n; ++i)
+    {
+        if (pos[i][2] < zmax - shell)
+        {
+            continue;
+        }
+        phase[i] = theta;
+        ++n_set;
+    }
+    syncVariableToDevice<Real>(particles, material_names.reaction_phase_rad);
+    std::cout << "team7_topface_reaction_phase_deg=" << phase_deg << " rad=" << theta << " shell_m=" << shell
+              << " n_set=" << n_set << " n_plate=" << n << " zmax=" << zmax << std::endl;
+    return n_set;
+}
+
 inline AphiTeam7NativeGeometryAuditSummary runTeam7NativeGeometryAudit(int ac, char *av[])
 {
     AphiTeam7NativeGeometryAuditSummary summary;
@@ -525,8 +644,9 @@ struct AphiTeam7NativeReloadSourceDrivenSmokeSpec
     bool vacuum_plate_nonconductive = false;
 };
 
-/** Optional GMRES overrides for diagnostics (§1 tighter residual): TEAM7_GMRES_TOL,
- *  TEAM7_GMRES_MAX_OUTER, TEAM7_GMRES_RESTART, TEAM7_DIAGNOSTIC_MAX_TRUE_REL. */
+/** Optional GMRES / material overrides: TEAM7_GMRES_TOL, TEAM7_GMRES_MAX_OUTER,
+ *  TEAM7_GMRES_RESTART, TEAM7_DIAGNOSTIC_MAX_TRUE_REL,
+ *  TEAM7_PLATE_SIGMA (absolute) or TEAM7_PLATE_SIGMA_SCALE (× aluminum default). */
 inline void applyTeam7GmresEnvOverrides(AphiTeam7NativeReloadSourceDrivenSmokeSpec &spec)
 {
     spec.tolerance = parseTeam7EnvReal("TEAM7_GMRES_TOL", spec.tolerance);
@@ -541,6 +661,19 @@ inline void applyTeam7GmresEnvOverrides(AphiTeam7NativeReloadSourceDrivenSmokeSp
     if (restart > 0.0)
     {
         spec.restart_dimension = static_cast<UnsignedInt>(restart);
+    }
+    const Real sigma_abs = parseTeam7EnvReal("TEAM7_PLATE_SIGMA", -1.0);
+    if (sigma_abs > 0.0)
+    {
+        spec.plate_sigma = sigma_abs;
+    }
+    else
+    {
+        const Real sigma_scale = parseTeam7EnvReal("TEAM7_PLATE_SIGMA_SCALE", 1.0);
+        if (std::isfinite(sigma_scale) && sigma_scale > 0.0)
+        {
+            spec.plate_sigma = AphiTeam7NativeGeometryConstants::sigma_aluminum * sigma_scale;
+        }
     }
 }
 
@@ -773,14 +906,14 @@ inline void team7NativeBindGmresApplyOverride(AphiMultiBodyContactEntry &entry, 
 }
 
 template <typename InnerRelationType, typename ContactCoilType, typename ContactPlateType>
-inline void team7NativeBindGmresAirApplyOverride(AphiMultiBodyContactEntry &entry, SPHBody &body,
-                                                 InnerRelationType &inner_relation, ContactCoilType &air_to_coil,
-                                                 ContactPlateType &air_to_plate, const AphiVariableNames &names,
-                                                 const AphiLhsAssemblyOptions &options)
+inline void team7NativeBindGmresAirApplyOverride(
+    AphiMultiBodyContactEntry &entry, SPHBody &body, InnerRelationType &inner_relation, ContactCoilType &air_to_coil,
+    ContactPlateType &air_to_plate, const AphiVariableNames &names, const AphiLhsAssemblyOptions &options,
+    std::shared_ptr<const StdVec<ShellATauBcTag>> shell_a_tau_tags = nullptr, Real shell_a_tau_penalty = Real(0))
 {
     entry.apply_z_override = [&, inner_ptr = &inner_relation, coil_ptr = &air_to_coil, plate_ptr = &air_to_plate,
-                              lhs_options = options,
-                              material = names.material](const AphiBlockNames &input_block,
+                              lhs_options = options, material = names.material, tags = shell_a_tau_tags,
+                              pen = shell_a_tau_penalty](const AphiBlockNames &input_block,
                                                          const AphiBlockNames &output_block) {
         StateDynamics<MainExecutionPolicy, AphiZeroBlockCK> zero_output(body, output_block);
         InteractionDynamicsCK<MainExecutionPolicy, AphiApplyCK<InnerRelationType>> apply_inner(
@@ -793,6 +926,10 @@ inline void team7NativeBindGmresAirApplyOverride(AphiMultiBodyContactEntry &entr
         apply_inner.exec();
         apply_coil.exec();
         apply_plate.exec();
+        if (tags && !tags->empty() && pen != Real(0))
+        {
+            hostAddShellATauPenaltyToLhs(body.getBaseParticles(), input_block, output_block, *tags, pen);
+        }
     };
 }
 
@@ -813,13 +950,14 @@ inline void team7NativeBindGmresJacobiOverride(AphiMultiBodyContactEntry &entry,
 }
 
 template <typename InnerRelationType, typename ContactCoilType, typename ContactPlateType>
-inline void team7NativeBindGmresAirJacobiOverride(AphiMultiBodyContactEntry &entry, SPHBody &body,
-                                                  InnerRelationType &inner_relation, ContactCoilType &air_to_coil,
-                                                  ContactPlateType &air_to_plate, const AphiVariableNames &names,
-                                                  const AphiLhsAssemblyOptions &options)
+inline void team7NativeBindGmresAirJacobiOverride(
+    AphiMultiBodyContactEntry &entry, SPHBody &body, InnerRelationType &inner_relation, ContactCoilType &air_to_coil,
+    ContactPlateType &air_to_plate, const AphiVariableNames &names, const AphiLhsAssemblyOptions &options,
+    std::shared_ptr<const StdVec<ShellATauBcTag>> shell_a_tau_tags = nullptr, Real shell_a_tau_penalty = Real(0))
 {
     entry.compute_jacobi_override = [&, inner_ptr = &inner_relation, coil_ptr = &air_to_coil, plate_ptr = &air_to_plate,
-                                     lhs_options = options, material = names.material]() {
+                                     lhs_options = options, material = names.material, tags = shell_a_tau_tags,
+                                     pen = shell_a_tau_penalty]() {
         InteractionDynamicsCK<MainExecutionPolicy, AphiComputeBlockJacobiDiagonalCK<InnerRelationType>> compute_inner(
             DynamicsArgs(*inner_ptr, material, lhs_options.omega, lhs_options));
         InteractionDynamicsCK<MainExecutionPolicy, AphiComputeBlockJacobiDiagonalCK<ContactCoilType>> compute_coil(
@@ -829,6 +967,10 @@ inline void team7NativeBindGmresAirJacobiOverride(AphiMultiBodyContactEntry &ent
         compute_inner.exec();
         compute_coil.exec();
         compute_plate.exec();
+        if (tags && !tags->empty() && pen != Real(0))
+        {
+            hostAddShellATauPenaltyToJacobiDiag(body.getBaseParticles(), *tags, pen);
+        }
     };
 }
 
@@ -836,7 +978,8 @@ inline StdVec<AphiMultiBodyContactEntry> buildTeam7NativeGmresEntries(
     AphiTeam7NativeReloadContactCase &case_setup, const AphiVariableNames &names,
     const AphiLhsAssemblyOptions &options,
     std::shared_ptr<const StdVec<FreeInsulationSurfaceTag>> plate_free_insulation_tags = nullptr,
-    Real plate_free_insulation_scale = Real(1))
+    Real plate_free_insulation_scale = Real(1),
+    std::shared_ptr<const StdVec<ShellATauBcTag>> shell_a_tau_tags = nullptr, Real shell_a_tau_penalty = Real(0))
 {
     AphiLhsAssemblyOptions operator_options = options;
     operator_options.use_a_divergence_penalty = false;
@@ -844,10 +987,10 @@ inline StdVec<AphiMultiBodyContactEntry> buildTeam7NativeGmresEntries(
     AphiMultiBodyContactEntry air_entry{case_setup.air_body()};
     team7NativeBindGmresAirJacobiOverride(air_entry, case_setup.air_body(), case_setup.air_inner(),
                                           case_setup.air_to_coil_contact(), case_setup.air_to_plate_contact(), names,
-                                          operator_options);
+                                          operator_options, shell_a_tau_tags, shell_a_tau_penalty);
     team7NativeBindGmresAirApplyOverride(air_entry, case_setup.air_body(), case_setup.air_inner(),
                                          case_setup.air_to_coil_contact(), case_setup.air_to_plate_contact(), names,
-                                         operator_options);
+                                         operator_options, shell_a_tau_tags, shell_a_tau_penalty);
     entries.push_back(air_entry);
 
     AphiMultiBodyContactEntry coil_entry{case_setup.coil_body()};
@@ -876,6 +1019,10 @@ inline AphiGMRESResult runTeam7NativeReloadEmSolve(AphiTeam7NativeReloadContactC
     const Vecd coil_current_imag(0.0, 0.0, 0.0);
 
     initializeTeam7NativeReloadAphiFields(case_setup, names, spec.plate_sigma);
+    maybeScaleTeam7PlateTopFaceSigma(case_setup.plate_body(), names.material,
+                                     case_setup.geometry_config.dp_reference);
+    maybeApplyTeam7TopFaceReactionPhase(case_setup.plate_body(), names.material,
+                                        case_setup.geometry_config.dp_reference);
 
     const AphiGMRESWorkspaceNames gmres_workspace = buildAphiGMRESWorkspaceNames(spec.restart_dimension);
     auto register_solver_fields = [&](SPHBody &body) {
@@ -905,6 +1052,17 @@ inline AphiGMRESResult runTeam7NativeReloadEmSolve(AphiTeam7NativeReloadContactC
     options.omega = spec.omega;
     options.use_phi_gauge_penalty = true;
     options.phi_gauge_penalty = spec.phi_gauge_penalty;
+    // A2S9: opt-in coupling / gauge knobs for top-face phase-structure A/B (default = production).
+    options.terms.grad_phi_coupling =
+        parseTeam7EnvString("TEAM7_GRAD_PHI_COUPLING", "1") != "0";
+    options.terms.div_sigma_a_coupling =
+        parseTeam7EnvString("TEAM7_DIV_SIGMA_A_COUPLING", "1") != "0";
+    options.phi_gauge_penalty = parseTeam7EnvReal("TEAM7_PHI_GAUGE_PENALTY", options.phi_gauge_penalty);
+    std::cout << "team7_lhs_terms"
+              << " reaction=" << (options.terms.reaction ? 1 : 0)
+              << " grad_phi_coupling=" << (options.terms.grad_phi_coupling ? 1 : 0)
+              << " div_sigma_a_coupling=" << (options.terms.div_sigma_a_coupling ? 1 : 0)
+              << " phi_gauge_penalty=" << options.phi_gauge_penalty << std::endl;
     const AphiMatrixFreeSolverOptions solver_options =
         defaultCoupledContactGMRESOptions(spec.tolerance, spec.restart_dimension, spec.max_outer_iterations);
 
@@ -918,6 +1076,8 @@ inline AphiGMRESResult runTeam7NativeReloadEmSolve(AphiTeam7NativeReloadContactC
     {
         assign_uniform_coil_source.exec();
     }
+    // Opt-in coil particle dump (TEAM7_EXPORT_COIL_SOURCE) — needed for A2S0/S2 same-solve BS.
+    maybeExportTeam7CoilSourceParticles(case_setup.coil_body(), names.rhs, team7_j0);
     zero_air_solution.exec();
     zero_coil_solution.exec();
     zero_plate_solution.exec();
@@ -942,8 +1102,29 @@ inline AphiGMRESResult runTeam7NativeReloadEmSolve(AphiTeam7NativeReloadContactC
         plate_free_tags = tags;
     }
 
-    const StdVec<AphiMultiBodyContactEntry> entries =
-        buildTeam7NativeGmresEntries(case_setup, names, options, plate_free_tags, plate_free_scale);
+    std::shared_ptr<const StdVec<ShellATauBcTag>> shell_a_tau_tags;
+    Real shell_a_tau_penalty = Real(0);
+    if (parseTeam7EnvString("TEAM7_SHELL_A_TAU_BC", "0") == "1")
+    {
+        const Real dp = case_setup.geometry_config.dp_reference;
+        const Real shell_m = parseTeam7EnvReal("TEAM7_SHELL_A_TAU_SHELL_DP", Real(1.5)) * dp;
+        shell_a_tau_penalty = parseTeam7EnvReal("TEAM7_SHELL_A_TAU_PENALTY", Real(1.0e3));
+        const Real target_scale = parseTeam7EnvReal("TEAM7_SHELL_A_TAU_TARGET_SCALE", Real(1));
+        const Real soft_m = parseTeam7EnvReal("TEAM7_SHELL_A_TAU_BS_SOFT_M", Real(1.0e-4));
+        auto tags = std::make_shared<StdVec<ShellATauBcTag>>(buildTeam7ShellATauBcTags(
+            case_setup.air_body().getBaseParticles(), case_setup.coil_body().getBaseParticles(), names.rhs,
+            case_setup.geometry_config, shell_m, target_scale, soft_m));
+        hostAddShellATauPenaltyToRhs(case_setup.air_body().getBaseParticles(), names.rhs, *tags, shell_a_tau_penalty);
+        const ShellATauBcCensus census =
+            censusShellATauTags(*tags, shell_a_tau_penalty, target_scale, shell_m);
+        std::cout << "team7_shell_a_tau_bc active=" << census.active << " penalty=" << census.penalty
+                  << " target_scale=" << census.target_scale << " shell_m=" << census.shell_m
+                  << " (tangential-only soft BC; not C1)" << std::endl;
+        shell_a_tau_tags = tags;
+    }
+
+    const StdVec<AphiMultiBodyContactEntry> entries = buildTeam7NativeGmresEntries(
+        case_setup, names, options, plate_free_tags, plate_free_scale, shell_a_tau_tags, shell_a_tau_penalty);
     AphiMultiBodyContactGMRESSolverCK<MainExecutionPolicy> solver(entries, names, gmres_workspace, options,
                                                                   solver_options.gmres);
     const AphiGMRESResult solver_result = solver.solve();

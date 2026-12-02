@@ -56,6 +56,7 @@ class AphiApplyCK<Inner<Parameters...>> : public Interaction<Inner<Parameters...
         Real *Vol_;
         Real *sigma_;
         Real *nu_;
+        Real *reaction_phase_rad_;
         Vecd *in_a_real_;
         Vecd *in_a_imag_;
         Real *in_phi_real_;
@@ -86,6 +87,7 @@ class AphiApplyCK<Inner<Parameters...>> : public Interaction<Inner<Parameters...
     DiscreteVariable<Real> *dv_out_phi_imag_;
     DiscreteVariable<Real> *dv_sigma_;
     DiscreteVariable<Real> *dv_nu_;
+    DiscreteVariable<Real> *dv_reaction_phase_rad_;
 };
 
 /** Contact contribution to fused K(X); accumulates onto output block (Inner assigns first). */

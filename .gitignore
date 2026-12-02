@@ -1066,12 +1066,13 @@ docs/ophelie/
 /build-sycl-gpu/
 /local-deps/
 
-# TEAM7 A–φ pack: keep scripts + markdown + baselines/; do not track bulky run products
+# TEAM7 A–φ pack: keep scripts + markdown + baselines/reference/; do not track run products
 docs/electromagnetic_aphi/pack/next_round/logs/
 docs/electromagnetic_aphi/pack/next_round/reports/
 docs/electromagnetic_aphi/pack/archives/
 docs/electromagnetic_aphi/pack/results/
 docs/electromagnetic_aphi/pack/validation_scratch/
+docs/electromagnetic_aphi/pack/round_*/
 docs/electromagnetic_aphi/pack/**/*.tar.gz
 docs/electromagnetic_aphi/pack/**/coil_source_particles.csv
 docs/electromagnetic_aphi/pack/**/plate_current_particles.csv
@@ -1081,3 +1082,27 @@ docs/electromagnetic_aphi/pack/docs/
 docs/electromagnetic_aphi/pack/prior_pack_meta/
 docs/electromagnetic_aphi/pack/git/
 docs/electromagnetic_aphi/pack/scripts/
+# Computation outputs under baselines/ (keep baselines/reference/ and *.md)
+docs/electromagnetic_aphi/pack/next_round/baselines/**/probe_*.csv
+docs/electromagnetic_aphi/pack/next_round/baselines/**/comparison_*.csv
+docs/electromagnetic_aphi/pack/next_round/baselines/**/vacuum_probe_*.csv
+docs/electromagnetic_aphi/pack/next_round/baselines/**/summary.csv
+docs/electromagnetic_aphi/pack/next_round/baselines/**/four_l2*.txt
+docs/electromagnetic_aphi/pack/next_round/baselines/**/COMPARE.txt
+docs/electromagnetic_aphi/pack/next_round/baselines/**/c0_*.csv
+docs/electromagnetic_aphi/pack/next_round/baselines/**/c1_*.csv
+docs/electromagnetic_aphi/pack/next_round/baselines/**/av2_*.csv
+docs/electromagnetic_aphi/pack/next_round/baselines/**/*_summary.txt
+docs/electromagnetic_aphi/pack/next_round/baselines/**/*_vs_BS.csv
+docs/electromagnetic_aphi/pack/next_round/baselines/**/team7_native_geometry.txt
+docs/electromagnetic_aphi/pack/next_round/baselines/A_source_curl/
+docs/electromagnetic_aphi/pack/next_round/baselines/R0_fb08/
+docs/electromagnetic_aphi/pack/next_round/baselines/W7C_frozen/
+docs/electromagnetic_aphi/pack/next_round/baselines/C0b/
+docs/electromagnetic_aphi/pack/next_round/baselines/C1_4090/
+docs/electromagnetic_aphi/pack/next_round/baselines/c1_summary.csv
+# Local campaign one-offs; only report_four_l2.py is tracked
+docs/electromagnetic_aphi/pack/next_round/scripts/*
+!docs/electromagnetic_aphi/pack/next_round/scripts/report_four_l2.py
+# Frozen-pass local solve dump next to the official test
+tests/extra_source_and_tests/3d_examples/test_3d_aphi_ck_team7_native_geometry_bz_reference_probe/frozen_pass_out/

@@ -8,6 +8,7 @@
 #include "electromagnetic_dynamics/diagnostics/aphi_team7_native_solve_field_audit_helpers.h"
 #include "electromagnetic_dynamics/diagnostics/aphi_team7_native_mr_probe_helpers.h"
 #include "electromagnetic_dynamics/diagnostics/aphi_team7_probe_reference_alignment_helpers.h"
+#include "electromagnetic_dynamics/diagnostics/aphi_team7_a2_same_solve_export_helpers.h"
 
 #include <cmath>
 #include <filesystem>
@@ -205,11 +206,31 @@ inline StdVec<AphiProbeLineSample> sampleBProbeFromNativeReloadCase(AphiTeam7Nat
     samples.reserve(sample_positions.size());
     if (air_particles_only)
     {
+        // D3: TEAM7_PROBE_SAMPLE=kernel|nearest|linear (default kernel; D3 confirm ≤10%).
+        const std::string mode = parseTeam7EnvString("TEAM7_PROBE_SAMPLE", "kernel");
         for (const Vecd &sample_position : sample_positions)
         {
-            samples.push_back(sampleNearestAirBWithTeam7KernelSupport(air_particles, kernel, geometry_config,
-                                                                      sample_position, k_b_real, k_b_imag));
+            if (mode == "kernel" || mode == "linear")
+            {
+                const AphiTeam7ProbeResamplePoint rs = sampleAirBNearestAndKernelWeighted(
+                    air_particles, kernel, geometry_config, sample_position, k_b_real, k_b_imag);
+                AphiProbeLineSample sample;
+                sample.position = sample_position;
+                sample.neighbor_distance = rs.nearest_distance;
+                sample.b_real = (mode == "linear" && (rs.linear_ok || rs.linear_fallback_kernel)) ? rs.linear_b_real
+                                                                                                 : rs.kernel_b_real;
+                sample.b_imag = (mode == "linear" && (rs.linear_ok || rs.linear_fallback_kernel)) ? rs.linear_b_imag
+                                                                                                 : rs.kernel_b_imag;
+                sample.b_abs = vec3Abs(sample.b_real);
+                samples.push_back(sample);
+            }
+            else
+            {
+                samples.push_back(sampleNearestAirBWithTeam7KernelSupport(air_particles, kernel, geometry_config,
+                                                                          sample_position, k_b_real, k_b_imag));
+            }
         }
+        std::cout << "team7_probe_sample_mode=" << mode << " n=" << samples.size() << std::endl;
         return samples;
     }
 
@@ -454,11 +475,12 @@ inline AphiTeam7NativeBzProbeLineResult runNativeBzProbeLine(AphiTeam7NativeRelo
         if (resample_csv)
         {
             resample_csv << std::setprecision(10);
-            resample_csv << "x_mm,nearest_distance_mm,neighbor_count,weight_sum,local_dp_mean_mm,kernel_ok,"
+            resample_csv << "x_mm,y_mm,z_mm,nearest_distance_mm,neighbor_count,weight_sum,local_dp_mean_mm,"
+                            "kernel_ok,linear_ok,linear_fallback,linear_cond,"
                             "Bz_near_re_mT,Bz_near_im_mT,Bz_kern_re_mT,Bz_kern_im_mT,"
-                            "dBz_re_mT,dBz_im_mT,rel_abs_dB\n";
+                            "Bz_lin_re_mT,Bz_lin_im_mT,"
+                            "dBz_kern_minus_near_re_mT,dBz_kern_minus_near_im_mT\n";
             Real max_abs_dB = 0.0;
-            Real max_rel = 0.0;
             for (size_t i = 0; i != result.samples.size(); ++i)
             {
                 const AphiTeam7ProbeResamplePoint rs = sampleAirBNearestAndKernelWeighted(
@@ -469,23 +491,79 @@ inline AphiTeam7NativeBzProbeLineResult runNativeBzProbeLine(AphiTeam7NativeRelo
                 const Real near_im = s_im * rs.nearest_b_imag[2];
                 const Real kern_re = s_re * rs.kernel_b_real[2];
                 const Real kern_im = s_im * rs.kernel_b_imag[2];
+                const Real lin_re = s_re * rs.linear_b_real[2];
+                const Real lin_im = s_im * rs.linear_b_imag[2];
                 const Real d_re = kern_re - near_re;
                 const Real d_im = kern_im - near_im;
-                const Real abs_near = std::max(std::fabs(near_re), std::fabs(near_im));
-                const Real abs_d = std::max(std::fabs(d_re), std::fabs(d_im));
-                const Real rel = abs_near > TinyReal ? abs_d / abs_near : 0.0;
-                max_abs_dB = std::max(max_abs_dB, abs_d);
-                max_rel = std::max(max_rel, rel);
-                resample_csv << (1.0e3 * rs.position[0]) << "," << (1.0e3 * rs.nearest_distance) << ","
+                max_abs_dB = std::max(max_abs_dB, std::max(std::fabs(d_re), std::fabs(d_im)));
+                resample_csv << (1.0e3 * rs.position[0]) << "," << (1.0e3 * rs.position[1]) << ","
+                             << (1.0e3 * rs.position[2]) << "," << (1.0e3 * rs.nearest_distance) << ","
                              << rs.neighbor_count << "," << rs.weight_sum << "," << (1.0e3 * rs.local_dp_mean) << ","
-                             << (rs.kernel_ok ? 1 : 0) << "," << near_re << "," << near_im << "," << kern_re << ","
-                             << kern_im << "," << d_re << "," << d_im << "," << rel << "\n";
+                             << (rs.kernel_ok ? 1 : 0) << "," << (rs.linear_ok ? 1 : 0) << ","
+                             << (rs.linear_fallback_kernel ? 1 : 0) << "," << rs.linear_cond << "," << near_re << ","
+                             << near_im << "," << kern_re << "," << kern_im << "," << lin_re << "," << lin_im << ","
+                             << d_re << "," << d_im << "\n";
             }
             std::cout << "team7_probe_resample probe=" << definition.probe_id << " csv=" << resample_csv_path
-                      << " max_abs_dB_mT=" << max_abs_dB << " max_rel=" << max_rel << std::endl;
+                      << " max_abs_dB_kern_minus_near_mT=" << max_abs_dB << std::endl;
         }
     }
     return result;
+}
+
+/** F7: export air particles near AABB shell with solved A (for BS boundary comparison). */
+inline void maybeExportTeam7AirShellSolutionA(AphiTeam7NativeReloadContactCase &case_setup,
+                                              const AphiVariableNames &names, const std::string &report_dir)
+{
+    if (parseTeam7EnvString("TEAM7_EXPORT_AIR_SHELL_A", "0") != "1")
+    {
+        return;
+    }
+    BaseParticles &air = case_setup.air_body().getBaseParticles();
+    syncVariableToHost<Vecd>(air, "Position");
+    syncVariableToHost<Vecd>(air, names.solution.a_real);
+    syncVariableToHost<Vecd>(air, names.solution.a_imag);
+    const Vecd *pos = air.getVariableDataByName<Vecd>("Position");
+    const Vecd *ar = air.getVariableDataByName<Vecd>(names.solution.a_real);
+    const Vecd *ai = air.getVariableDataByName<Vecd>(names.solution.a_imag);
+    const Vecd lo = case_setup.geometry_config.air_box_lower;
+    const Vecd hi = case_setup.geometry_config.air_box_upper;
+    const Real shell = Real(1.5) * team7NativeProbeQuerySpacingM(case_setup.geometry_config);
+    std::filesystem::create_directories(report_dir);
+    const std::string path = report_dir + "/air_shell_solution_A.csv";
+    std::ofstream csv(path);
+    if (!csv)
+    {
+        return;
+    }
+    csv << std::setprecision(16);
+    csv << "x_m,y_m,z_m,Ax_re,Ay_re,Az_re,Ax_im,Ay_im,Az_im,dist_to_aabb_m\n";
+    size_t n_out = 0;
+    const size_t n = air.TotalRealParticles();
+    // Subsample if huge: keep every k-th shell particle (cap ~80k rows).
+    const size_t max_rows = 80000;
+    size_t seen = 0;
+    for (size_t i = 0; i != n; ++i)
+    {
+        const Real dx = std::min(pos[i][0] - lo[0], hi[0] - pos[i][0]);
+        const Real dy = std::min(pos[i][1] - lo[1], hi[1] - pos[i][1]);
+        const Real dz = std::min(pos[i][2] - lo[2], hi[2] - pos[i][2]);
+        const Real dist = std::min(dx, std::min(dy, dz));
+        if (dist > shell)
+        {
+            continue;
+        }
+        ++seen;
+        if (seen > max_rows && (seen % 4) != 0)
+        {
+            continue;
+        }
+        csv << pos[i][0] << ',' << pos[i][1] << ',' << pos[i][2] << ',' << ar[i][0] << ',' << ar[i][1] << ','
+            << ar[i][2] << ',' << ai[i][0] << ',' << ai[i][1] << ',' << ai[i][2] << ',' << dist << '\n';
+        ++n_out;
+    }
+    std::cout << "team7_air_shell_A_export csv=" << path << " n=" << n_out << " shell_m=" << shell
+              << " aabb_lo=(" << lo.transpose() << ") aabb_hi=(" << hi.transpose() << ")" << std::endl;
 }
 
 inline Real maxAbsSignedBzProbeLineMt(const AphiTeam7NativeBzProbeLineResult &line,
@@ -562,6 +640,7 @@ inline AphiTeam7NativeBzReferenceProbeSummary runTeam7NativeBzReferenceProbe(int
     }
 
     execCurlBOnNativeReloadCase(case_setup, names);
+    maybeExportTeam7AirShellSolutionA(case_setup, names, effective_spec.report_dir);
 
     if (parseTeam7EnvString("TEAM7_PLATE_JN", "0") == "1")
     {
@@ -602,6 +681,12 @@ inline AphiTeam7NativeBzReferenceProbeSummary runTeam7NativeBzReferenceProbe(int
                                     summary.a2_b2.sign_audit);
     }
     maybeExportTeam7PlateJouleCurrent(case_setup, joule_names, effective_spec.report_dir);
+    maybeExportTeam7PlateStateFull(case_setup, names, joule_names, effective_spec.report_dir);
+    maybeExportTeam7TopFaceAirContinuity(case_setup, names, joule_names, effective_spec.report_dir);
+    maybeExportTeam7DenseA2ThreeSampler(
+        case_setup, Real(summary.a2_b2.sign_audit.sign_bz_real), Real(summary.a2_b2.sign_audit.sign_bz_imag),
+        summary.a2_b2.sign_audit.tesla_to_mT_scale, effective_spec.report_dir);
+    maybeExportTeam7ProbeAirNeighborsFocus(case_setup, effective_spec.report_dir);
 
     if (effective_spec.write_vtp)
     {

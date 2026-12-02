@@ -5,6 +5,7 @@
 #include "electromagnetic_dynamics/diagnostics/aphi_a_divergence_penalty_pipeline.h"
 #include "electromagnetic_dynamics/aphi_laplace_ck.h"
 
+#include <cmath>
 #include <stdexcept>
 
 namespace SPH
@@ -30,7 +31,8 @@ inline AphiApplyCK<Inner<Parameters...>>::AphiApplyCK(
       dv_out_phi_real_(this->particles_->template getVariableByName<Real>(output_block.phi_real)),
       dv_out_phi_imag_(this->particles_->template getVariableByName<Real>(output_block.phi_imag)),
       dv_sigma_(this->particles_->template getVariableByName<Real>(material_names.sigma)),
-      dv_nu_(this->particles_->template getVariableByName<Real>(material_names.nu))
+      dv_nu_(this->particles_->template getVariableByName<Real>(material_names.nu)),
+      dv_reaction_phase_rad_(this->particles_->template getVariableByName<Real>(material_names.reaction_phase_rad))
 {
     options_.omega = omega;
     if (options_.grad_phi_mode != AphiGradPhiCouplingMode::PairwiseUncorrected ||
@@ -50,6 +52,7 @@ inline AphiApplyCK<Inner<Parameters...>>::InteractKernel::InteractKernel(const E
       Vol_(encloser.dv_Vol_->DelegatedData(ex_policy)),
       sigma_(encloser.dv_sigma_->DelegatedData(ex_policy)),
       nu_(encloser.dv_nu_->DelegatedData(ex_policy)),
+      reaction_phase_rad_(encloser.dv_reaction_phase_rad_->DelegatedData(ex_policy)),
       in_a_real_(encloser.dv_in_a_real_->DelegatedData(ex_policy)),
       in_a_imag_(encloser.dv_in_a_imag_->DelegatedData(ex_policy)),
       in_phi_real_(encloser.dv_in_phi_real_->DelegatedData(ex_policy)),
@@ -121,8 +124,12 @@ inline void AphiApplyCK<Inner<Parameters...>>::InteractKernel::interact(size_t i
 
     if (terms_.reaction)
     {
-        lhs_a_real += -omega_ * sigma_i * a_im_i;
-        lhs_a_imag += omega_ * sigma_i * a_re_i;
+        // iω σ e^{iθ} A with θ = reaction_phase_rad (0 → production iωσA).
+        const Real theta = reaction_phase_rad_[index_i];
+        const Real c = std::cos(theta);
+        const Real s = std::sin(theta);
+        lhs_a_real += -omega_ * sigma_i * (s * a_re_i + c * a_im_i);
+        lhs_a_imag += omega_ * sigma_i * (c * a_re_i - s * a_im_i);
     }
 
     if (terms_.grad_phi_coupling)

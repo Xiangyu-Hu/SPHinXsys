@@ -67,6 +67,7 @@ inline InitializeAphiVariablesCK::InitializeAphiVariablesCK(SPHBody &sph_body, R
       dv_sigma_(particles_->registerStateVariable<Real>(variable_names_.material.sigma, default_sigma_)),
       dv_nu_(particles_->registerStateVariable<Real>(variable_names_.material.nu, default_nu_))
 {
+    particles_->registerStateVariable<Real>(variable_names_.material.reaction_phase_rad, Real(0));
     particles_->registerStateVariable<Real>(variable_names_.diagnostic.div_a_real, Real(0));
     particles_->registerStateVariable<Real>(variable_names_.diagnostic.div_a_imag, Real(0));
     const AphiADivergencePenaltyScratchNames &penalty_scratch = aphiDefaultADivergencePenaltyScratchNames();
@@ -89,6 +90,7 @@ inline InitializeAphiVariablesCK::InitializeAphiVariablesCK(SPHBody &sph_body, R
     addBlockVariablesToWrite(variable_names_.true_residual);
     particles_->addVariableToWrite<Real>(variable_names_.material.sigma);
     particles_->addVariableToWrite<Real>(variable_names_.material.nu);
+    particles_->addVariableToWrite<Real>(variable_names_.material.reaction_phase_rad);
 }
 
 inline void InitializeAphiVariablesCK::addBlockVariablesToWrite(const AphiBlockNames &block_names)

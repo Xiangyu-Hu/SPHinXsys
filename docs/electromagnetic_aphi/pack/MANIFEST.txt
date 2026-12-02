@@ -1,3 +1,40 @@
+===== PAPER + F-TRACK FULL 2026-11-30 =====
+archives/team7_aphi_paper_ftrack_full_2026-11-30.tar.gz
+archives/team7_aphi_paper_ftrack_full_2026-11-30.sha256
+round_paper_ftrack_2026-11-30/README.md
+round_paper_ftrack_2026-11-30/next_round/PAPER_CLOSEOUT.md
+
+5130462905884bac3002965dcb5ef99778db5b33ed7606e1f8309e04d3fa3ff9  team7_aphi_paper_ftrack_full_2026-11-30.tar.gz
+
+----- previous MANIFEST entries below -----
+===== FAST TRACK PASS FULL 2026-11-30 =====
+archives/team7_aphi_fast_track_pass_full_2026-11-30.tar.gz
+archives/team7_aphi_fast_track_pass_full_2026-11-30.sha256
+round_fast_track_pass_2026-11-30/README.md
+round_fast_track_pass_2026-11-30/next_round/FREEZE_ROUND_2026-11-30.md
+round_fast_track_pass_2026-11-30/next_round/SUMMARY_FAST_TRACK_2026-11-30.md
+
+1952a3df88575858c03189ef0a8db5e8f2786a76518d34bf4dd7e7937778a1d8  team7_aphi_fast_track_pass_full_2026-11-30.tar.gz
+
+===== PRIOR =====
+archives/team7_aphi_3090_4090_round_2026-11-30.tar.gz
+archives/team7_aphi_fast_track_pass_2026-11-30.tar.gz
+
+----- previous MANIFEST entries below -----
+===== ROUND 3090+4090 PACK 2026-11-30 =====
+generated=2026-11-30T03:41:31+00:00
+generated=2026-11-30T03:41:01+00:00
+branch=feature/electromagnetic
+head=58b750cb451df14ae47e3cfc63eebf14122a9d64
+short=58b750cb4
+status_porcelain_count=31
+archive=archives/team7_aphi_3090_4090_round_2026-11-30.tar.gz
+stage=round_3090_4090_2026-11-30/
+sha256=8840c8c79628dfcc1c78796eeb979691f7e4bd9847feea02bb672eda7cab6a9d
+
+Live workspace remains: next_round/
+Discussion pack: next_round/DISCUSSION_PAUSE_2026-11-30.md
+
 ===== NEXT_ROUND FREEZE 2026-11-29 =====
 archives/team7_aphi_next_round_freeze_2026-11-29.tar.gz
 next_round/FREEZE_ROUND_2026-11-29.md

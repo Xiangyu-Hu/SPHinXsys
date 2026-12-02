@@ -1,4 +1,0 @@
-label=A-V1 coil_n=57947
-A1 vs particle-BS L2=0.107475 n=17 peak_sph=11.4534 peak_bs=10.3612
-A2 vs particle-BS L2=0.114594 n=17 peak_sph=11.2464 peak_bs=10.1555
-max_of_two_lines=0.114594

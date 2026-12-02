@@ -30,6 +30,7 @@ class AphiReactionCK : public LocalDynamics
         Vecd *output_a_real_;
         Vecd *output_a_imag_;
         Real *sigma_;
+        Real *reaction_phase_rad_;
         Real omega_;
     };
 
@@ -40,6 +41,7 @@ class AphiReactionCK : public LocalDynamics
     DiscreteVariable<Vecd> *dv_output_a_real_;
     DiscreteVariable<Vecd> *dv_output_a_imag_;
     DiscreteVariable<Real> *dv_sigma_;
+    DiscreteVariable<Real> *dv_reaction_phase_rad_;
 };
 
 } // namespace electromagnetics

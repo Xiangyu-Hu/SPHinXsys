@@ -1,24 +1,20 @@
-# Electromagnetic A-phi Documentation (Repository Root)
+# Electromagnetic A–φ 文档
 
-Plans, ChatGPT handoffs, and cross-stage roadmaps that were previously scattered at the repository root.
+## 日常入口（请从这里进）
 
-## Layout
+| 文档 | 用途 |
+| --- | --- |
+| [`pack/next_round/SUMMARY.md`](pack/next_round/SUMMARY.md) | 一页状态 |
+| [`pack/next_round/AGENTS.md`](pack/next_round/AGENTS.md) | Cursor 执行入口 |
+| [`pack/next_round/TEST_CAMPAIGN_LOG.md`](pack/next_round/TEST_CAMPAIGN_LOG.md) | 全部测试战役记分板 |
+| [`pack/next_round/SUMMARY_A2_PHASE90_DIAGNOSTIC_2026-12-01.md`](pack/next_round/SUMMARY_A2_PHASE90_DIAGNOSTIC_2026-12-01.md) | A2-90 诊断收束 |
+| [`pack/next_round/CODE_MAP.md`](pack/next_round/CODE_MAP.md) | 源码地图 |
+| 过线 case | `tests/.../test_3d_aphi_ck_team7_native_geometry_bz_reference_probe/FROZEN_FB08_FOUR_L2_PASS.md` |
 
-| Category | Files |
-|----------|-------|
-| **Pre-commit / milestone** | `STAGE10_17_PRECOMMIT_CLEANUP_AND_CLI_FIX_PLAN.md` |
-| **Cursor stage plans** | `CURSOR_APHI_STAGE10_14_*`, `CURSOR_APHI_STAGE10_16_*`, `CURSOR_APHI_STAGE10_17_*`, `CURSOR_STAGE10_13_APHI_*` |
-| **ChatGPT → Cursor plans** | `stage10_*_for_cursor.md`, `stage10_*_for_chatgpt.md` |
-| **Stage 9 review** | `cursor_aphi_stage9*.md` |
+## 归档
 
-## Related (3d_examples)
+| 目录 | 内容 |
+| --- | --- |
+| [`archive_plans/`](archive_plans/) | 旧 stage9/10 Cursor·ChatGPT 长计划、TEAM7 任务书（已迁出根目录） |
 
-Implementation records, test indexes, and TEAM7 native run logs:
-
-`tests/extra_source_and_tests/3d_examples/docs/electromagnetic_aphi/`
-
-## Conventions
-
-- Repo-relative paths in docs use `sphinxsys/` as root.
-- Production source: `tests/extra_source_and_tests/extra_src/shared/electromagnetic_dynamics/`
-- CK tests: `tests/extra_source_and_tests/3d_examples/test_3d_aphi_ck_*`
+实现与测试代码：`tests/extra_source_and_tests/`。
