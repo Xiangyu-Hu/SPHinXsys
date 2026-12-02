@@ -168,6 +168,11 @@ Real TimeStepper::getGlobalTimeStepSize()
     return global_dt_;
 }
 //=================================================================================================//
+bool TimeStepper::isGlobalTimeStepSizeTooSmall(Real dt, Real abnormal_factor)
+{
+    return (dt < abnormal_factor * initial_global_dt_);
+}
+//=================================================================================================//
 Real TimeStepper::getPhysicalTimeWithScalingRef()
 {
     return sv_physical_time_->getValueWithScalingRef();

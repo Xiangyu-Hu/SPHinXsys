@@ -98,7 +98,7 @@ class TimeStepper : public IteravtiveStepper
     void setPhysicalTime(Real time);
     Real getPhysicalTime();
     void setInitialGlobalTimeStepSize(Real initial) { initial_global_dt_ = initial; };
-    bool isGlobalTimeStepSizeTooSmall(Real dt) { return (dt < 0.2 * initial_global_dt_); };
+    bool isGlobalTimeStepSizeTooSmall(Real dt, Real abnormal_factor = 0.2);
     Real getGlobalTimeStepSize();
     Real getPhysicalTimeWithScalingRef();
     Real getGlobalTimeStepSizeWithScalingRef();
