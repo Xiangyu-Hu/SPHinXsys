@@ -97,6 +97,8 @@ class TimeStepper : public IteravtiveStepper
     bool isEndTime(Real end_time);
     void setPhysicalTime(Real time);
     Real getPhysicalTime();
+    void setInitialGlobalTimeStepSize(Real initial) { initial_global_dt_ = initial; };
+    bool isGlobalTimeStepSizeTooSmall(Real dt) { return (dt < 0.2 * initial_global_dt_); };
     Real getGlobalTimeStepSize();
     Real getPhysicalTimeWithScalingRef();
     Real getGlobalTimeStepSizeWithScalingRef();
@@ -196,7 +198,7 @@ class TimeStepper : public IteravtiveStepper
     EventScheduler event_scheduler_;
     StdVec<TriggerByInterval *> interval_executers_;
     StdVec<TriggerByPhysicalTime *> physical_time_executers_;
-    Real global_dt_;
+    Real initial_global_dt_, global_dt_;
     SingleVariable<Real> *sv_physical_time_;
     UnsignedInt observation_interval_{200};
 };
