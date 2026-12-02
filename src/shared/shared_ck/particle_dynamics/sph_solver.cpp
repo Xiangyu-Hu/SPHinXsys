@@ -33,7 +33,8 @@ bool EventScheduler::Event::operator<(const Event &other) const
 }
 //=================================================================================================//
 TimeStepper::TimeStepper(SPHSystem &sph_system)
-    : IteravtiveStepper(), global_dt_(0.0), sv_physical_time_(&sph_system.svPhysicalTime()) {}
+    : IterativeStepper(), initial_global_dt_(0.0), global_dt_(0.0),
+      sv_physical_time_(&sph_system.svPhysicalTime()) {}
 //=================================================================================================//
 void TimeStepper::setRestartStep(UnsignedInt restart_step)
 {
@@ -53,7 +54,7 @@ bool TimeStepper::TriggerByPhysicalTime::operator()()
 //=================================================================================================//
 TimeStepper::TriggerByInterval::TriggerByInterval(TimeStepper &time_stepper, Real initial_interval)
     : sv_physical_time_(time_stepper.sv_physical_time_),
-      present_time_(0.0), initial_interval_(initial_interval), interval_(initial_interval) {}
+      initial_interval_(initial_interval), interval_(initial_interval), present_time_(0.0) {}
 //=================================================================================================//
 void TimeStepper::TriggerByInterval::resetInitialInterval(Real initial_interval)
 {

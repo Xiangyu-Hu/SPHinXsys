@@ -71,11 +71,11 @@ class EventScheduler
     UnsignedInt nextOrder_ = 0;
 };
 
-class IteravtiveStepper
+class IterativeStepper
 {
   public:
-    IteravtiveStepper() {};
-    virtual ~IteravtiveStepper() {};
+    IterativeStepper() {};
+    virtual ~IterativeStepper() {};
     bool isFirstComputingStep() const { return iteration_step_ == first_computing_step_; };
     UnsignedInt getIterationStep() const { return iteration_step_; };
     UnsignedInt incrementIterationStep() { return ++iteration_step_; };
@@ -87,7 +87,7 @@ class IteravtiveStepper
     UnsignedInt screening_interval_{100};
 };
 
-class TimeStepper : public IteravtiveStepper
+class TimeStepper : public IterativeStepper
 {
   public:
     TimeStepper(SPHSystem &sph_system);
@@ -183,8 +183,8 @@ class TimeStepper : public IteravtiveStepper
 
       private:
         SingleVariable<Real> *sv_physical_time_;
-        Real initial_interval_;
-        Real present_time_, interval_;
+        Real initial_interval_, interval_;
+        Real present_time_;
     };
 
     TriggerByInterval &addTriggerByInterval(Real initial_interval = 0.0);
@@ -220,7 +220,7 @@ class SPHSolver
     HostMethods &getHostMethodContainer();
     SequenceMethods &getSequenceMethodContainer();
     TimeStepper &getTimeStepper() { return time_stepper_; };
-    IteravtiveStepper &getIterativeStepper() { return time_stepper_; };
+    IterativeStepper &getIterativeStepper() { return time_stepper_; };
 
   protected:
     SPHSystem &sph_system_;
