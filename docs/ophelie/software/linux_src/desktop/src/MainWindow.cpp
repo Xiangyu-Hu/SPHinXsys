@@ -874,7 +874,8 @@ QWidget *MainWindow::buildPrePage() {
   body_gen_tree_->setMinimumHeight(100);
   al->addWidget(body_gen_tree_);
 
-  auto *imp = new QPushButton(QStringLiteral("导入 STL…"));
+  auto *imp = new QPushButton(QStringLiteral("导入几何…"));
+  imp->setToolTip(QStringLiteral("导入 STL，或 STEP/IGES（后台转换为内部 STL）"));
   auto *gen = new QPushButton(QStringLiteral("生成粒子"));
   gen->setStyleSheet(QStringLiteral("QPushButton{background:#1f6f6a;color:white;padding:6px;}"));
   auto *imp_p = new QPushButton(QStringLiteral("导入已有粒子…"));
@@ -1309,6 +1310,104 @@ QString MainWindow::defaultSolverPath() const {
     if (QFileInfo::exists(p)) return p;
   }
   return {};
+}
+
+QString MainWindow::cadImportToolPath() const {
+  const QByteArray env = qgetenv("OPHELIE_CAD_IMPORT");
+  if (!env.isEmpty() && QFileInfo::exists(QString::fromUtf8(env))) return QString::fromUtf8(env);
+
+  const QString app_dir = QCoreApplication::applicationDirPath();
+  const QStringList near_app = {
+      app_dir + QStringLiteral("/ophelie-cad-import"),
+      app_dir + QStringLiteral("/../bin/ophelie-cad-import"),
+      QFileInfo(app_dir + QStringLiteral("/../../bin/ophelie-cad-import")).absoluteFilePath(),
+  };
+  for (const QString &p : near_app) {
+    if (QFileInfo::exists(p)) return QFileInfo(p).absoluteFilePath();
+  }
+
+  const QString root = linuxSrcRoot();
+  if (!root.isEmpty()) {
+    const QStringList from_root = {
+        root + QStringLiteral("/bin/ophelie-cad-import"),
+        root + QStringLiteral("/cad_import/build/ophelie-cad-import"),
+    };
+    for (const QString &p : from_root) {
+      if (QFileInfo::exists(p)) return QFileInfo(p).absoluteFilePath();
+    }
+  }
+
+  const QString which = QStandardPaths::findExecutable(QStringLiteral("ophelie-cad-import"));
+  if (!which.isEmpty()) return which;
+  return {};
+}
+
+bool MainWindow::convertCadToStl(const QString &cadPath, const QString &stlOutPath,
+                                 const QString &reportPath, QString *error) const {
+  const QString tool = cadImportToolPath();
+  if (tool.isEmpty()) {
+    if (error)
+      *error = QStringLiteral(
+          "找不到 ophelie-cad-import。请设置 OPHELIE_CAD_IMPORT，或确保 linux_src/bin/ 下有该工具。");
+    return false;
+  }
+
+  // Preview-start defaults from the CAD import plan (0.1 mm, 0.2 rad).
+  double lin_m = 1.0e-4;
+  if (project_.dpM() > 0.0) lin_m = std::min(0.1 * project_.dpM(), 1.0e-4);
+
+  QStringList args;
+  args << QStringLiteral("--input") << cadPath << QStringLiteral("--output") << stlOutPath
+       << QStringLiteral("--report") << reportPath << QStringLiteral("--output-unit")
+       << QStringLiteral("mm") << QStringLiteral("--linear-deflection-m") << QString::number(lin_m, 'g', 8)
+       << QStringLiteral("--angular-deflection-rad") << QStringLiteral("0.2")
+       << QStringLiteral("--mode") << QStringLiteral("volume");
+
+  QProcess proc;
+  proc.setProcessChannelMode(QProcess::MergedChannels);
+  proc.start(tool, args);
+  if (!proc.waitForStarted(10000)) {
+    if (error) *error = QStringLiteral("无法启动 CAD 转换工具: %1").arg(tool);
+    return false;
+  }
+  // Large CAD may take a while; keep UI responsive (cap 10 minutes).
+  const qint64 deadline = QDateTime::currentMSecsSinceEpoch() + 10LL * 60LL * 1000LL;
+  while (!proc.waitForFinished(200)) {
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    if (proc.state() == QProcess::NotRunning) break;
+    if (QDateTime::currentMSecsSinceEpoch() > deadline) {
+      proc.kill();
+      proc.waitForFinished(3000);
+      if (error) *error = QStringLiteral("CAD 转换超时（>10 分钟）");
+      return false;
+    }
+  }
+
+  const QByteArray out = proc.readAllStandardOutput() + proc.readAllStandardError();
+  if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+    QString detail = QString::fromLocal8Bit(out).trimmed();
+    if (QFileInfo::exists(reportPath)) {
+      QFile rf(reportPath);
+      if (rf.open(QIODevice::ReadOnly)) {
+        const auto doc = QJsonDocument::fromJson(rf.readAll());
+        const auto o = doc.object();
+        const QString msg = o.value(QStringLiteral("error_message")).toString();
+        const QString code = o.value(QStringLiteral("error_code")).toString();
+        const QString stage = o.value(QStringLiteral("error_stage")).toString();
+        if (!msg.isEmpty()) {
+          detail = QStringLiteral("[%1/%2] %3").arg(code, stage, msg);
+        }
+      }
+    }
+    if (error)
+      *error = QStringLiteral("CAD 转换失败 (exit %1): %2").arg(proc.exitCode()).arg(detail);
+    return false;
+  }
+  if (!QFileInfo::exists(stlOutPath) || QFileInfo(stlOutPath).size() <= 0) {
+    if (error) *error = QStringLiteral("转换未生成有效 STL: %1").arg(stlOutPath);
+    return false;
+  }
+  return true;
 }
 
 void MainWindow::onCaseChanged(int index) {
@@ -2780,11 +2879,73 @@ void MainWindow::importStlForSelected() {
   if (project_.casePath().isEmpty()) return;
   auto *item = geom_tree_->currentItem();
   QString role = item ? item->data(0, Qt::UserRole).toString() : QStringLiteral("crucible");
-  const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("导入 STL"), QDir::homePath(),
-                                                    QStringLiteral("STL (*.stl *.STL)"));
+  const QString path = QFileDialog::getOpenFileName(
+      this, QStringLiteral("导入几何"), QDir::homePath(),
+      QStringLiteral("几何 (*.stl *.STL *.step *.STEP *.stp *.STP *.iges *.IGES *.igs *.IGS);;"
+                     "STL (*.stl *.STL);;STEP (*.step *.STEP *.stp *.STP);;"
+                     "IGES (*.iges *.IGES *.igs *.IGS)"));
   if (path.isEmpty()) return;
+
+  const QString ext = QFileInfo(path).suffix().toLower();
+  const bool is_cad = (ext == QStringLiteral("step") || ext == QStringLiteral("stp") ||
+                       ext == QStringLiteral("iges") || ext == QStringLiteral("igs"));
+
+  QString stl_to_import = path;
   QString err;
-  if (!project_.setRoleStl(role, path, &err)) {
+
+  if (is_cad) {
+    if (project_.projectDir().isEmpty()) {
+      QMessageBox::warning(this, QStringLiteral("导入失败"), QStringLiteral("请先打开或保存项目"));
+      return;
+    }
+    const QString assets = project_.projectDir() + QStringLiteral("/assets");
+    QDir().mkpath(assets);
+    const QString stamp =
+        QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_hhmmss_zzz"));
+    const QString base = QFileInfo(path).completeBaseName();
+    const QString job = assets + QStringLiteral("/.cad_import_") + stamp;
+    QDir().mkpath(job);
+
+    // Keep original CAD beside converted STL for regeneration / audit.
+    const QString cad_dest = assets + QLatin1Char('/') + base + QLatin1Char('.') + ext;
+    if (QFileInfo(cad_dest).absoluteFilePath() != QFileInfo(path).absoluteFilePath()) {
+      QFile::remove(cad_dest);
+      if (!QFile::copy(path, cad_dest)) {
+        QMessageBox::warning(this, QStringLiteral("导入失败"),
+                             QStringLiteral("无法保存原 CAD 到 assets/: %1").arg(cad_dest));
+        return;
+      }
+    }
+
+    const QString stl_tmp = job + QLatin1Char('/') + base + QStringLiteral(".stl");
+    const QString report_tmp = job + QLatin1Char('/') + base + QStringLiteral("_import.json");
+
+    setBusyProgress(true, QStringLiteral("正在转换 CAD → STL…"), -1);
+    const bool ok = convertCadToStl(path, stl_tmp, report_tmp, &err);
+    setBusyProgress(false);
+
+    if (!ok) {
+      QDir(job).removeRecursively();
+      QMessageBox::warning(this, QStringLiteral("CAD 导入失败"), err);
+      return;
+    }
+
+    const QString stl_dest = assets + QLatin1Char('/') + base + QStringLiteral(".stl");
+    const QString report_dest = assets + QLatin1Char('/') + base + QStringLiteral("_import.json");
+    QFile::remove(stl_dest);
+    QFile::remove(report_dest);
+    if (!QFile::copy(stl_tmp, stl_dest)) {
+      QDir(job).removeRecursively();
+      QMessageBox::warning(this, QStringLiteral("导入失败"),
+                           QStringLiteral("无法写入转换 STL: %1").arg(stl_dest));
+      return;
+    }
+    QFile::copy(report_tmp, report_dest);
+    QDir(job).removeRecursively();
+    stl_to_import = stl_dest;
+  }
+
+  if (!project_.setRoleStl(role, stl_to_import, &err)) {
     QMessageBox::warning(this, QStringLiteral("导入失败"), err);
     return;
   }

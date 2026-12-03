@@ -9,3 +9,7 @@ pictures.zip
 # Desktop binary copies under software tree
 **/ophelie_desktop
 **/ophelie_desktop.exe
+**/ophelie-cad-import
+linux_src/cad_import/build/
+# Extracted OCCT SDK (do not commit)
+linux_src/third_party/occt/

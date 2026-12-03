@@ -139,6 +139,9 @@ private:
 
   QString linuxSrcRoot() const;
   QString defaultSolverPath() const;
+  QString cadImportToolPath() const;
+  bool convertCadToStl(const QString &cadPath, const QString &stlOutPath, const QString &reportPath,
+                       QString *error) const;
   QString projectPreparedDir() const;
   QString newRunDir() const;
   QString latestPreparedReloadDir() const;
