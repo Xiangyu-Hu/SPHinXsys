@@ -1,0 +1,22 @@
+# Local-only TEAM7 A-phi CK assets (do not commit)
+
+frozen_assets/reload_cases/multires_legacy_dp3_l2_fb08/
+  Source (this machine):
+    ~/sphinxsys/build/tests/extra_source_and_tests/3d_examples/particle_generation_em/bin/reload_cases/multires_legacy_dp3_l2_fb08
+  Size: ~440 MiB (Coil/Plate/Air Reload.xml)
+
+frozen_assets/reload_cases/multires_legacy_dp3_l2 -> symlink to *_fb08
+
+Restore:
+  KIT=tests/extra_source_and_tests/team7_aphi_ck
+  mkdir -p "$KIT/frozen_assets/reload_cases"
+  rsync -a ~/sphinxsys/build/tests/extra_source_and_tests/3d_examples/particle_generation_em/bin/reload_cases/multires_legacy_dp3_l2_fb08/ \
+    "$KIT/frozen_assets/reload_cases/multires_legacy_dp3_l2_fb08/"
+  ln -sfn multires_legacy_dp3_l2_fb08 "$KIT/frozen_assets/reload_cases/multires_legacy_dp3_l2"
+
+EM-Biot note:
+  Core Reload IO expects unified ./reload/Reload.xml (not Coil/Plate/Air_rld.xml).
+  Convert once with:
+    python3 "$KIT/scripts/convert_sphinxsys_rld_to_em_biot_reload_xml.py" \
+      "$KIT/frozen_assets/reload_cases/multires_legacy_dp3_l2_fb08"
+  run_frozen_fb08_four_l2_pass.sh does this automatically before solve.

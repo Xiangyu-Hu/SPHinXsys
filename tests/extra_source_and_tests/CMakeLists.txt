@@ -9,3 +9,8 @@ endif()
 if(SPHINXSYS_3D AND SPHINXSYS_BUILD_3D_EXAMPLES)
     ADD_SUBDIRECTORY(3d_examples)
 endif()
+
+# Isolated TEAM7 A-phi CK stack (electromagnetic_dynamics). Does not feed Ophelie EM.
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/team7_aphi_ck/CMakeLists.txt)
+    ADD_SUBDIRECTORY(team7_aphi_ck)
+endif()
