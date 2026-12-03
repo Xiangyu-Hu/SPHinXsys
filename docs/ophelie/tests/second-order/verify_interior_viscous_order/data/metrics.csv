@@ -1,0 +1,4 @@
+dp_div,dp_m,n_particles,E_avisc_volume,nu,k,U0,viscous_form,case
+20,0.05,2400,0.04590635990668459,0.1,6.283185307179586,1,velgrad,periodic_viscosity_velgrad
+40,0.025,9600,0.01167173782898707,0.1,6.283185307179586,1,velgrad,periodic_viscosity_velgrad
+80,0.0125,38400,0.002930316625153349,0.1,6.283185307179586,1,velgrad,periodic_viscosity_velgrad
