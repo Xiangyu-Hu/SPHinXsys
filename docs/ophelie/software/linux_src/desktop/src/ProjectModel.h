@@ -80,6 +80,12 @@ public:
   void setConductivity(double v);
   double beta() const;
   void setBeta(double v);
+  /** boussinesq | none | custom (secondary-dev slot). */
+  QString buoyancyModel() const;
+  void setBuoyancyModel(const QString &m);
+  /** elastic only: neo_hookean | custom (secondary-dev slot). */
+  QString paddleConstitutive() const;
+  void setPaddleConstitutive(const QString &m);
 
   // Coil / EM inputs (saved to case; wiring to solver varies by profile)
   double frequencyHz() const;

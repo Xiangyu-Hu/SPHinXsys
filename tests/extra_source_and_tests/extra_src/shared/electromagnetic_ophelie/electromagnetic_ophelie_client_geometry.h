@@ -161,6 +161,20 @@ inline OphelieClientCrucibleMetricsM clientCrucibleMetricsFromPlan()
     return {};
 }
 
+/** Doc249: client NC coil placement. melt_remap = historical compress-into-fill. */
+enum class OphelieClientNcCoilMode
+{
+    MeltRemap = 0,
+    CadAbsolute = 1
+};
+
+/** Doc249: CAD ring section model. centerline = one filament per ring; axial-quadrature = N midpoints. */
+enum class OphelieClientNcCoilSectionModel
+{
+    Centerline = 0,
+    AxialQuadrature = 1
+};
+
 /**
  * Solver-frame (+Z up) parametric melt used for particle generation.
  * Fluid is NOT filled from the shell STL; shell remains display-only.
@@ -181,6 +195,16 @@ struct OphelieClientMeltGeometryM
     Real coil_z_max_m = Real(0.350);
     Real coil_z_lo_frac = Real(0.15); // fraction of melt height (after adapt)
     Real coil_z_hi_frac = Real(0.92);
+    OphelieClientNcCoilMode coil_mode = OphelieClientNcCoilMode::MeltRemap;
+    OphelieClientNcCoilSectionModel coil_section_model = OphelieClientNcCoilSectionModel::Centerline;
+    int coil_axial_samples = 1; // per CAD ring when axial-quadrature
+    /** CAD absolute ring centres (always 4 when coil_centers_set). */
+    std::array<Real, 4> coil_center_z_m{{Real(0.079078), Real(0.169078), Real(0.260), Real(0.350)}};
+    bool coil_centers_set = false;
+    /** Actual Biot filament centres (size = coil_num_loops; may be 4*N for axial quadrature). */
+    StdVec<Real> coil_excitation_z_m;
+    StdVec<Real> coil_excitation_current_weight; // relative; sum == number of physical rings (4)
+    StdVec<int> coil_excitation_ring_index;      // 1..4
     const char *melt_height_status = "client_nc_fill_230mm_aligned_with_stir";
     const char *coil_adapt_status = "unadapted_cad_rings";
 };
@@ -196,8 +220,13 @@ inline void adaptClientNcCoilStackToMeltHeight(OphelieClientMeltGeometryM &g,
                                               Real z_lo_frac = Real(0.15), Real z_hi_frac = Real(0.92))
 {
     const auto rings = clientCoilRingsRelativeToOuterBottom();
+    g.coil_mode = OphelieClientNcCoilMode::MeltRemap;
     g.coil_loop_radius_m = rings[0].r_center_mm * Real(1.0e-3);
     g.coil_num_loops = 4;
+    g.coil_centers_set = false;
+    g.coil_excitation_z_m.clear();
+    g.coil_excitation_current_weight.clear();
+    g.coil_excitation_ring_index.clear();
     const Real z0 = g.inner_bottom_z_m;
     const Real H = std::max(g.melt_height_m, TinyReal);
     const Real c0 = rings[0].center_height_mm * Real(1.0e-3);
@@ -226,6 +255,63 @@ inline void adaptClientNcCoilStackToMeltHeight(OphelieClientMeltGeometryM &g,
                                      : "assumed_remap_cad_spacing_into_custom_melt_band_frac";
 }
 
+/**
+ * Doc249: keep CAD absolute ring centres (and optional axial quadrature filaments).
+ * Does not remap into melt height; rings above the free surface remain.
+ */
+inline void applyClientNcCadAbsoluteCoilCenters(
+    OphelieClientMeltGeometryM &g,
+    OphelieClientNcCoilSectionModel section_model = OphelieClientNcCoilSectionModel::Centerline,
+    int axial_samples = 1)
+{
+    const auto rings = clientCoilRingsRelativeToOuterBottom();
+    g.coil_mode = OphelieClientNcCoilMode::CadAbsolute;
+    g.coil_section_model = section_model;
+    g.coil_axial_samples = std::max(1, axial_samples);
+    g.coil_loop_radius_m = rings[0].r_center_mm * Real(1.0e-3);
+    g.coil_centers_set = true;
+    g.coil_excitation_z_m.clear();
+    g.coil_excitation_current_weight.clear();
+    g.coil_excitation_ring_index.clear();
+    for (size_t i = 0; i < rings.size(); ++i)
+        g.coil_center_z_m[i] = rings[i].center_height_mm * Real(1.0e-3);
+
+    const bool use_axial =
+        section_model == OphelieClientNcCoilSectionModel::AxialQuadrature && g.coil_axial_samples > 1;
+    if (!use_axial)
+    {
+        g.coil_num_loops = 4;
+        for (size_t i = 0; i < rings.size(); ++i)
+        {
+            g.coil_excitation_z_m.push_back(g.coil_center_z_m[i]);
+            g.coil_excitation_current_weight.push_back(Real(1));
+            g.coil_excitation_ring_index.push_back(static_cast<int>(i + 1));
+        }
+        g.coil_adapt_status = "cad_absolute_rings_centerline";
+    }
+    else
+    {
+        const int N = g.coil_axial_samples;
+        g.coil_num_loops = 4 * N;
+        for (size_t i = 0; i < rings.size(); ++i)
+        {
+            const Real z_lo = rings[i].z_lo_mm * Real(1.0e-3);
+            const Real z_hi = rings[i].z_hi_mm * Real(1.0e-3);
+            const Real dz = (z_hi - z_lo) / static_cast<Real>(N);
+            for (int j = 0; j < N; ++j)
+            {
+                const Real z_j = z_lo + (static_cast<Real>(j) + Real(0.5)) * dz;
+                g.coil_excitation_z_m.push_back(z_j);
+                g.coil_excitation_current_weight.push_back(Real(1) / static_cast<Real>(N));
+                g.coil_excitation_ring_index.push_back(static_cast<int>(i + 1));
+            }
+        }
+        g.coil_adapt_status = "cad_absolute_rings_axial_quadrature";
+    }
+    g.coil_z_min_m = g.coil_excitation_z_m.front();
+    g.coil_z_max_m = g.coil_excitation_z_m.back();
+}
+
 inline OphelieClientMeltGeometryM makeClientNcMeltGeometryDevelopment()
 {
     OphelieClientMeltGeometryM g;
@@ -238,6 +324,24 @@ inline OphelieClientMeltGeometryM makeClientNcMeltGeometryDevelopment()
     g.glass_center = Vecd(0, 0, g.glass_center_z_m);
     g.melt_height_status = "client_nc_fill_230mm_aligned_with_stir";
     adaptClientNcCoilStackToMeltHeight(g);
+    return g;
+}
+
+/** Doc249: same melt column as development, but CAD-absolute coil centres (no melt remap). */
+inline OphelieClientMeltGeometryM makeClientNcMeltGeometryCadAbsolute(
+    OphelieClientNcCoilSectionModel section_model = OphelieClientNcCoilSectionModel::Centerline,
+    int axial_samples = 1)
+{
+    OphelieClientMeltGeometryM g;
+    const auto m = clientCrucibleMetricsFromPlan();
+    g.melt_radius_m = m.melt_radius_m;
+    g.melt_height_m = Real(0.230);
+    g.inner_bottom_z_m = m.inner_bottom_above_outer_m;
+    g.glass_half_height = Real(0.5) * g.melt_height_m;
+    g.glass_center_z_m = g.inner_bottom_z_m + g.glass_half_height;
+    g.glass_center = Vecd(0, 0, g.glass_center_z_m);
+    g.melt_height_status = "client_nc_fill_230mm_aligned_with_stir";
+    applyClientNcCadAbsoluteCoilCenters(g, section_model, axial_samples);
     return g;
 }
 

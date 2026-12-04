@@ -3,10 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from . import SCHEMA_VERSION
+from . import SCHEMA_VERSION, VALIDATION_SCHEMA_VERSION
 from .backend import BACKENDS, normalize_backend
 from .case_io import asset_path, mechanics_mode, stirring_enabled
 from .paths import resolve_binary
+from .validation import is_validation_case, validate_validation_case
 
 
 def _issue(path: str, severity: str, code: str, message: str) -> dict[str, str]:
@@ -14,6 +15,9 @@ def _issue(path: str, severity: str, code: str, message: str) -> dict[str, str]:
 
 
 def validate_case(case: dict[str, Any]) -> dict[str, Any]:
+    if is_validation_case(case):
+        return validate_validation_case(case)
+
     issues: list[dict[str, str]] = []
 
     name = str(case.get("project_name") or "").strip()
@@ -21,7 +25,7 @@ def validate_case(case: dict[str, Any]) -> dict[str, Any]:
         issues.append(_issue("project_name", "error", "PROJECT_NAME", "请填写项目名称（用于保存/区分 case）"))
 
     schema = case.get("schema_version")
-    if schema not in (SCHEMA_VERSION, "client-case-2026-11-20", "ophelie-case-2026-11-21"):
+    if schema not in (SCHEMA_VERSION, "client-case-2026-11-20", "ophelie-case-2026-11-21", VALIDATION_SCHEMA_VERSION):
         issues.append(_issue("schema_version", "error", "SCHEMA", f"unsupported schema_version={schema!r}"))
 
     assembly = case.get("assembly") or {}

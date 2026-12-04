@@ -24,8 +24,9 @@ namespace ophelie
  * assumes a +z cylinder. data/rotate_cad_to_z_up.py rewrites the meshes once into the z-up
  * frame, so the defaults below point at the rotated files:
  *
- *   glass-z.stl             — molten glass, z-cylinder R=0.25 m, z in [0, 0.21] m
- *   stirring_paddle_2_z.stl — paddle solid, hanging from the free surface down to z=0.04 m
+ *   glass-z.stl             — historical CAD melt, R=0.25 m, z in [0, 0.21] m (Doc250)
+ *   Doc251 primary melt     — glass-z_H215.stl, R=0.25 m, z in [0, 0.215] m (thesis Table IV.1)
+ *   stirring_paddle_2_z.stl — CAD paddle (envelope ~413 mm; lit. tip diam. 340 mm → MISMATCH)
  *
  * Reload bodies after relax:
  *   GlassBody    — glass-z minus paddle
@@ -58,10 +59,19 @@ struct OphelieFrenchStirringCaseParams
     int wall_mesh_resolution = 40;
 
     /**
-     * Inductor stack height, centred on the melt. EREBUS reports 230 mm, i.e. taller than the
-     * 210 mm melt, so the default coil_z_inset rule of the reduced case does not apply here.
+     * Inductor outer envelope height (thesis / Table IV.1: 230 mm).
+     * Doc251: do NOT silently re-centre this stack when melt H changes; prefer explicit
+     * coil.z_min/z_max (coil_z_user_set) so H215 does not drift the coil.
      */
     Real coil_stack_height = 0.230;
+
+    /**
+     * Doc251 coil contract: literature gives INNER diameter 570 mm (R_in=0.285 m), not
+     * centreline diameter. Centreline radius = R_in + 0.5 * section_radial_width.
+     * Section orientation is ASSUMED until confirmed from a figure/CAD.
+     */
+    Real coil_inner_diameter_m = 0.570;
+    bool coil_section_orientation_assumed = true;
 
     /**
      * Level-set mesh refinement relative to dp (SPHinXsys `defineBodyLevelSetShape(par_ck, ratio)`).
@@ -101,7 +111,8 @@ struct OphelieFrenchStirringPhysicsParams
     Real sigma_log10_a = 4.05726;
     Real sigma_log10_b = 3923.73;
     Real sigma_min = 1.0e-6;
-    Real sigma_max = 30.0;
+    /** Doc251: IV.10 at 1620 K ≈ 43 S/m; 30 was an unphysical clip for stirring hot peak. */
+    Real sigma_max = 100.0;
 
     /** Robin/radiation boundary condition on the melt, French natural-production convention. */
     Real h_side = 300.0;   // W/(m^2.K)
@@ -240,18 +251,29 @@ inline void applyFrenchReducedStirringDefaults(OphelieFrenchStirringCaseParams &
     stirring.rotation_center = Vecd::Zero();
     stirring.rotation_speed_rad_s = Real(10.0) * Real(2.0 * M_PI) / Real(60.0); // 10 rev/min
 
-    // Induction settings for the stirred run: EREBUS inductor (7 turns, D=570 mm, stack 230 mm),
-    // 300 kHz, 60 kW absorbed by the melt, sigma from thesis figure IV.10 at the initial temperature.
+    // Induction settings for the stirred run (Doc251 / thesis Table IV.1 + Jacoutot §1.1):
+    // coil INNER diameter 570 mm, 7 turns, envelope height 230 mm, 60 kW melt absorption.
+    // Journal mainline frequency 300 kHz (thesis table 282 kHz is a later single-change option).
+    // Section 20×10 mm orientation ASSUMED (radial×axial); alternate 10×20 is Ldir only.
     stirring.french.frequency_hz = 300000.0;
     stirring.french.target_joule_power = 60000.0;
     stirring.french.sigma_glass = frenchStirringSigmaAtTemperature(physics, physics.t_initial);
-    stirring.french.coil.loop_radius = 0.285;
+    stirring.coil_inner_diameter_m = 0.570;
+    stirring.french.coil_section_radial_width_m = 0.02;
+    stirring.french.coil_section_axial_height_m = 0.01;
+    stirring.coil_section_orientation_assumed = true;
+    stirring.french.coil.loop_radius =
+        Real(0.5) * stirring.coil_inner_diameter_m + Real(0.5) * stirring.french.coil_section_radial_width_m; // 0.295
     stirring.french.coil.num_loops = 7;
     stirring.french.coil.segments_per_loop = 256;
     stirring.french.coil.use_cell_centered_loops = true;
     stirring.french.ampere_turns = static_cast<Real>(stirring.french.coil.num_loops);
-    stirring.french.auto_coil_z = true;
-    stirring.french.coil_z_user_set = false;
+    // Freeze absolute coil placement to the historical H210 auto-center stack z∈[-0.01,0.22]
+    // (ASSUMED axial mount). Do not re-centre when melt H becomes 0.215.
+    stirring.french.auto_coil_z = false;
+    stirring.french.coil_z_user_set = true;
+    stirring.french.coil.z_min = -0.01;
+    stirring.french.coil.z_max = 0.22;
 
     // The glass level set must resolve the paddle-shaped cavity, not just the crucible wall,
     // so it needs the same refinement as the paddle itself.
@@ -660,9 +682,14 @@ inline void printFrenchStirringCaseSummary(const OphelieFrenchStirringCaseParams
               << " R=" << stirring.french.glass_radius << " half_H=" << stirring.french.glass_half_height
               << " wall_thickness=" << frenchStirringWallThickness(stirring) << "\n"
               << "  induction: f=" << stirring.french.frequency_hz << " Hz turns=" << stirring.french.coil.num_loops
-              << " R_coil=" << stirring.french.coil.loop_radius << " z=[" << stirring.french.coil.z_min << ", "
-              << stirring.french.coil.z_max << "] sigma=" << stirring.french.sigma_glass
-              << " S/m P_target=" << stirring.french.target_joule_power << " W\n";
+              << " coil_inner_D=" << stirring.coil_inner_diameter_m
+              << " R_centerline=" << stirring.french.coil.loop_radius << " section_rxh="
+              << stirring.french.coil_section_radial_width_m << "x" << stirring.french.coil_section_axial_height_m
+              << " section_orient_assumed=" << (stirring.coil_section_orientation_assumed ? 1 : 0) << " z=["
+              << stirring.french.coil.z_min << ", " << stirring.french.coil.z_max
+              << "] coil_z_user_set=" << (stirring.french.coil_z_user_set ? 1 : 0)
+              << " sigma=" << stirring.french.sigma_glass << " S/m P_target=" << stirring.french.target_joule_power
+              << " W\n";
 }
 
 } // namespace ophelie

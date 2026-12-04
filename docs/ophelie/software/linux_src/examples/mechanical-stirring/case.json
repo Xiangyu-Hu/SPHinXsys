@@ -1,7 +1,7 @@
 {
   "schema_version": "ophelie-case-2026-11-21",
   "case_id": "doc248_C2r_client_stir_rigid",
-  "project_name": "甲方搅拌",
+  "project_name": "机械搅拌",
   "purpose": "Doc248 C2r: prescribed rigid paddle + Fig8a T IC + Fig10 Q shape + 15 kW ASSUMED heat (not literature PASS)",
   "doc248_profile": "C2r",
   "software_default": true,
@@ -9,6 +9,8 @@
     "enabled": true,
     "mechanics_mode": "prescribed_rigid_rotation",
     "paddle_mode": "rigid",
+    "paddle_constitutive": "neo_hookean",
+    "paddle_constitutive_note": "elastic path only: neo_hookean|custom — custom edits electromagnetic_ophelie_user_solid.h then rebuild stir_f0/f1",
     "rpm": 10,
     "rpm_status": "confirmed",
     "omega_ramp_s": 0.5,

@@ -10,7 +10,7 @@ while [[ "$ROOT" != "/" ]]; do
   fi
   ROOT="$(dirname "$ROOT")"
 done
-VER="${OPHELIE_BUNDLE_VERSION:-0.2.1-doc248}"
+VER="${OPHELIE_BUNDLE_VERSION:-0.2.2-validation-20261204}"
 SHA="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 OUT="${1:-$LINUX_SRC/dist/ophelie-linux-${VER}-${SHA}}"
 STAGE="$OUT"
@@ -69,20 +69,33 @@ for ex in natural-convection mechanical-stirring; do
     done
   fi
 done
+# Validation menu (includes TEAM7 case.json; large frozen reload optional)
+if [[ -d "$LINUX_SRC/examples/validation" ]]; then
+  mkdir -p "$STAGE/examples/validation"
+  for d in "$LINUX_SRC/examples/validation"/*; do
+    [[ -d "$d" && -f "$d/case.json" ]] || continue
+    mkdir -p "$STAGE/examples/validation/$(basename "$d")"
+    cp -a "$d/case.json" "$STAGE/examples/validation/$(basename "$d")/"
+    echo "  + examples/validation/$(basename "$d")"
+  done
+fi
+cp -a "$LINUX_SRC/VALIDATION_MENU.md" "$STAGE/docs/" 2>/dev/null || true
 
 # Solver binaries (from OPHELIE_BUILD / detected build tree)
 mkdir -p "$STAGE/solver"
-B="$BUILD_ROOT/tests/extra_source_and_tests/3d_examples"
-echo "Using BUILD_ROOT=$BUILD_ROOT"
+B3="$BUILD_ROOT/tests/extra_source_and_tests/3d_examples"
+B2="$BUILD_ROOT/tests/extra_source_and_tests/2d_examples"
+ZHENG_BUILD="${OPHELIE_ZHENG_BUILD:-$ROOT/build_cpu_fsi2}"
+echo "Using BUILD_ROOT=$BUILD_ROOT ZHENG_BUILD=$ZHENG_BUILD"
 copy_bin() {
-  local name="$1" rel="$2"
-  local p="$B/$rel/bin/$name"
+  local name="$1" rel="$2" base="${3:-$B3}"
+  local p="$base/$rel/bin/$name"
   if [[ -x "$p" ]]; then
     mkdir -p "$STAGE/solver/$name"
     cp -a "$p" "$STAGE/solver/$name/"
     # data dir if any (paddle STL etc.) — skip huge output/reload/workdir junk
-    if [[ -d "$B/$rel/bin/data" ]]; then
-      cp -a "$B/$rel/bin/data" "$STAGE/solver/$name/"
+    if [[ -d "$base/$rel/bin/data" ]]; then
+      cp -a "$base/$rel/bin/data" "$STAGE/solver/$name/"
     fi
     echo "  + solver/$name"
   else
@@ -97,6 +110,95 @@ copy_bin test_3d_ophelie_client_stirring_rigid_heated test_3d_ophelie_client_sti
 # Elastic options (advanced; not product default)
 copy_bin test_3d_ophelie_client_stirring_f0_elastic_fsi test_3d_ophelie_client_stirring_f0_elastic_fsi
 copy_bin test_3d_ophelie_client_stirring_f1_heated_elastic test_3d_ophelie_client_stirring_f1_heated_elastic
+# Validation menu binaries
+copy_bin test_3d_ophelie_analytic_cylinder_skin test_3d_ophelie_analytic_cylinder_skin
+copy_bin test_2d_ophelie_natural_convection_validation test_2d_ophelie_natural_convection_validation "$B2"
+copy_bin test_2d_ophelie_verify_interior_viscous_spatial_order test_2d_ophelie_verify_interior_viscous_spatial_order "$B2"
+copy_bin test_2d_ophelie_verify_interior_heat_spatial_order test_2d_ophelie_verify_interior_heat_spatial_order "$B2"
+copy_bin test_2d_ophelie_zheng_fig12_cht test_2d_ophelie_zheng_fig12_cht \
+  "$ZHENG_BUILD/tests/extra_source_and_tests/2d_examples"
+copy_bin test_3d_ophelie_french_stirring_glass_relax test_3d_ophelie_french_stirring_glass_relax
+copy_bin test_3d_ophelie_french_stirring_em test_3d_ophelie_french_stirring_em
+# FZG Type C PIV (validation menu)
+copy_bin test_3d_fzg_typec_piv_relax test_3d_fzg_typec_piv_relax
+copy_bin test_3d_fzg_typec_piv_ck test_3d_fzg_typec_piv_ck
+FZG_RELOAD_SRC=""
+for cand in \
+  "$B3/test_3d_fzg_typec_piv_relax/bin/reload_dp12_v0" \
+  "$ROOT/docs/ophelie/handoff/acceptance_runs_20261204_124357/fzg_typec_piv/prepared/ecb556e577c2e617/reload"
+do
+  if [[ -f "$cand/Reload.xml" ]]; then
+    FZG_RELOAD_SRC="$cand"
+    break
+  fi
+done
+if [[ -n "$FZG_RELOAD_SRC" ]]; then
+  mkdir -p "$STAGE/solver/test_3d_fzg_typec_piv_relax/reload_dp12_v0"
+  cp -a "$FZG_RELOAD_SRC/." "$STAGE/solver/test_3d_fzg_typec_piv_relax/reload_dp12_v0/"
+  echo "  + fzg reload_dp12_v0 from $FZG_RELOAD_SRC"
+else
+  echo "  ! missing FZG reload_dp12_v0 (client can prepare via relax)" >&2
+fi
+for rel in \
+  "tests/extra_source_and_tests/3d_examples/test_3d_fzg_typec_piv_ck/scripts/compare_pinion_piv.py" \
+  "docs/ophelie/tests/Mechanical stirring/FZG/velocity_validation/reference/piv_1p10_centerline.csv" \
+  "docs/ophelie/tests/Mechanical stirring/FZG/velocity_validation/README_zh.md"
+do
+  src="$ROOT/$rel"
+  if [[ -f "$src" ]]; then
+    mkdir -p "$STAGE/$(dirname "$rel")"
+    cp -a "$src" "$STAGE/$rel"
+    echo "  + $rel"
+  else
+    echo "  ! missing $src" >&2
+  fi
+done
+# TEAM7 A-phi probe (lives under team7_aphi_ck/, not 3d_examples/)
+TEAM7_BIN="$BUILD_ROOT/tests/extra_source_and_tests/team7_aphi_ck/3d_examples/test_3d_aphi_ck_team7_native_geometry_bz_reference_probe/bin/test_3d_aphi_ck_team7_native_geometry_bz_reference_probe"
+if [[ -x "$TEAM7_BIN" ]]; then
+  mkdir -p "$STAGE/solver/test_3d_aphi_ck_team7_native_geometry_bz_reference_probe"
+  cp -a "$TEAM7_BIN" "$STAGE/solver/test_3d_aphi_ck_team7_native_geometry_bz_reference_probe/"
+  echo "  + solver/test_3d_aphi_ck_team7_native_geometry_bz_reference_probe"
+else
+  echo "  ! missing TEAM7 probe $TEAM7_BIN" >&2
+fi
+# French-stir H215 reload preset (large; skip quietly if absent)
+FR_RELOAD="$B3/test_3d_ophelie_french_stirring_glass_relax/bin/reload_g0_h215_d340"
+if [[ -f "$FR_RELOAD/Reload.xml" ]]; then
+  mkdir -p "$STAGE/solver/test_3d_ophelie_french_stirring_glass_relax/reload_g0_h215_d340"
+  cp -a "$FR_RELOAD/." "$STAGE/solver/test_3d_ophelie_french_stirring_glass_relax/reload_g0_h215_d340/"
+  echo "  + french_stir reload_g0_h215_d340"
+fi
+# Doc256 sigma/T seeds + Doc251 geometry for french-stir validation
+for rel in \
+  "docs/ophelie/reference/doc256_iv_stir_handoff/inputs/sigma_rz_FigIV18_mid.csv" \
+  "docs/ophelie/reference/doc256_iv_stir_handoff/inputs/T_rz_FigIV18_mid_surrogate.csv" \
+  "docs/ophelie/reference/doc251_handoff/geometry/glass-z_H215.stl" \
+  "docs/ophelie/reference/doc251_handoff/geometry/stirring_paddle_d340_envelope_ASSUMED_H215.stl" \
+  "docs/ophelie/reference/doc247_longrun_four_cases/02_fr_stir/analyze_doc250_s0_qmax_from_log.py" \
+  "tests/extra_source_and_tests/team7_aphi_ck/scripts/report_four_l2.py" \
+  "tests/extra_source_and_tests/team7_aphi_ck/scripts/convert_sphinxsys_rld_to_em_biot_reload_xml.py" \
+  "tests/extra_source_and_tests/team7_aphi_ck/3d_examples/reference_data/team7/TEAM7_Bz_A1_B1_reference_mT.csv" \
+  "tests/extra_source_and_tests/team7_aphi_ck/3d_examples/reference_data/team7/TEAM7_Bz_A2_B2_reference_mT.csv"
+do
+  src="$ROOT/$rel"
+  if [[ -f "$src" ]]; then
+    mkdir -p "$STAGE/$(dirname "$rel")"
+    cp -a "$src" "$STAGE/$rel"
+    echo "  + $rel"
+  else
+    echo "  ! missing $src" >&2
+  fi
+done
+# Zheng reference CSVs for offline compare
+ZHENG_REF="$ROOT/tests/extra_source_and_tests/2d_examples/test_2d_ophelie_zheng_fig12_cht/reference"
+if [[ -d "$ZHENG_REF" ]]; then
+  mkdir -p "$STAGE/tests/extra_source_and_tests/2d_examples/test_2d_ophelie_zheng_fig12_cht"
+  cp -a "$ZHENG_REF" "$STAGE/tests/extra_source_and_tests/2d_examples/test_2d_ophelie_zheng_fig12_cht/"
+  cp -a "$ROOT/tests/extra_source_and_tests/2d_examples/test_2d_ophelie_zheng_fig12_cht/scripts" \
+    "$STAGE/tests/extra_source_and_tests/2d_examples/test_2d_ophelie_zheng_fig12_cht/" 2>/dev/null || true
+  echo "  + zheng reference + compare script"
+fi
 
 # Doc248 seed CSVs (paths in case.json are relative to OPHELIE_REPO_ROOT)
 REF_SRC="$ROOT/docs/ophelie/reference"
@@ -202,6 +304,14 @@ export OPHELIE_BIN_STIR_RELAX="\$OPHELIE_BUNDLE_ROOT/solver/test_3d_ophelie_clie
 export OPHELIE_BIN_STIR_RIGID="\$OPHELIE_BUNDLE_ROOT/solver/test_3d_ophelie_client_stirring_rigid_heated/test_3d_ophelie_client_stirring_rigid_heated"
 export OPHELIE_BIN_STIR_F0="\$OPHELIE_BUNDLE_ROOT/solver/test_3d_ophelie_client_stirring_f0_elastic_fsi/test_3d_ophelie_client_stirring_f0_elastic_fsi"
 export OPHELIE_BIN_STIR_F1="\$OPHELIE_BUNDLE_ROOT/solver/test_3d_ophelie_client_stirring_f1_heated_elastic/test_3d_ophelie_client_stirring_f1_heated_elastic"
+export OPHELIE_BIN_VAL_CYLINDER="\$OPHELIE_BUNDLE_ROOT/solver/test_3d_ophelie_analytic_cylinder_skin/test_3d_ophelie_analytic_cylinder_skin"
+export OPHELIE_BIN_VAL_DVD="\$OPHELIE_BUNDLE_ROOT/solver/test_2d_ophelie_natural_convection_validation/test_2d_ophelie_natural_convection_validation"
+export OPHELIE_BIN_VAL_ZHENG="\$OPHELIE_BUNDLE_ROOT/solver/test_2d_ophelie_zheng_fig12_cht/test_2d_ophelie_zheng_fig12_cht"
+export OPHELIE_BIN_VAL_ORDER_VISCOUS="\$OPHELIE_BUNDLE_ROOT/solver/test_2d_ophelie_verify_interior_viscous_spatial_order/test_2d_ophelie_verify_interior_viscous_spatial_order"
+export OPHELIE_BIN_VAL_ORDER_HEAT="\$OPHELIE_BUNDLE_ROOT/solver/test_2d_ophelie_verify_interior_heat_spatial_order/test_2d_ophelie_verify_interior_heat_spatial_order"
+export OPHELIE_BIN_VAL_FRENCH_STIR_RELAX="\$OPHELIE_BUNDLE_ROOT/solver/test_3d_ophelie_french_stirring_glass_relax/test_3d_ophelie_french_stirring_glass_relax"
+export OPHELIE_BIN_VAL_FRENCH_STIR="\$OPHELIE_BUNDLE_ROOT/solver/test_3d_ophelie_french_stirring_em/test_3d_ophelie_french_stirring_em"
+export OPHELIE_BIN_VAL_TEAM7="\$OPHELIE_BUNDLE_ROOT/solver/test_3d_aphi_ck_team7_native_geometry_bz_reference_probe/test_3d_aphi_ck_team7_native_geometry_bz_reference_probe"
 export OPHELIE_SOLVER="\$OPHELIE_BUNDLE_ROOT/bin/coldcrucible-solver"
 EOF
 
@@ -242,6 +352,11 @@ OPHELIE Linux 甲方预览包（$VER / git $SHA）
   - 甲方自然对流：周期 EM + 18 kW 目标吸收（ASSUMED）
   - 甲方搅拌：默认刚体桨 + 15 kW 目标体积热；可改选弹性（高级，短窗）
   - 默认模拟时长 10 s 为烟测；长跑请在界面加大「模拟时长」
+
+二-b、验证菜单（顶栏「算例」；默认 NVIDIA GPU）
+  - 二阶：粘性 / 导热 fit_slope ∈ [1.8, 2.2]
+  - DVD 方腔、方腔加热、圆柱趋肤、Zheng、TEAM7、FZG 小轮速度、冷坩埚搅拌 EM
+  - 全部算例默认 nvidia_sycl_gpu；勿改 sycl_cpu
 
 三、密码
   访问密码只存在「当前用户」本机配置（~/.config/OPHELIE/），不会打进本压缩包。

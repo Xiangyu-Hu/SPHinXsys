@@ -27,6 +27,7 @@
 #include "electromagnetic_ophelie_thermo_em_coupling.h"
 #include "electromagnetic_ophelie_french_skin_depth_diagnostic.h"
 #include "electromagnetic_ophelie_doc247_q_shape_correct.h"
+#include "electromagnetic_ophelie_spatial_sigma_field.h"
 #include "io_environment.h"
 #include "sphinxsys.h"
 
@@ -42,6 +43,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -305,6 +307,36 @@ struct LocalCli
     Real h_side = -1.0;         // <0 -> literature value from OphelieFrenchStirringPhysicsParams
     Real h_bottom = -1.0;
     Real h_free = -1.0;
+    /** Doc257 P2: <0 → physics defaults (300/0.8/300), not thesis 333/0.9/423. */
+    Real t_cool = -1.0;
+    Real t_ambient = -1.0;
+    Real t_rad_ambient = -1.0;
+    Real emissivity = -1.0;
+    /** After tagging + T0 loss print, exit (no EM). Static Robin snapshot. */
+    bool bc_snapshot_exit = false;
+    /**
+     * Doc257 P2b / Doc232: how bottom/free face T is taken for Robin.
+     * band = shell particle T (legacy); global_dt_dz / local_dt_dz = vertical face extrapolation.
+     * Side wall still uses particle T (no radial extrapolate in production kernel).
+     */
+    std::string boundary_face_t_mode = "band";
+    /** Doc257 P2c / Doc207: legacy-shell (default) or wall-temperature / series-gap. */
+    std::string thermal_wall_model = "legacy-shell";
+    /**
+     * Doc257 P3: ViscousForceCK templated on ParticleViscosity (pairwise OphelieDynamicViscosity).
+     * Default false keeps body Viscosity::ReferenceViscosity.
+     */
+    bool local_particle_viscosity = false;
+    /**
+     * Doc257 P3: refresh μ(T) onto particle field while locking cp/k at T0 and apply_q_const.
+     * Requires --local-particle-viscosity. Does not flip --temperature-dependent-properties.
+     */
+    bool mu_T_only = false;
+    /**
+     * Doc257 P3 / Doc180: clamp OphelieDynamicViscosity after evaluate. 0 = no clamp.
+     * Thesis calc upper bound is 1e5; lower values are DIAGNOSTIC stability only.
+     */
+    Real mu_cap = Real(0);
     bool balance_heat_loss = false;
     /** Doc 40 R03: scale SPH face weights to geometric A (default on for literature). */
     bool boundary_area_normalize = true;
@@ -314,6 +346,8 @@ struct LocalCli
     bool state_recording = true;
     Real state_record_interval = 10.0;
     bool enable_self_induction = true;
+    /** Doc251 A1: Picard/self-induction iteration cap (default matches OphelieParameters). */
+    size_t self_induction_max_iterations = 8;
     bool enable_boussinesq = true;
     bool q_conservative_remap = false;
     bool thermal_diffusion_explicit = false;
@@ -323,6 +357,16 @@ struct LocalCli
     bool f07_state_audit = false;
     /** Doc247: optional absolute T(r,z) IC (seed z_m from melt floor). Empty → uniform T0. */
     std::string init_T_rz_csv;
+    /**
+     * Doc256: EM conductivity source.
+     * - from_T (default): map init-T / coupling σ(T)
+     * - spatial-field: load frozen σ(r,z) CSV; must not be overwritten by σ(T) before first EM
+     */
+    std::string sigma_mode = "from_T";
+    std::string sigma_field_file;
+    /** Doc256/Doc253: dump/assert Biot turn centres after CLI resolve. */
+    std::string dump_coil_centers_csv;
+    std::string require_turn_centers;
     /**
      * Doc247 Phase5: after each EM→Q, blend particle Q toward STIR Fig.10 (or PLACEHOLDER) shape
      * and rescale ∫Q dV → target_glass_absorbed_power. Requires --init-Q-rz-csv=.
@@ -346,15 +390,28 @@ inline bool isLocalCliOption(const char *arg)
            std::strncmp(arg, "--q-grid-spacing=", 17) == 0 || std::strncmp(arg, "--t-min=", 8) == 0 ||
            std::strncmp(arg, "--t-max=", 8) == 0 || std::strncmp(arg, "--h-side=", 9) == 0 ||
            std::strncmp(arg, "--h-bottom=", 11) == 0 || std::strncmp(arg, "--h-free=", 9) == 0 ||
+           std::strncmp(arg, "--t-cool=", 9) == 0 || std::strncmp(arg, "--t-ambient=", 12) == 0 ||
+           std::strncmp(arg, "--t-rad-ambient=", 16) == 0 || std::strncmp(arg, "--emissivity=", 13) == 0 ||
+           std::strcmp(arg, "--bc-snapshot-exit") == 0 ||
+           std::strncmp(arg, "--boundary-face-t-mode=", 23) == 0 ||
+           std::strncmp(arg, "--thermal-wall-model=", 21) == 0 ||
+           std::strcmp(arg, "--local-particle-viscosity") == 0 ||
+           std::strcmp(arg, "--mu-T-only") == 0 ||
+           std::strncmp(arg, "--mu-cap=", 9) == 0 ||
            std::strcmp(arg, "--balance-heat-loss") == 0 || std::strcmp(arg, "--boundary-area-normalize") == 0 ||
            std::strcmp(arg, "--no-boundary-area-normalize") == 0 ||
            std::strncmp(arg, "--bc-retag-every=", 17) == 0 ||
            std::strncmp(arg, "--screen-every=", 15) == 0 || std::strncmp(arg, "--csv-every=", 12) == 0 ||
            std::strncmp(arg, "--state-record-interval=", 24) == 0 ||
            std::strcmp(arg, "--no-state-recording") == 0 || std::strcmp(arg, "--no-self-induction") == 0 ||
+           std::strncmp(arg, "--self-induction-max-iter=", 26) == 0 ||
            std::strcmp(arg, "--no-boussinesq") == 0 || std::strcmp(arg, "--q-conservative-remap") == 0 ||
            std::strcmp(arg, "--require-validation") == 0 || std::strcmp(arg, "--f07-state-audit") == 0 ||
            std::strncmp(arg, "--init-T-rz-csv=", 16) == 0 ||
+           std::strncmp(arg, "--sigma-mode=", 13) == 0 ||
+           std::strncmp(arg, "--sigma-field-file=", 19) == 0 ||
+           std::strncmp(arg, "--dump-coil-centers=", 20) == 0 ||
+           std::strncmp(arg, "--require-turn-centers=", 23) == 0 ||
            std::strcmp(arg, "--fig10-q-correct") == 0 ||
            std::strncmp(arg, "--fig10-q-correct-blend=", 24) == 0 ||
            std::strncmp(arg, "--fig10-q-correct-every=", 24) == 0 ||
@@ -415,6 +472,62 @@ inline void applyLocalCli(int ac, char *av[], LocalCli &cli)
         {
             cli.h_free = static_cast<Real>(std::atof(av[i] + 9));
         }
+        else if (std::strncmp(av[i], "--t-cool=", 9) == 0)
+        {
+            cli.t_cool = static_cast<Real>(std::atof(av[i] + 9));
+        }
+        else if (std::strncmp(av[i], "--t-ambient=", 12) == 0)
+        {
+            cli.t_ambient = static_cast<Real>(std::atof(av[i] + 12));
+        }
+        else if (std::strncmp(av[i], "--t-rad-ambient=", 16) == 0)
+        {
+            cli.t_rad_ambient = static_cast<Real>(std::atof(av[i] + 16));
+        }
+        else if (std::strncmp(av[i], "--emissivity=", 13) == 0)
+        {
+            cli.emissivity = static_cast<Real>(std::atof(av[i] + 13));
+        }
+        else if (std::strcmp(av[i], "--bc-snapshot-exit") == 0)
+        {
+            cli.bc_snapshot_exit = true;
+        }
+        else if (std::strncmp(av[i], "--boundary-face-t-mode=", 23) == 0)
+        {
+            cli.boundary_face_t_mode = std::string(av[i] + 23);
+            if (cli.boundary_face_t_mode != "band" && cli.boundary_face_t_mode != "global_dt_dz" &&
+                cli.boundary_face_t_mode != "local_dt_dz")
+            {
+                std::cerr << "[ophelie][doc257][error] --boundary-face-t-mode must be "
+                             "band|global_dt_dz|local_dt_dz, got '"
+                          << cli.boundary_face_t_mode << "'\n";
+                std::exit(2);
+            }
+        }
+        else if (std::strncmp(av[i], "--thermal-wall-model=", 21) == 0)
+        {
+            cli.thermal_wall_model = std::string(av[i] + 21);
+            if (cli.thermal_wall_model != "legacy-shell" && cli.thermal_wall_model != "wall-temperature" &&
+                cli.thermal_wall_model != "wall_temperature" && cli.thermal_wall_model != "series-gap")
+            {
+                std::cerr << "[ophelie][doc257][error] --thermal-wall-model must be "
+                             "legacy-shell|wall-temperature|series-gap, got '"
+                          << cli.thermal_wall_model << "'\n";
+                std::exit(2);
+            }
+        }
+        else if (std::strcmp(av[i], "--local-particle-viscosity") == 0)
+        {
+            cli.local_particle_viscosity = true;
+        }
+        else if (std::strcmp(av[i], "--mu-T-only") == 0)
+        {
+            cli.mu_T_only = true;
+        }
+        else if (std::strncmp(av[i], "--mu-cap=", 9) == 0)
+        {
+            cli.mu_cap = static_cast<Real>(std::atof(av[i] + 9));
+        }
         else if (std::strcmp(av[i], "--balance-heat-loss") == 0)
         {
             cli.balance_heat_loss = true;
@@ -470,6 +583,22 @@ inline void applyLocalCli(int ac, char *av[], LocalCli &cli)
         {
             cli.init_T_rz_csv = std::string(av[i] + 16);
         }
+        else if (std::strncmp(av[i], "--sigma-mode=", 13) == 0)
+        {
+            cli.sigma_mode = std::string(av[i] + 13);
+        }
+        else if (std::strncmp(av[i], "--sigma-field-file=", 19) == 0)
+        {
+            cli.sigma_field_file = std::string(av[i] + 19);
+        }
+        else if (std::strncmp(av[i], "--dump-coil-centers=", 20) == 0)
+        {
+            cli.dump_coil_centers_csv = std::string(av[i] + 20);
+        }
+        else if (std::strncmp(av[i], "--require-turn-centers=", 23) == 0)
+        {
+            cli.require_turn_centers = std::string(av[i] + 23);
+        }
         else if (std::strcmp(av[i], "--fig10-q-correct") == 0)
         {
             cli.fig10_q_correct = true;
@@ -491,6 +620,14 @@ inline void applyLocalCli(int ac, char *av[], LocalCli &cli)
         {
             cli.enable_self_induction = false;
             cli.literature.enable_aind = false;
+        }
+        else if (std::strncmp(av[i], "--self-induction-max-iter=", 26) == 0)
+        {
+            const int v = std::atoi(av[i] + 26);
+            if (v > 0)
+            {
+                cli.self_induction_max_iterations = static_cast<size_t>(v);
+            }
         }
         else if (tryApplyFrenchLiteratureCli(av[i], cli.literature, cli.thermal_diffusion_explicit))
         {
@@ -529,6 +666,11 @@ inline void applyLocalCli(int ac, char *av[], LocalCli &cli)
     }
     cli.q_conservative_remap = cli.q_conservative_remap || cli.literature.q_conservative_remap;
     cli.enable_boussinesq = cli.enable_boussinesq && cli.literature.enable_boussinesq;
+    if (cli.mu_T_only && !cli.local_particle_viscosity)
+    {
+        std::cerr << "[ophelie][doc257][P3] --mu-T-only requires --local-particle-viscosity\n";
+        std::exit(2);
+    }
 }
 
 /**
@@ -941,6 +1083,47 @@ int main(int ac, char *av[])
     const StdVec<std::string> filtered = filterFrenchStirringCommandLine(ac, av, stirring);
     OphelieFrenchReducedCaseParams &french = stirring.french;
 
+    {
+        StdVec<Real> resolved_zc;
+        frenchReducedResolveExcitationTurnCenters(french, resolved_zc);
+        std::cout << "[ophelie][doc256][actual_turn_centers] N=" << resolved_zc.size()
+                  << " R_centerline=" << french.coil.loop_radius << " source="
+                  << (french.coil.explicit_turn_center_z_m.empty() ? "endpoint_from_zmin_zmax"
+                                                                   : "explicit_turn_centers")
+                  << " z=";
+        for (size_t k = 0; k < resolved_zc.size(); ++k)
+            std::cout << (k ? "," : "") << resolved_zc[k];
+        std::cout << std::endl;
+        if (!local_cli.require_turn_centers.empty())
+        {
+            StdVec<Real> expected;
+            std::string parse_error;
+            if (!frenchReducedParseCommaSeparatedReals(local_cli.require_turn_centers.c_str(), expected,
+                                                      parse_error))
+            {
+                std::cerr << "[ophelie][doc256] FATAL bad --require-turn-centers: " << parse_error << std::endl;
+                return 2;
+            }
+            std::string assert_error;
+            if (!frenchReducedAssertTurnCenters(french, expected, Real(1.0e-6), assert_error))
+            {
+                std::cerr << "[ophelie][doc256] FATAL turn-center assert failed: " << assert_error << std::endl;
+                return 2;
+            }
+            std::cout << "[ophelie][doc256] turn-center assert OK tol=1e-6 m" << std::endl;
+        }
+        if (!local_cli.dump_coil_centers_csv.empty())
+        {
+            std::string dump_error;
+            if (!frenchReducedDumpActualCoilCentersCsv(french, local_cli.dump_coil_centers_csv, dump_error))
+            {
+                std::cerr << "[ophelie][doc256] FATAL dump coil centers: " << dump_error << std::endl;
+                return 2;
+            }
+            std::cout << "[ophelie][doc256] wrote " << local_cli.dump_coil_centers_csv << std::endl;
+        }
+    }
+
     if (local_cli.fig10_q_correct)
     {
         if (local_cli.literature.zero_q)
@@ -974,10 +1157,16 @@ int main(int ac, char *av[])
         finalizeOphelieCurrentFormConfiguration(params, em_cli);
     }
     params.enable_self_induction_ = local_cli.enable_self_induction;
+    params.self_induction_max_iterations_ = local_cli.self_induction_max_iterations;
     params.enable_power_scaling_ = false;
     if (params.self_induction_phi_eq_res_tolerance_ > Real(1.0e-3))
     {
         params.self_induction_phi_eq_res_tolerance_ = Real(2.0e-4);
+    }
+    if (params.enable_self_induction_)
+    {
+        std::cout << "[ophelie][doc251][aind] enable=1 max_iter=" << params.self_induction_max_iterations_
+                  << " phi_eq_tol=" << params.self_induction_phi_eq_res_tolerance_ << "\n";
     }
     syncFrenchReducedToParameters(french, params);
     applyOphelieCoilCurrentScale(french, params);
@@ -1134,6 +1323,107 @@ int main(int ac, char *av[])
                                                                                   params.sigma_glass_);
         assign_sigma.exec();
 
+        // Doc250 §4.3: temperature (and σ) must be applied before the first EM solve.
+        Doc224RzTemperatureGrid init_T_before_em;
+        if (!local_cli.init_T_rz_csv.empty())
+        {
+            std::string terr;
+            if (!hostLoadDoc224RzTemperatureGrid(local_cli.init_T_rz_csv, init_T_before_em, terr))
+            {
+                std::cerr << "[ophelie][stirring-em] " << terr << " path=" << local_cli.init_T_rz_csv << std::endl;
+                return 1;
+            }
+            BaseParticles &em_for_T = glass_em->getBaseParticles();
+            syncVariableToHost<Vecd>(em_for_T, "Position");
+            syncVariableToHost<Real>(em_for_T, "VolumetricMeasure");
+            const Vecd *pos_em_T = em_for_T.getVariableDataByName<Vecd>("Position");
+            const Real *vol_em_T = em_for_T.getVariableDataByName<Real>("VolumetricMeasure");
+            const size_t n_em_T = em_for_T.TotalRealParticles();
+            StdVec<Real> T_on_em(n_em_T);
+            const double z_floor =
+                static_cast<double>(french.glass_center[2] - french.glass_half_height);
+            double Tmin = 1.0e300, Tmax = -1.0e300, Tsum = 0.0;
+            for (size_t i = 0; i < n_em_T; ++i)
+            {
+                const double dx = static_cast<double>(pos_em_T[i][0] - french.glass_center[0]);
+                const double dy = static_cast<double>(pos_em_T[i][1] - french.glass_center[1]);
+                const double r = std::sqrt(dx * dx + dy * dy);
+                const double z = static_cast<double>(pos_em_T[i][2]) - z_floor;
+                const double Ti = init_T_before_em.sample(r, z);
+                T_on_em[i] = static_cast<Real>(Ti);
+                Tmin = std::min(Tmin, Ti);
+                Tmax = std::max(Tmax, Ti);
+                Tsum += Ti;
+            }
+            std::cout << "[ophelie][doc250][init-T-before-EM] path=" << local_cli.init_T_rz_csv
+                      << " n_em=" << n_em_T << " T_particle=[" << Tmin << "," << Tmax
+                      << "] T_mean=" << (n_em_T > 0 ? Tsum / static_cast<double>(n_em_T) : 0.0)
+                      << " sigma_mode=" << frenchSigmaModeName(local_cli.literature) << "\n";
+            if (local_cli.sigma_mode != "spatial-field")
+            {
+                StdVec<Real> sigma_on_em;
+                std::string sigma_error;
+                // Doc251: first EM uses full σ(T) from init field — do not blend with a prior constant field.
+                const Real ur_save = local_cli.literature.sigma_under_relaxation;
+                local_cli.literature.sigma_under_relaxation = Real(1);
+                coupling_state.sigma_em.clear();
+                if (!mapFluidTemperatureToUnderRelaxedEmSigma(local_cli.literature, cyl_frame, pos_em_T, vol_em_T,
+                                                              T_on_em.data(), n_em_T, pos_em_T, vol_em_T, n_em_T,
+                                                              coupling_state, sigma_on_em, sigma_error))
+                {
+                    std::cerr << "[ophelie][doc250][init-T-before-EM] sigma map abort: " << sigma_error << std::endl;
+                    return 1;
+                }
+                local_cli.literature.sigma_under_relaxation = ur_save;
+                hostAssignSigmaField(em_for_T, glass_em_names.sigma, sigma_on_em);
+                std::cout << "[ophelie][doc250][init-T-before-EM] sigma=[" << coupling_state.last_sigma_min << ","
+                          << coupling_state.last_sigma_max << "] mean=" << coupling_state.last_sigma_mean
+                          << " (full sigma before first EM; under_relax restored=" << ur_save << ")\n";
+            }
+            else
+            {
+                std::cout << "[ophelie][doc256] init-T loaded for display/audit only; EM sigma from spatial-field\n";
+            }
+        }
+        else
+        {
+            std::cout << "[ophelie][doc250][init-T-before-EM] no --init-T-rz-csv; first EM uses "
+                         "AssignOphelieGlassSigmaCK sigma="
+                      << params.sigma_glass_ << "\n";
+        }
+
+        if (local_cli.sigma_mode == "spatial-field")
+        {
+            if (local_cli.sigma_field_file.empty())
+            {
+                std::cerr << "[ophelie][doc256][error] --sigma-mode=spatial-field requires --sigma-field-file=\n";
+                return 2;
+            }
+            if (local_cli.fig10_q_correct)
+            {
+                std::cerr << "[ophelie][doc256][error] refuse --fig10-q-correct with frozen spatial sigma\n";
+                return 2;
+            }
+            const OphelieSpatialSigmaLoadReport sigma_load =
+                loadAndAssignOphelieSpatialSigmaField(glass_em->getBaseParticles(), glass_em_names,
+                                                     local_cli.sigma_field_file);
+            if (!sigma_load.ok)
+            {
+                std::cerr << "[ophelie][doc256] frozen spatial sigma load failed: " << sigma_load.error << std::endl;
+                return 2;
+            }
+            std::cout << "[ophelie][doc256] frozen spatial sigma ACTIVE mode=" << sigma_load.match_mode
+                      << " path=" << local_cli.sigma_field_file << " sigma=[" << sigma_load.sigma_min << ","
+                      << sigma_load.sigma_max << "] mean_vol=" << sigma_load.sigma_mean_vol
+                      << " (sigma(T) override disabled for first EM)" << std::endl;
+        }
+        else if (local_cli.sigma_mode != "from_T")
+        {
+            std::cerr << "[ophelie][doc256][error] --sigma-mode must be from_T|spatial-field, got "
+                      << local_cli.sigma_mode << "\n";
+            return 2;
+        }
+
         OphelieFrenchEmJouleHeatOneWayResult probe;
         runFrenchReducedEmOrSelfInductionForThermalHandoff<MainExecutionPolicy>(
             *glass_em, *glass_em_inner, glass_em_names, params, french, probe);
@@ -1159,6 +1449,70 @@ int main(int ac, char *av[])
         const Vecd *pos = particles.getVariableDataByName<Vecd>("Position");
         const Real *vol = particles.getVariableDataByName<Real>("VolumetricMeasure");
         const size_t n_em = particles.TotalRealParticles();
+        // Doc250: glass Qmax after final EM (+ optional Fig10 blend) and 60 kW amplitude path.
+        {
+            Real q_max = Real(0);
+            size_t i_max = 0;
+            Real p_chk = Real(0);
+            for (size_t i = 0; i < n_em; ++i)
+            {
+                p_chk += q[i] * vol[i];
+                if (q[i] > q_max)
+                {
+                    q_max = q[i];
+                    i_max = i;
+                }
+            }
+            const Real dx = pos[i_max][0] - french.glass_center[0];
+            const Real dy = pos[i_max][1] - french.glass_center[1];
+            const Real r = std::sqrt(dx * dx + dy * dy);
+            const Real z_bot = french.glass_center[2] - french.glass_half_height;
+            const Real H = Real(2) * french.glass_half_height;
+            const Real err_ref =
+                std::abs(q_max - Real(6.64e6)) / Real(6.64e6);
+            std::cout << "[ophelie][doc250][Qmax] stage=em_particles"
+                      << " fig10_correct=" << (local_cli.fig10_q_correct ? 1 : 0)
+                      << " P_W=" << p_chk << " Qmax_Wm3=" << q_max
+                      << " C_Q=" << (p_chk > TinyReal ? q_max / p_chk : Real(0))
+                      << " r_m=" << r << " z_m=" << pos[i_max][2]
+                      << " r_over_R=" << (r / (french.glass_radius + TinyReal))
+                      << " z_over_H=" << ((pos[i_max][2] - z_bot) / (H + TinyReal))
+                      << " err_vs_6.64e6=" << err_ref << "\n";
+            // Doc250: also report azimuthally deposited Qmax (author axisymmetric EM口径对照).
+            AxisymmetricRZGrid q_rz_doc250;
+            q_rz_doc250.frame = cyl_frame;
+            q_rz_doc250.n_r = 64;
+            q_rz_doc250.n_z = 48;
+            azimuthalDeposit(q_rz_doc250, pos, q, vol, n_em);
+            Real q_axi_max = Real(0);
+            size_t ir_max = 0, iz_max = 0;
+            for (size_t iz = 0; iz < q_rz_doc250.n_z; ++iz)
+            {
+                for (size_t ir = 0; ir < q_rz_doc250.n_r; ++ir)
+                {
+                    const size_t id = q_rz_doc250.index(ir, iz);
+                    if (!q_rz_doc250.valid[id])
+                        continue;
+                    if (q_rz_doc250.value[id] > q_axi_max)
+                    {
+                        q_axi_max = q_rz_doc250.value[id];
+                        ir_max = ir;
+                        iz_max = iz;
+                    }
+                }
+            }
+            const Real r_axi = (Real(ir_max) + Real(0.5)) * q_rz_doc250.dr();
+            const Real z_axi = q_rz_doc250.frame.z_min + (Real(iz_max) + Real(0.5)) * q_rz_doc250.dz();
+            const Real err_axi = std::abs(q_axi_max - Real(6.64e6)) / Real(6.64e6);
+            std::cout << "[ophelie][doc250][Qmax] stage=em_axi_rz"
+                      << " fig10_correct=" << (local_cli.fig10_q_correct ? 1 : 0)
+                      << " P_W=" << p_chk << " Qmax_Wm3=" << q_axi_max
+                      << " C_Q=" << (p_chk > TinyReal ? q_axi_max / p_chk : Real(0))
+                      << " r_m=" << r_axi << " z_m=" << z_axi
+                      << " r_over_R=" << (r_axi / (french.glass_radius + TinyReal))
+                      << " z_over_H=" << ((z_axi - z_bot) / (H + TinyReal))
+                      << " err_vs_6.64e6=" << err_axi << "\n";
+        }
 
         StdVec<Vecd> em_pos(pos, pos + n_em);
         StdVec<Real> em_q(q, q + n_em);
@@ -1280,9 +1634,15 @@ int main(int ac, char *av[])
     FluidBody glass(sph_system, makeShared<OphelieFrenchStirringGlassFluidShape>("GlassBody", stirring));
     glass.defineAdaptation<SPHAdaptation>(1.15, 1.0);
     glass.defineMatterMaterial<WeaklyCompressibleFluid>(rho0, local_cli.c0);
-    glass.addMaterialProperty<Viscosity>(mu);
+    const bool use_particle_mu = local_cli.local_particle_viscosity;
+    if (use_particle_mu)
+        glass.addMaterialProperty<ParticleViscosity>(mu);
+    else
+        glass.addMaterialProperty<Viscosity>(mu);
     glass.generateParticles<BaseParticles, Reload>(glass.Name());
     Viscosity &glass_viscosity = glass.getMaterialProperty<Viscosity>();
+    ParticleViscosity *glass_particle_viscosity =
+        use_particle_mu ? &glass.getMaterialProperty<ParticleViscosity>() : nullptr;
 
     // Report the reload contents before anything consumes them. A truncated relax (or one run
     // without --bodies=all) otherwise surfaces much later as a NaN Simbody inertia matrix, because
@@ -1313,6 +1673,12 @@ int main(int ac, char *av[])
     registerOphelieJouleHeatTemperatureField(glass_particles, t0);
     registerOphelieThermalDiffusionAuxFields(glass_particles, k_th);
     registerOphelieFrenchThermalRheologyFields(glass_particles, mu, cp, k_th);
+    if (glass_particle_viscosity != nullptr)
+    {
+        glass_particle_viscosity->bindParticleViscosityField(glass_particles, kOphelieDynamicViscosityField);
+        std::cout << "[ophelie][doc257][P3] ParticleViscosity bound to " << kOphelieDynamicViscosityField
+                  << "\n";
+    }
     glass_particles.registerStateVariable<Real>(rh200::kJouleHeatField, Real(0));
     (void)glass_particles.getVariableByName<Real>(rh200::kJouleHeatField)->DelegatedData(MainExecutionPolicy{});
 
@@ -1327,7 +1693,7 @@ int main(int ac, char *av[])
         }
         hostApplyInitTRzFromFloor(glass_particles, french.glass_center, french.glass_half_height, t0, init_grid);
         std::cout << "[ophelie][stirring-em] loaded init-T-rz-csv=" << local_cli.init_T_rz_csv
-                  << " (ASSUMED axisymmetric Fig8a fold; first EM may still be at T0 until periodic refresh)\n";
+                  << " (fluid IC; EM already used same seed before first solve when present)\n";
     }
 
     OphelieThermalDiffusionOneWayOptions thermal_bc;
@@ -1339,10 +1705,22 @@ int main(int ac, char *av[])
     thermal_bc.h_side = local_cli.h_side > Real(0) ? local_cli.h_side : physics.h_side;
     thermal_bc.h_bottom = local_cli.h_bottom > Real(0) ? local_cli.h_bottom : physics.h_bottom;
     thermal_bc.h_free = local_cli.h_free > Real(0) ? local_cli.h_free : physics.h_free;
-    thermal_bc.emissivity = physics.emissivity;
-    thermal_bc.t_cool = physics.t_cool;
-    thermal_bc.t_ambient = physics.t_ambient;
-    thermal_bc.t_rad_ambient = physics.t_rad_ambient;
+    thermal_bc.emissivity = local_cli.emissivity > Real(0) ? local_cli.emissivity : physics.emissivity;
+    thermal_bc.t_cool = local_cli.t_cool > Real(0) ? local_cli.t_cool : physics.t_cool;
+    thermal_bc.t_ambient = local_cli.t_ambient > Real(0) ? local_cli.t_ambient : physics.t_ambient;
+    thermal_bc.t_rad_ambient =
+        local_cli.t_rad_ambient > Real(0) ? local_cli.t_rad_ambient : physics.t_rad_ambient;
+    thermal_bc.thermal_wall_model = local_cli.thermal_wall_model;
+    const bool use_wall_temperature_bc = ophelieThermalWallModelIsWallTemperature(thermal_bc);
+    std::cout << "[ophelie][doc257][P2] effective_thermal_BC"
+              << " h_side=" << thermal_bc.h_side << " h_bottom=" << thermal_bc.h_bottom
+              << " h_free=" << thermal_bc.h_free << " emissivity=" << thermal_bc.emissivity
+              << " t_cool=" << thermal_bc.t_cool << " t_ambient=" << thermal_bc.t_ambient
+              << " t_rad_ambient=" << thermal_bc.t_rad_ambient
+              << " impeller_thermal_bc=not_implemented"
+              << " boundary_face_t_mode=" << local_cli.boundary_face_t_mode
+              << " thermal_wall_model=" << thermal_bc.thermal_wall_model
+              << " thesis_targets={h:300/300/20,eps:0.9,t_cool:333,t_amb:303,t_rad:423}\n";
 
     {
         std::string skull_msg;
@@ -1427,16 +1805,51 @@ int main(int ac, char *av[])
     refreshMeltExtentFromParticles(glass_particles, french_thermal, melt_floor_z);
     const size_t n_bc_particles =
         setupOphelieThermalFrenchNaturalBoundaryFaces(glass_particles, thermal_bc, french_thermal);
+    hostFillFrenchCylinderWallGaps(glass_particles, french_thermal);
+
+    const Real z_bot_face = french_thermal.glass_center[2] - french_thermal.glass_half_height;
+    const Real z_top_face = french_thermal.glass_center[2] + french_thermal.glass_half_height;
+    const Real face_local_band = std::max(thermal_bc.boundary_shell_thickness, Real(2) * french.dp);
+    Real face_dTdz_bottom_live = Real(0);
+    Real face_dTdz_top_live = Real(0);
+    const bool face_t_extrapolate = (local_cli.boundary_face_t_mode != "band");
+    const bool face_t_local = (local_cli.boundary_face_t_mode == "local_dt_dz");
+    Real *face_dTdz_bot_ptr = face_t_extrapolate ? &face_dTdz_bottom_live : nullptr;
+    Real *face_dTdz_top_ptr = face_t_extrapolate ? &face_dTdz_top_live : nullptr;
+    auto refreshFaceTemperatureSlopes = [&]() {
+        if (!face_t_extrapolate)
+            return;
+        if (face_t_local)
+        {
+            const OphelieLocalFaceDTdz loc = hostFitLocalFaceBandDTdz(
+                glass_particles, z_bot_face, z_top_face, face_local_band, kOphelieTemperatureField);
+            face_dTdz_bottom_live = loc.bottom_ok ? loc.dTdz_bottom : Real(0);
+            face_dTdz_top_live = loc.top_ok ? loc.dTdz_top : Real(0);
+        }
+        else
+        {
+            const Real g = hostFitMassWeightedTemperatureDTdz(glass_particles, kOphelieTemperatureField);
+            face_dTdz_bottom_live = g;
+            face_dTdz_top_live = g;
+        }
+    };
+    refreshFaceTemperatureSlopes();
+    std::cout << "[ophelie][doc257][P2b] boundary_face_t_mode=" << local_cli.boundary_face_t_mode
+              << " extrapolate=" << (face_t_extrapolate ? 1 : 0) << " z_bot=" << z_bot_face << " z_top=" << z_top_face
+              << " dTdz_bot=" << face_dTdz_bottom_live << " dTdz_top=" << face_dTdz_top_live
+              << " note=side_still_uses_particle_T\n";
 
     // Legacy engineering knob only. Preferred French path is --skull-resistance (Level-1 series model).
     Real bc_scale = 1.0;
     {
         Real side_w = 0, bottom_w = 0, free_conv_w = 0, free_rad_w = 0, total_loss_w = 0;
-        hostOphelieThermalFrenchNaturalHeatLossPowers(glass_particles, thermal_bc, thermal_bc.boundary_shell_thickness,
-                                                      side_w, bottom_w, free_conv_w, free_rad_w, total_loss_w);
+        hostOphelieThermalFrenchNaturalHeatLossPowers(
+            glass_particles, thermal_bc, thermal_bc.boundary_shell_thickness, side_w, bottom_w, free_conv_w, free_rad_w,
+            total_loss_w, z_bot_face, z_top_face, face_dTdz_bottom_live, face_t_extrapolate, face_dTdz_top_live);
         std::cout << "[ophelie][stirring-em] thermal BC at T0: side=" << side_w << " W bottom=" << bottom_w
                   << " W free_conv=" << free_conv_w << " W free_rad=" << free_rad_w << " W total=" << total_loss_w
-                  << " W vs P_joule=" << target_power << " W" << std::endl;
+                  << " W vs P_joule=" << target_power << " W face_t_mode=" << local_cli.boundary_face_t_mode
+                  << std::endl;
         {
             // P0-06: compare discrete shell areas to CAD and to melt-extent geometry (post-settling).
             const OphelieFrenchBoundaryAreaAudit audit_cad =
@@ -1471,6 +1884,46 @@ int main(int ac, char *av[])
             std::cout << "[ophelie][stirring-em] WARNING legacy --balance-heat-loss scale=" << bc_scale
                       << ": h_side=" << thermal_bc.h_side << " h_bottom=" << thermal_bc.h_bottom
                       << " h_free=" << thermal_bc.h_free << " emissivity=" << thermal_bc.emissivity << std::endl;
+        }
+        if (local_cli.bc_snapshot_exit)
+        {
+            auto dump_mode = [&](const char *tag, bool extrapolate, Real d_bot, Real d_top) {
+                Real s = 0, b = 0, fc = 0, fr = 0, tot = 0;
+                hostOphelieThermalFrenchNaturalHeatLossPowers(glass_particles, thermal_bc,
+                                                              thermal_bc.boundary_shell_thickness, s, b, fc, fr, tot,
+                                                              z_bot_face, z_top_face, d_bot, extrapolate, d_top);
+                std::cout << "[ophelie][doc257][P2b][compare] mode=" << tag << " side=" << s << " bottom=" << b
+                          << " free_conv=" << fc << " free_rad=" << fr << " total=" << tot << " dTdz_bot=" << d_bot
+                          << " dTdz_top=" << d_top << "\n";
+            };
+            const Real g_all = hostFitMassWeightedTemperatureDTdz(glass_particles, kOphelieTemperatureField);
+            const OphelieLocalFaceDTdz loc = hostFitLocalFaceBandDTdz(
+                glass_particles, z_bot_face, z_top_face, face_local_band, kOphelieTemperatureField);
+            dump_mode("band", false, Real(0), Real(0));
+            dump_mode("global_dt_dz", true, g_all, g_all);
+            dump_mode("local_dt_dz", true, loc.bottom_ok ? loc.dTdz_bottom : Real(0),
+                      loc.top_ok ? loc.dTdz_top : Real(0));
+            Real s_wt = 0, b_wt = 0, fc_wt = 0, fr_wt = 0, tot_wt = 0;
+            hostOphelieThermalWallTemperatureHeatLossPowers(glass_particles, thermal_bc,
+                                                            thermal_bc.boundary_shell_thickness, s_wt, b_wt, fc_wt,
+                                                            fr_wt, tot_wt);
+            std::cout << "[ophelie][doc257][P2c][compare] mode=series_gap_wall_T side=" << s_wt << " bottom=" << b_wt
+                      << " free_conv=" << fc_wt << " free_rad=" << fr_wt << " total=" << tot_wt << "\n";
+            Real P_leg_side = 0, P_ser_side = 0, Tw_m = 0, Ti_m = 0;
+            size_t n_side_aud = 0;
+            hostAuditFrenchSideSeriesGapPowers(glass_particles, thermal_bc, french_thermal,
+                                               thermal_bc.boundary_shell_thickness, k_th, P_leg_side, P_ser_side, Tw_m,
+                                               Ti_m, n_side_aud);
+            std::cout << "[ophelie][doc257][P2c][side] n=" << n_side_aud << " Ti_mean=" << Ti_m << " Tw_mean=" << Tw_m
+                      << " P_legacy=" << P_leg_side << " P_series=" << P_ser_side
+                      << " ratio=" << (P_leg_side > TinyReal ? P_ser_side / P_leg_side : Real(0)) << "\n";
+            std::cout << "[ophelie][doc257][P2] bc_snapshot_exit=1 n_bc_particles=" << n_bc_particles
+                      << " side_W=" << side_w << " bottom_W=" << bottom_w << " free_conv_W=" << free_conv_w
+                      << " free_rad_W=" << free_rad_w << " total_W=" << total_loss_w
+                      << " active_face_t_mode=" << local_cli.boundary_face_t_mode
+                      << " thermal_wall_model=" << thermal_bc.thermal_wall_model
+                      << " (static Robin snapshot)\n";
+            return 0;
         }
     }
 
@@ -1517,17 +1970,48 @@ int main(int ac, char *av[])
             .addPostContactInteraction(glass_solid_contact)
             .addPostStateDynamics<fluid_dynamics::DensityRegularization, FreeSurface>(glass);
 
-    auto &fluid_viscous_force =
-        main_methods.addInteractionDynamicsWithUpdate<fluid_dynamics::ViscousForceCK, Viscosity, NoKernelCorrectionCK>(
-            glass_inner);
-    auto &fluid_viscous_force_from_wall =
-        main_methods.addInteractionDynamics<fluid_dynamics::ViscousForceCK, Wall, Viscosity, NoKernelCorrectionCK>(
-            glass_solid_contact);
-    fluid_viscous_force.addPostContactInteraction(fluid_viscous_force_from_wall);
-    auto &viscous_force_from_fluid_on_rotor =
-        main_methods.addInteractionDynamicsWithUpdate<
-            FSI::ViscousForceFromFluid, std::remove_reference_t<decltype(fluid_viscous_force_from_wall)>>(
+    // Doc257 P3: optional ParticleViscosity pairwise path (doc226 pattern); default body Viscosity.
+    using ViscousForceLocalInnerCK =
+        fluid_dynamics::ViscousForceCK<Inner<WithUpdate, ParticleViscosity, NoKernelCorrectionCK>>;
+    using ViscousForceLocalWallCK =
+        fluid_dynamics::ViscousForceCK<Contact<Wall, ParticleViscosity, NoKernelCorrectionCK>>;
+    using ViscousForceFromFluidLocalCK =
+        FSI::ViscousForceFromFluid<Contact<WithUpdate, ViscousForceLocalWallCK>>;
+    UniquePtr<InteractionDynamicsCK<MainExecutionPolicy, ViscousForceLocalInnerCK>> fluid_viscous_force_local;
+    UniquePtr<InteractionDynamicsCK<MainExecutionPolicy, ViscousForceLocalWallCK>> fluid_viscous_force_wall_local;
+    UniquePtr<InteractionDynamicsCK<MainExecutionPolicy, ViscousForceFromFluidLocalCK>>
+        viscous_force_from_fluid_on_rotor_local;
+    std::function<void()> exec_fluid_viscous_force;
+    std::function<void()> exec_viscous_force_from_fluid_on_rotor;
+    if (use_particle_mu)
+    {
+        fluid_viscous_force_local =
+            makeUnique<InteractionDynamicsCK<MainExecutionPolicy, ViscousForceLocalInnerCK>>(glass_inner);
+        fluid_viscous_force_wall_local =
+            makeUnique<InteractionDynamicsCK<MainExecutionPolicy, ViscousForceLocalWallCK>>(glass_solid_contact);
+        fluid_viscous_force_local->addPostContactInteraction(*fluid_viscous_force_wall_local);
+        viscous_force_from_fluid_on_rotor_local =
+            makeUnique<InteractionDynamicsCK<MainExecutionPolicy, ViscousForceFromFluidLocalCK>>(rotor_fluid_contact);
+        exec_fluid_viscous_force = [&]() { fluid_viscous_force_local->exec(); };
+        exec_viscous_force_from_fluid_on_rotor = [&]() { viscous_force_from_fluid_on_rotor_local->exec(); };
+        std::cout << "[ophelie][doc257][P3] ViscousForceCK+FSI templated on ParticleViscosity "
+                     "(pairwise OphelieDynamicViscosity)\n";
+    }
+    else
+    {
+        auto *fluid_viscous_force = &main_methods.addInteractionDynamicsWithUpdate<
+            fluid_dynamics::ViscousForceCK, Viscosity, NoKernelCorrectionCK>(glass_inner);
+        auto *fluid_viscous_force_from_wall = &main_methods.addInteractionDynamics<
+            fluid_dynamics::ViscousForceCK, Wall, Viscosity, NoKernelCorrectionCK>(glass_solid_contact);
+        fluid_viscous_force->addPostContactInteraction(*fluid_viscous_force_from_wall);
+        auto *viscous_force_from_fluid_on_rotor = &main_methods.addInteractionDynamicsWithUpdate<
+            FSI::ViscousForceFromFluid, std::remove_reference_t<decltype(*fluid_viscous_force_from_wall)>>(
             rotor_fluid_contact);
+        exec_fluid_viscous_force = [fluid_viscous_force]() { fluid_viscous_force->exec(); };
+        exec_viscous_force_from_fluid_on_rotor = [viscous_force_from_fluid_on_rotor]() {
+            viscous_force_from_fluid_on_rotor->exec();
+        };
+    }
     auto &pressure_force_from_fluid_on_rotor =
         main_methods.addInteractionDynamicsWithUpdate<
             FSI::PressureForceFromFluid, std::remove_reference_t<decltype(acoustic_step_2nd_half_wall)>>(
@@ -1551,12 +2035,33 @@ int main(int ac, char *av[])
     auto &out_of_grid_probe = main_methods.addReduceDynamics<rh200::OutOfGridJouleSampleReduceCK>(glass, q_grid_device);
     StateDynamics<MainExecutionPolicy, ApplyGridJouleHeatToTemperatureCK> apply_q_const(glass, rho0, cp, t0);
     StateDynamics<MainExecutionPolicy, ApplyJouleHeatWithParticleCpCK> apply_q_variable(glass, rho0, t0);
-    StateDynamics<MainExecutionPolicy, ApplyOphelieThermalFrenchNaturalBcCK> apply_natural_bc(
-        glass, kOphelieThermalDeltaTField, kOphelieTemperatureField, t0, rho0, cp, thermal_bc.boundary_shell_thickness,
-        thermal_bc);
-    // Doc 45 F02: operator-consistent boundary power (device reduce), not screen-cadence p_loss_live.
-    ReduceDynamicsCK<MainExecutionPolicy, OphelieFrenchBoundaryLossPowerReduceCK> boundary_loss_power(
-        glass, t0, thermal_bc.boundary_shell_thickness, thermal_bc);
+    UniquePtr<StateDynamics<MainExecutionPolicy, ApplyOphelieThermalFrenchNaturalBcCK>> apply_natural_bc;
+    UniquePtr<StateDynamics<MainExecutionPolicy, ApplyOphelieThermalWallTemperatureBcCK>> apply_wall_bc;
+    UniquePtr<ReduceDynamicsCK<MainExecutionPolicy, OphelieFrenchBoundaryLossPowerReduceCK>> boundary_loss_power;
+    UniquePtr<ReduceDynamicsCK<MainExecutionPolicy, OphelieWallTemperatureBoundaryLossPowerReduceCK>>
+        boundary_loss_power_wall;
+    if (use_wall_temperature_bc)
+    {
+        apply_wall_bc = makeUnique<StateDynamics<MainExecutionPolicy, ApplyOphelieThermalWallTemperatureBcCK>>(
+            glass, kOphelieThermalDeltaTField, kOphelieTemperatureField, t0, rho0, cp,
+            thermal_bc.boundary_shell_thickness, thermal_bc);
+        boundary_loss_power_wall =
+            makeUnique<ReduceDynamicsCK<MainExecutionPolicy, OphelieWallTemperatureBoundaryLossPowerReduceCK>>(
+                glass, t0, thermal_bc.boundary_shell_thickness, thermal_bc);
+        std::cout << "[ophelie][doc257][P2c] production_BC=ApplyOphelieThermalWallTemperatureBcCK (series-gap)\n";
+    }
+    else
+    {
+        apply_natural_bc = makeUnique<StateDynamics<MainExecutionPolicy, ApplyOphelieThermalFrenchNaturalBcCK>>(
+            glass, kOphelieThermalDeltaTField, kOphelieTemperatureField, t0, rho0, cp,
+            thermal_bc.boundary_shell_thickness, thermal_bc, z_bot_face, z_top_face, face_dTdz_bot_ptr,
+            face_dTdz_top_ptr);
+        boundary_loss_power =
+            makeUnique<ReduceDynamicsCK<MainExecutionPolicy, OphelieFrenchBoundaryLossPowerReduceCK>>(
+                glass, t0, thermal_bc.boundary_shell_thickness, thermal_bc, z_bot_face, z_top_face, face_dTdz_bot_ptr,
+                face_dTdz_top_ptr);
+        std::cout << "[ophelie][doc257][P2c] production_BC=ApplyOphelieThermalFrenchNaturalBcCK (legacy-shell)\n";
+    }
     StateDynamics<MainExecutionPolicy, ClampTemperatureCK> clamp_temperature(glass, local_cli.t_min, local_cli.t_max,
                                                                              t0);
     UniquePtr<InteractionDynamicsCK<MainExecutionPolicy, OpheliePairwiseLaplaceCK<Inner<>>>> laplace_temperature;
@@ -1707,21 +2212,131 @@ int main(int ac, char *av[])
     bool diverged = false;
     Real acoustic_dt = 0.0;
     OphelieThermalRheologyStats rheology_stats;
-    const Real mu_init = hostUpdateFrenchThermalRheologyFromTemperature(
-        glass_particles, laws, local_cli.literature.constant_thermal_rheology, t0, rheology_stats);
-    glass_viscosity.setReferenceViscosity(mu_init);
-    invalidateViscosityDependentCkKernels(glass_inner, glass_solid_contact, &rotor_fluid_contact);
-    if (!local_cli.literature.constant_thermal_rheology)
-    {
-        std::cout << "[ophelie][stirring-em] viscosity_mode=mean_mu_T_volume_average mu_ref=" << mu_init
-                  << " (particle OphelieDynamicViscosity written; hydro force uses body mean μ after CK invalidate)"
-                  << std::endl;
-    }
-    Real prev_energy = local_cli.literature.constant_thermal_rheology
-                           ? hostThermalEnergy(glass_particles, rho0, cp, t0)
-                           : hostThermalEnthalpyEnergy(glass_particles, rho0, laws.cp, t0);
+    const bool refresh_mu_from_T =
+        local_cli.mu_T_only || !local_cli.literature.constant_thermal_rheology;
+    auto sync_mu_from_temperature = [&](const char *tag, bool log_line) -> Real {
+        const Real mu_now = hostUpdateFrenchThermalRheologyFromTemperature(
+            glass_particles, laws, /*constant_properties=*/!refresh_mu_from_T, t0, rheology_stats);
+        if (local_cli.mu_T_only)
+        {
+            // Isolate viscosity: restore cp/k particle fields to T0 constants (Doc257 / Doc226).
+            syncVariableToHost<Real>(glass_particles, kOphelieHeatCapacityField);
+            syncVariableToHost<Real>(glass_particles, "OphelieThermalConductivity");
+            Real *cp_f = glass_particles.getVariableDataByName<Real>(kOphelieHeatCapacityField);
+            Real *k_f = glass_particles.getVariableDataByName<Real>("OphelieThermalConductivity");
+            const size_t n_th = glass_particles.TotalRealParticles();
+            for (size_t i = 0; i < n_th; ++i)
+            {
+                cp_f[i] = cp;
+                k_f[i] = k_th;
+            }
+            syncVariableToDevice<Real>(glass_particles, kOphelieHeatCapacityField);
+            syncVariableToDevice<Real>(glass_particles, "OphelieThermalConductivity");
+            rheology_stats.cp_min = rheology_stats.cp_max = rheology_stats.cp_mean = cp;
+            rheology_stats.k_min = rheology_stats.k_max = rheology_stats.k_mean = k_th;
+        }
+        if (local_cli.mu_cap > TinyReal)
+            hostClampParticleViscosityCap(glass_particles, local_cli.mu_cap, rheology_stats);
+        else
+        {
+            rheology_stats.mu_used_min = rheology_stats.mu_raw_min;
+            rheology_stats.mu_used_max = rheology_stats.mu_raw_max;
+            rheology_stats.mu_used_mean = rheology_stats.mu_raw_mean;
+        }
+        const Real mu_ref =
+            use_particle_mu
+                ? (rheology_stats.mu_used_max > TinyReal ? rheology_stats.mu_used_max : mu_now)
+                : (rheology_stats.mu_used_mean > TinyReal ? rheology_stats.mu_used_mean : mu_now);
+        glass_viscosity.setReferenceViscosity(mu_ref);
+        invalidateViscosityDependentCkKernels(glass_inner, glass_solid_contact, &rotor_fluid_contact);
+        advection_time_step.refreshViscousSpeedReference();
+        if (log_line && use_particle_mu)
+        {
+            std::cout << "[ophelie][doc257][P3] viscosity_mode=particle_pairwise tag=" << tag
+                      << " mu_T_only=" << (local_cli.mu_T_only ? 1 : 0)
+                      << " mu_used_mean=" << rheology_stats.mu_used_mean
+                      << " mu_used_max=" << rheology_stats.mu_used_max
+                      << " mu_cap=" << local_cli.mu_cap
+                      << " n_capped=" << rheology_stats.n_mu_capped
+                      << " mu_ref_cfl=" << mu_ref << std::endl;
+            if (local_cli.mu_cap > TinyReal && local_cli.mu_cap + TinyReal < Real(1.0e5))
+            {
+                std::cout << "[ophelie][doc257][P3] NOTE mu_cap=" << local_cli.mu_cap
+                          << " < thesis 1e5 → DIAGNOSTIC stability clamp, not final literature setting\n";
+            }
+        }
+        else if (log_line && !local_cli.literature.constant_thermal_rheology)
+        {
+            std::cout << "[ophelie][stirring-em] viscosity_mode=mean_mu_T_volume_average tag=" << tag
+                      << " mu_ref=" << mu_ref
+                      << " (particle OphelieDynamicViscosity written; hydro force uses body mean μ)"
+                      << std::endl;
+        }
+        return mu_ref;
+    };
+    const Real mu_init = sync_mu_from_temperature("init", /*log_line=*/true);
+    (void)mu_init;
+    // Doc251 P2: constant-cp ledger uses fixed-mass H_mass = Σ m cp (T−T_ref).
+    // Keep H_rho0V as a parallel diagnostic — C0 showed volume-weighted H creates a false residual.
+    const bool ledger_uses_H_mass = local_cli.literature.constant_thermal_rheology;
+    auto ledgerThermalEnergy = [&]() -> Real {
+        if (ledger_uses_H_mass)
+        {
+            return hostThermalEnergyConstantCpFromMass(glass_particles, cp, t0);
+        }
+        return hostThermalEnthalpyEnergy(glass_particles, rho0, laws.cp, t0);
+    };
+    auto diagnosticThermalEnergyRho0V = [&]() -> Real {
+        return local_cli.literature.constant_thermal_rheology
+                   ? hostThermalEnergy(glass_particles, rho0, cp, t0)
+                   : hostThermalEnthalpyEnergy(glass_particles, rho0, laws.cp, t0);
+    };
+    Real prev_energy = ledgerThermalEnergy();
     Real prev_energy_time = 0.0;
     coupling_state.ledger.setH0(prev_energy);
+    std::cout << "[ophelie][doc251][energy] ledger=" << (ledger_uses_H_mass ? "H_mass" : "H_enthalpy_rho0V")
+              << " H0=" << std::setprecision(17) << prev_energy
+              << " H_rho0V_diag=" << diagnosticThermalEnergyRho0V()
+              << " (t=0 after init-T / rheology prep, before first heat step)\n";
+    if (periodic_coupling)
+    {
+        Real side0 = 0, bottom0 = 0, free_conv0 = 0, free_rad0 = 0, total0 = 0;
+        hostOphelieThermalFrenchNaturalHeatLossPowers(glass_particles, thermal_bc, thermal_bc.boundary_shell_thickness,
+                                                      side0, bottom0, free_conv0, free_rad0, total0);
+        coupling_state.ledger.noteLiveLoss(side0, bottom0, free_conv0 + free_rad0);
+        FrenchEnergyBudgetRowExtras extras0;
+        extras0.p_em_recon = p_joule;
+        extras0.p_heat_fluid = coupling_state.last_power.p_heat_fluid;
+        extras0.e_q_applied = static_cast<Real>(coupling_state.ledger.e_q_applied);
+        extras0.e_boundary_out = static_cast<Real>(coupling_state.ledger.e_boundary_out);
+        extras0.residual_H = coupling_state.ledger.residualH(prev_energy);
+        extras0.residual_H_rel = coupling_state.ledger.residualHRel(prev_energy);
+        extras0.residual_H_rel_vs_net = coupling_state.ledger.residualHRelVsNet(prev_energy);
+        extras0.thermal_energy_mass =
+            ledger_uses_H_mass ? prev_energy : hostThermalEnergyConstantCpFromMass(glass_particles, cp, t0);
+        extras0.delta_H_ledger = Real(0);
+        extras0.ledger_uses_H_mass = ledger_uses_H_mass ? 1 : 0;
+        {
+            const OphelieThermalMassVolumeAudit mv = hostThermalMassVolumeAudit(glass_particles, rho0);
+            extras0.sum_mass = static_cast<Real>(mv.sum_mass);
+            extras0.sum_vol = static_cast<Real>(mv.sum_vol);
+            extras0.sum_rho0_vol = static_cast<Real>(mv.sum_rho0_vol);
+            extras0.sum_rho_vol = static_cast<Real>(mv.sum_rho_vol);
+            extras0.rho_min = static_cast<Real>(mv.rho_min);
+            extras0.rho_max = static_cast<Real>(mv.rho_max);
+            extras0.rho_mean = static_cast<Real>(mv.rho_mean);
+            extras0.max_abs_mass_minus_rho_vol = static_cast<Real>(mv.max_abs_mass_minus_rho_vol);
+            extras0.rms_mass_minus_rho_vol = static_cast<Real>(mv.rms_mass_minus_rho_vol);
+            extras0.rel_l2_mass_vs_rho_vol = static_cast<Real>(mv.rel_l2_mass_vs_rho_vol);
+        }
+        const Real t_min0 = t_min_reduce.exec();
+        const Real t_mean0 = t_mean_reduce.exec();
+        const Real t_max0 = t_max_reduce.exec();
+        appendFrenchEnergyBudgetCsv("output/french_energy_budget.csv", Real(0), diagnosticThermalEnergyRho0V(), Real(0),
+                                    coupling_state.last_power.p_heat_fluid, side0, free_conv0 + free_rad0, bottom0,
+                                    t_min0, t_mean0, t_max0, Real(0), Real(0), thermal_bc.enable_diffusion ? 1 : 0,
+                                    &rheology_stats, local_cli.literature.constant_thermal_rheology ? 1 : 0, &extras0);
+    }
     if (local_cli.f07_state_audit)
     {
         writeFrenchF07StateAuditCsvHeader("output/french_f07_state_audit.csv");
@@ -1789,13 +2404,9 @@ int main(int ac, char *av[])
         {
             coupling_state.ledger.accumulateQ(coupling_state.last_power.p_heat_fluid, acoustic_dt);
         }
-        if (!local_cli.literature.constant_thermal_rheology)
+        if (refresh_mu_from_T)
         {
-            const Real mu_now = hostUpdateFrenchThermalRheologyFromTemperature(
-                glass_particles, laws, false, t0, rheology_stats);
-            glass_viscosity.setReferenceViscosity(mu_now);
-            invalidateViscosityDependentCkKernels(glass_inner, glass_solid_contact, &rotor_fluid_contact);
-            advection_time_step.refreshViscousSpeedReference();
+            sync_mu_from_temperature("acoustic", /*log_line=*/false);
         }
         if (laplace_temperature && apply_diffusion)
         {
@@ -1804,11 +2415,17 @@ int main(int ac, char *av[])
         }
         // Doc 45 F02: integrate the flux the BC operator is about to apply (pre-update state).
         {
-            const Real p_boundary_now = boundary_loss_power.exec();
+            if (!use_wall_temperature_bc)
+                refreshFaceTemperatureSlopes();
+            const Real p_boundary_now = use_wall_temperature_bc ? boundary_loss_power_wall->exec()
+                                                                : boundary_loss_power->exec();
             coupling_state.ledger.p_loss_live = p_boundary_now;
             coupling_state.ledger.accumulateBoundary(p_boundary_now, acoustic_dt);
         }
-        apply_natural_bc.exec(acoustic_dt);
+        if (use_wall_temperature_bc)
+            apply_wall_bc->exec(acoustic_dt);
+        else
+            apply_natural_bc->exec(acoustic_dt);
         clamp_temperature.exec(acoustic_dt);
         if (local_cli.f07_state_audit && local_cli.csv_every > 0 &&
             advection_steps > 0 && advection_steps % static_cast<size_t>(local_cli.csv_every) == 0 &&
@@ -1846,10 +2463,10 @@ int main(int ac, char *av[])
                 f07_snap("post_density_regularization");
             }
             fluid_advection_step_setup.exec();
-            fluid_viscous_force.exec();
+            exec_fluid_viscous_force();
             constant_gravity.exec();
             boussinesq_force.exec();
-            viscous_force_from_fluid_on_rotor.exec();
+            exec_viscous_force_from_fluid_on_rotor();
 
             // The melt has moved through the laboratory-fixed inductor field.
             sample_joule_heat.exec();
@@ -1926,6 +2543,45 @@ int main(int ac, char *av[])
                     ++coupling_state.update_count;
                     ++coupling_state.periodic_refresh_count;
                     n_out_of_grid = oog;
+                    // Doc250 C0: Qmax trend at each periodic EM refresh (rigid paddle + evolving T→σ).
+                    {
+                        const std::string q_field_em =
+                            ophelieJouleHeatSourceFieldForThermal(glass_em_names, params);
+                        syncVariableToHost<Real>(em_particles, q_field_em);
+                        syncVariableToHost<Vecd>(em_particles, "Position");
+                        syncVariableToHost<Real>(em_particles, "VolumetricMeasure");
+                        const Real *q_u = em_particles.getVariableDataByName<Real>(q_field_em);
+                        const Vecd *pos_u = em_particles.getVariableDataByName<Vecd>("Position");
+                        const Real *vol_u = em_particles.getVariableDataByName<Real>("VolumetricMeasure");
+                        const size_t n_u = em_particles.TotalRealParticles();
+                        Real q_max_u = Real(0);
+                        size_t i_max_u = 0;
+                        Real p_chk_u = Real(0);
+                        for (size_t i = 0; i < n_u; ++i)
+                        {
+                            p_chk_u += q_u[i] * vol_u[i];
+                            if (q_u[i] > q_max_u)
+                            {
+                                q_max_u = q_u[i];
+                                i_max_u = i;
+                            }
+                        }
+                        const Real dx_u = pos_u[i_max_u][0] - french.glass_center[0];
+                        const Real dy_u = pos_u[i_max_u][1] - french.glass_center[1];
+                        const Real r_u = std::sqrt(dx_u * dx_u + dy_u * dy_u);
+                        const Real z_bot_u = french.glass_center[2] - french.glass_half_height;
+                        const Real H_u = Real(2) * french.glass_half_height;
+                        const Real err_u = std::abs(q_max_u - Real(6.64e6)) / Real(6.64e6);
+                        std::cout << "[ophelie][doc250][Qmax] stage=em_particles_periodic"
+                                  << " update=" << coupling_state.update_count << " t_s=" << t_now
+                                  << " fig10_correct=" << (local_cli.fig10_q_correct ? 1 : 0)
+                                  << " P_W=" << p_chk_u << " Qmax_Wm3=" << q_max_u
+                                  << " C_Q=" << (p_chk_u > TinyReal ? q_max_u / p_chk_u : Real(0))
+                                  << " r_m=" << r_u << " z_m=" << pos_u[i_max_u][2]
+                                  << " r_over_R=" << (r_u / (french.glass_radius + TinyReal))
+                                  << " z_over_H=" << ((pos_u[i_max_u][2] - z_bot_u) / (H_u + TinyReal))
+                                  << " err_vs_6.64e6=" << err_u << "\n";
+                    }
                     writeAxisymmetricCsv("output/french_sigma_rz.csv", coupling_state.sigma_rz, "sigma_Sm");
                     writeAxisymmetricCsv("output/french_q_rz.csv", coupling_state.q_rz, "Q_Wpm3");
                     appendThermoEMCouplingCsv("output/french_thermo_em_coupling.csv", coupling_state, t_now,
@@ -1945,6 +2601,7 @@ int main(int ac, char *av[])
             {
                 refreshMeltExtentFromParticles(glass_particles, french_thermal, melt_floor_z);
                 (void)setupOphelieThermalFrenchNaturalBoundaryFaces(glass_particles, thermal_bc, french_thermal);
+                hostFillFrenchCylinderWallGaps(glass_particles, french_thermal);
             }
 
             const bool write_csv =
@@ -1980,11 +2637,10 @@ int main(int ac, char *av[])
                         frenchStirringPowerNumberSph(p_mech, rho0, omega, rotor_load.r_tip);
                     if (periodic_coupling)
                     {
-                        const Real energy = local_cli.literature.constant_thermal_rheology
-                                                ? hostThermalEnergy(glass_particles, rho0, cp, t0)
-                                                : hostThermalEnthalpyEnergy(glass_particles, rho0, laws.cp, t0);
+                        const Real energy_ledger = ledgerThermalEnergy();
+                        const Real energy_rho0v = diagnosticThermalEnergyRho0V();
                         const Real dt_e = t_now - prev_energy_time;
-                        const Real dE_dt = dt_e > TinyReal ? (energy - prev_energy) / dt_e : Real(0);
+                        const Real dE_dt = dt_e > TinyReal ? (energy_ledger - prev_energy) / dt_e : Real(0);
                         hostOphelieThermalFrenchNaturalHeatLossPowers(glass_particles, thermal_bc,
                                                                       thermal_bc.boundary_shell_thickness, side_w,
                                                                       bottom_w, free_conv_w, free_rad_w, total_loss_w);
@@ -1997,9 +2653,11 @@ int main(int ac, char *av[])
                         extras.p_heat_fluid = p_applied;
                         extras.e_q_applied = static_cast<Real>(coupling_state.ledger.e_q_applied);
                         extras.e_boundary_out = static_cast<Real>(coupling_state.ledger.e_boundary_out);
-                        extras.residual_H = coupling_state.ledger.residualH(energy);
-                        extras.residual_H_rel = coupling_state.ledger.residualHRel(energy);
-                        extras.residual_H_rel_vs_net = coupling_state.ledger.residualHRelVsNet(energy);
+                        extras.residual_H = coupling_state.ledger.residualH(energy_ledger);
+                        extras.residual_H_rel = coupling_state.ledger.residualHRel(energy_ledger);
+                        extras.residual_H_rel_vs_net = coupling_state.ledger.residualHRelVsNet(energy_ledger);
+                        extras.delta_H_ledger = energy_ledger - static_cast<Real>(coupling_state.ledger.h0);
+                        extras.ledger_uses_H_mass = ledger_uses_H_mass ? 1 : 0;
                         {
                             const OphelieThermalMassVolumeAudit mv = hostThermalMassVolumeAudit(glass_particles, rho0);
                             extras.sum_mass = static_cast<Real>(mv.sum_mass);
@@ -2012,20 +2670,19 @@ int main(int ac, char *av[])
                             extras.max_abs_mass_minus_rho_vol = static_cast<Real>(mv.max_abs_mass_minus_rho_vol);
                             extras.rms_mass_minus_rho_vol = static_cast<Real>(mv.rms_mass_minus_rho_vol);
                             extras.rel_l2_mass_vs_rho_vol = static_cast<Real>(mv.rel_l2_mass_vs_rho_vol);
-                            if (local_cli.literature.constant_thermal_rheology)
-                            {
-                                extras.thermal_energy_mass =
-                                    hostThermalEnergyConstantCpFromMass(glass_particles, cp, t0);
-                            }
+                            extras.thermal_energy_mass =
+                                ledger_uses_H_mass ? energy_ledger
+                                                   : hostThermalEnergyConstantCpFromMass(glass_particles, cp, t0);
                             // Same particle state as energy-CSV Mass−ρV columns (Doc 69 P1).
                             f07_snap("csv_energy_block");
                         }
-                        appendFrenchEnergyBudgetCsv("output/french_energy_budget.csv", t_now, energy, dE_dt, p_applied,
-                                                    side_w, free_conv_w + free_rad_w, bottom_w, t_min_now, t_mean_now,
-                                                    t_max_now, u_max_now, u_buoy,
+                        // thermal_energy column remains H_rho0V diagnostic; residual_* use ledger H_mass.
+                        appendFrenchEnergyBudgetCsv("output/french_energy_budget.csv", t_now, energy_rho0v, dE_dt,
+                                                    p_applied, side_w, free_conv_w + free_rad_w, bottom_w, t_min_now,
+                                                    t_mean_now, t_max_now, u_max_now, u_buoy,
                                                     thermal_bc.enable_diffusion ? 1 : 0, &rheology_stats,
                                                     local_cli.literature.constant_thermal_rheology ? 1 : 0, &extras);
-                        prev_energy = energy;
+                        prev_energy = energy_ledger;
                         prev_energy_time = t_now;
                     }
                     else
@@ -2101,9 +2758,8 @@ int main(int ac, char *av[])
 
     const Real power_rel_err = std::abs(p_joule - target_power) / (target_power + TinyReal);
     const Real physical_time = time_stepper.getPhysicalTime();
-    const Real energy_end = local_cli.literature.constant_thermal_rheology
-                                ? hostThermalEnergy(glass_particles, rho0, cp, t0)
-                                : hostThermalEnthalpyEnergy(glass_particles, rho0, laws.cp, t0);
+    const Real energy_end = ledgerThermalEnergy();
+    const Real energy_end_rho0v = diagnosticThermalEnergyRho0V();
     FrenchCouplingGateInputs gate_in;
     gate_in.periodic_coupling = periodic_coupling;
     gate_in.zero_q = local_cli.literature.zero_q;
@@ -2175,7 +2831,8 @@ int main(int ac, char *av[])
               << " max_abs_mass_minus_rho_vol=" << mv_end.max_abs_mass_minus_rho_vol
               << " rms_mass_minus_rho_vol=" << mv_end.rms_mass_minus_rho_vol
               << " rel_l2_mass_vs_rho_vol=" << mv_end.rel_l2_mass_vs_rho_vol
-              << " thermal_energy_rho0V=" << energy_end << " thermal_energy_mass=" << energy_mass_end
+              << " thermal_energy_rho0V=" << energy_end_rho0v << " thermal_energy_mass=" << energy_mass_end
+              << " ledger_uses_H_mass=" << (ledger_uses_H_mass ? 1 : 0)
               << " fluid_samples=" << coupling_state.ledger.fluid_sample_count
               << " physical_time_s=" << physical_time
               << " revolutions=" << physical_time / revolution_time

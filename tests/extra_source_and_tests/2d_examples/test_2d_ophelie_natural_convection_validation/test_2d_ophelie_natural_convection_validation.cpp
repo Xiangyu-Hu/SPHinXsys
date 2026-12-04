@@ -231,11 +231,19 @@ int main(int argc, char **argv)
     std::string scheme = "riemann";
     std::string case_id = "C1";
     // Doc77c default: DensitySummation + Internal reg + packing normalize.
+    // Doc215 H4 A0 baseline overrides dens_reg/norm OFF when --dvd-exact/--h4-baseline.
     bool enable_dens_sum = true;
     bool enable_dens_reg = true;
     bool enable_dens_norm = true;
     bool dens_reg_cli = false;
+    bool dens_norm_cli = false;
     bool enable_kernel_corr = false;
+    bool enable_tvf = false;                 // Doc210 TransportVelocityCorrectionCK
+    bool tvf_native_legacy = false;          // --tvf-native ⇒ TVF + acoustic LinearCorrection
+    bool thermal_dirichlet_ghost = true;     // Adami φj=2φbc−φi
+    bool thermal_dirichlet_fluid_k = false;  // wall Dirichlet contact uses k≈k_f (factor=1)
+    bool dvd_exact = false;
+    bool h4_baseline = false;
     int dens_mode_cli = -1; // -1 → scheme default
     bool thermal_1d = false; // Doc204 §4.1: freeze flow, pure conduction Nu audit
     bool fixed_T_linear = false; // Doc209 §10.1: freeze Eulerian linear T; hydro+Boussinesq only
@@ -289,9 +297,12 @@ int main(int argc, char **argv)
             const Real alpha_t = nu / Pr_t;
             k = alpha_t * rho0 * cp;
         }
-        else if (a == "--dvd-exact")
+        else if (a == "--dvd-exact" || a == "--h4-baseline")
         {
-            // Doc204 §3.2: dvd_exact_ra1e5_pr071 — keep L,rho,cp,beta,g,dT; retarget nu,k.
+            // Doc204 §3.2 / Doc215 H4: dvd_exact_ra1e5_pr071 — keep L,rho,cp,beta,g,dT; retarget nu,k.
+            dvd_exact = true;
+            if (a == "--h4-baseline")
+                h4_baseline = true;
             case_id = "C1_dvd_exact_ra1e5_pr071";
             const Real Pr_t = Real(0.71);
             const Real Ra_t = Real(1.0e5);
@@ -300,6 +311,22 @@ int main(int argc, char **argv)
             const Real alpha_t = nu / Pr_t;
             k = alpha_t * rho0 * cp;
         }
+        else if (a == "--tvf-native")
+        {
+            tvf_native_legacy = true;
+            enable_tvf = true;
+            enable_kernel_corr = true;
+        }
+        else if (a == "--tvf")
+            enable_tvf = true;
+        else if (a == "--no-tvf")
+            enable_tvf = false;
+        else if (a == "--no-thermal-dirichlet-ghost")
+            thermal_dirichlet_ghost = false;
+        else if (a == "--thermal-dirichlet-ghost")
+            thermal_dirichlet_ghost = true;
+        else if (a == "--thermal-dirichlet-fluid-k")
+            thermal_dirichlet_fluid_k = true;
         else if (a == "--dens-reg")
         {
             enable_dens_reg = true;
@@ -313,9 +340,15 @@ int main(int argc, char **argv)
         else if (a == "--no-dens-sum")
             enable_dens_sum = false;
         else if (a == "--dens-norm")
+        {
             enable_dens_norm = true;
+            dens_norm_cli = true;
+        }
         else if (a == "--no-dens-norm")
+        {
             enable_dens_norm = false;
+            dens_norm_cli = true;
+        }
         else if (a == "--kernel-corr")
             enable_kernel_corr = true;
         else if (a == "--dens-mode" && i + 1 < argc)
@@ -323,6 +356,20 @@ int main(int argc, char **argv)
         else
             sph_argv.push_back(argv[i]);
     }
+    // Doc215 H4 A0: dens_reg/norm OFF; --h4-baseline also locks TVF + thermal wall path.
+    if (dvd_exact && !dens_reg_cli)
+        enable_dens_reg = false;
+    if (dvd_exact && !dens_norm_cli)
+        enable_dens_norm = false;
+    if (h4_baseline)
+    {
+        enable_tvf = true;
+        enable_kernel_corr = true;
+        tvf_native_legacy = true;
+        thermal_dirichlet_ghost = false;
+        thermal_dirichlet_fluid_k = true;
+    }
+    const Real wall_k_factor = thermal_dirichlet_fluid_k ? Real(1) : Real(1.0e6);
     if (thermal_1d)
         case_id = "C1_thermal_1d";
     if (thermal_1d && fixed_T_linear)
@@ -410,8 +457,12 @@ int main(int argc, char **argv)
     StateDynamics<MainExecutionPolicy, fluid_dynamics::UpdateParticlePosition> update_pos(fluid);
     InteractionDynamicsCK<MainExecutionPolicy, LinearCorrectionMatrixComplex>
         lin_corr(DynamicsArgs(fluid_inner, Real(0.5)), fluid_wall);
+    InteractionDynamicsCK<MainExecutionPolicy, KernelGradientIntegralCorrectedComplex>
+        kernel_grad_integral(fluid_inner, fluid_wall);
+    StateDynamics<MainExecutionPolicy, fluid_dynamics::TransportVelocityCorrectionCK<SPHBody, TruncatedLinear>>
+        transport_correction(fluid); // default coefficient 0.2
 
-    // Default: NoKernelCorrection (doc77c default). --kernel-corr enables LinearCorrection.
+    // Default: NoKernelCorrection (doc77c default). --kernel-corr / --tvf-native enables LinearCorrection.
     using A1NR = fluid_dynamics::AcousticStep1stHalf<Inner<OneLevel, NoRiemannSolverCK, NoKernelCorrectionCK>,
                                                      Contact<Wall, NoRiemannSolverCK, NoKernelCorrectionCK>>;
     using A2NR = fluid_dynamics::AcousticStep2ndHalfWithWallNoRiemannCK;
@@ -459,7 +510,7 @@ int main(int argc, char **argv)
     InteractionDynamicsCK<MainExecutionPolicy, OpheliePairwiseLaplaceCK<Inner<>>> lap_inner(
         fluid_inner, kT, kCond, kLap, Real(0.01));
     InteractionDynamicsCK<MainExecutionPolicy, OpheliePairwiseLaplaceCK<Contact<>>> lap_wall(
-        fluid_wall, kT, kCond, kLap, Real(0.01), /*dirichlet_ghost=*/true);
+        fluid_wall, kT, kCond, kLap, Real(0.01), /*dirichlet_ghost=*/thermal_dirichlet_ghost);
     StateDynamics<MainExecutionPolicy, ApplyThermalDtCK> apply_th(fluid, rho0, cp, T0);
 
     const Real U_dt = Real(100) * U_char;
@@ -471,7 +522,7 @@ int main(int argc, char **argv)
     fluid_cells.exec();
     wall_cells.exec();
     rel.exec();
-    setWallThermal(wp, L, Th, Tc, T0, k, Real(1.0e6));
+    setWallThermal(wp, L, Th, Tc, T0, k, wall_k_factor);
 
     // Doc105 P1: p_h absorbs ρ0 g; BoussinesqBuoyancyForceCK only; p'-momentum.
     // Construct acoustics first so BackgroundPressure exists.
@@ -558,6 +609,11 @@ int main(int argc, char **argv)
               << "[" << case_id << "] scheme=" << scheme << " dens_sum=" << enable_dens_sum
               << " dens_reg=" << enable_dens_reg << " dens_norm=" << enable_dens_norm
               << " dens_mode=" << double(dens_mode) << " kcorr=" << enable_kernel_corr
+              << " tvf=" << (enable_tvf ? 1 : 0) << " tvf_native=" << (tvf_native_legacy ? 1 : 0)
+              << " thermal_dirichlet_ghost=" << (thermal_dirichlet_ghost ? 1 : 0)
+              << " thermal_dirichlet_fluid_k=" << (thermal_dirichlet_fluid_k ? 1 : 0)
+              << " wall_k_factor=" << double(wall_k_factor)
+              << " h4_baseline=" << (h4_baseline ? 1 : 0)
               << " thermal_1d=" << (thermal_1d ? 1 : 0)
               << " fixed_T_linear=" << (fixed_T_linear ? 1 : 0)
               << " ke_budget=" << (ke_budget ? 1 : 0)
@@ -595,7 +651,7 @@ int main(int argc, char **argv)
                 dt_th = t_left;
             if (!(dt_th > TinyReal))
                 break;
-            setWallThermal(wp, L, Th, Tc, T0, k, Real(1.0e6));
+            setWallThermal(wp, L, Th, Tc, T0, k, wall_k_factor);
             syncH<Real>(fp, kLap);
             Real *lap = fp.getVariableDataByName<Real>(kLap);
             for (size_t i = 0; i < fp.TotalRealParticles(); ++i)
@@ -682,12 +738,21 @@ int main(int argc, char **argv)
         }
         adv_setup.exec();
         zeroVec(fp, "Force");
-        if (enable_kernel_corr)
+        // Doc211/H4: acoustic-only B matrix here; TVF recomputes B inside its block.
+        if (enable_kernel_corr && !enable_tvf)
             lin_corr.exec();
         const Real dt_adv = std::min(adv_dt.exec(), adv_visc_dt.exec());
         // ViscousForceWithWallCK is ForcePriorCK — do NOT overwrite ForcePrior afterwards.
         viscous.exec();
         boussinesq.exec();
+
+        // Doc210 native TVF: after ForcePrior, before acoustic accumulation into Displacement.
+        if (enable_tvf)
+        {
+            lin_corr.exec();
+            kernel_grad_integral.exec();
+            transport_correction.exec();
+        }
 
         const Real tstar_now = sv_t->getValue() * alpha / (L * L);
         const bool sample_ke =
@@ -742,7 +807,7 @@ int main(int argc, char **argv)
         {
             // Remap T from fixed Eulerian field after particles move; skip thermal PDE.
             applyFixedLinearTemperature(fp, L, Th, Tc, T0);
-            setWallThermal(wp, L, Th, Tc, T0, k, Real(1.0e6));
+            setWallThermal(wp, L, Th, Tc, T0, k, wall_k_factor);
         }
         else
         {
@@ -752,7 +817,7 @@ int main(int argc, char **argv)
             while (t_th < relax && n_th < 10000)
             {
                 const Real dt_th = std::min(dt_th_max, relax - t_th);
-                setWallThermal(wp, L, Th, Tc, T0, k, Real(1.0e6));
+                setWallThermal(wp, L, Th, Tc, T0, k, wall_k_factor);
                 syncH<Real>(fp, kLap);
                 Real *lap = fp.getVariableDataByName<Real>(kLap);
                 for (size_t i = 0; i < fp.TotalRealParticles(); ++i)
@@ -980,7 +1045,7 @@ int main(int argc, char **argv)
         lap = fp.getVariableDataByName<Real>(kLap);
         for (size_t i = 0; i < fp.TotalRealParticles(); ++i)
             lap_inner_buf[i] = lap[i];
-        setWallThermal(wp, L, Th, Tc, T0, k, Real(1.0e6));
+        setWallThermal(wp, L, Th, Tc, T0, k, wall_k_factor);
         lap_wall.exec();
         syncH<Real>(fp, kLap);
         syncH<Vecd>(fp, "Position");
@@ -1096,7 +1161,12 @@ int main(int argc, char **argv)
         << "  \"dens_sum\": " << (enable_dens_sum ? "true" : "false")
         << ", \"dens_reg\": " << (enable_dens_reg ? "true" : "false")
         << ", \"dens_norm\": " << (enable_dens_norm ? "true" : "false")
-        << ", \"kernel_corr\": " << (enable_kernel_corr ? "true" : "false") << ",\n"
+        << ", \"kernel_corr\": " << (enable_kernel_corr ? "true" : "false")
+        << ", \"tvf_enabled\": " << (enable_tvf ? "true" : "false")
+        << ", \"tvf_native_legacy\": " << (tvf_native_legacy ? "true" : "false")
+        << ", \"thermal_dirichlet_ghost\": " << (thermal_dirichlet_ghost ? "true" : "false")
+        << ", \"thermal_dirichlet_fluid_k\": " << (thermal_dirichlet_fluid_k ? "true" : "false")
+        << ", \"h4_baseline\": " << (h4_baseline ? "true" : "false") << ",\n"
         << "  \"Ra\": " << double(Ra) << ", \"Pr\": " << double(Pr) << ",\n"
         << "  \"n_div\": " << double(n_div) << ", \"tstar_end\": " << double(tstar_end) << ",\n"
         << "  \"Umax_star\": " << double(Umax_star)

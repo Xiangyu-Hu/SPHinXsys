@@ -189,13 +189,30 @@ inline void applyClientNcMeltToFrenchReduced(OphelieFrenchReducedCaseParams &fre
     french.dp = dp;
     french.require_canonical_bottom_at_zero = false; // bottom at inner_bottom_z, not z=0
     french.coil.loop_radius = melt.coil_loop_radius_m;
-    french.coil.num_loops = static_cast<size_t>(melt.coil_num_loops);
     french.coil.z_min = melt.coil_z_min_m;
     french.coil.z_max = melt.coil_z_max_m;
     french.coil_z_user_set = true;
     french.auto_coil_z = false;
     french.frequency_hz = Real(100000); // Doc229 provisional
     french.coil.use_cell_centered_loops = false;
+    french.coil.explicit_turn_center_z_m.clear();
+    if (melt.coil_centers_set && !melt.coil_excitation_z_m.empty())
+    {
+        // Doc249 CAD absolute (or axial quadrature): keep exact filament centres.
+        const size_t n_phys_rings = 4;
+        const size_t n_fil = melt.coil_excitation_z_m.size();
+        french.coil.num_loops = n_fil;
+        french.coil.explicit_turn_center_z_m = melt.coil_excitation_z_m;
+        french.coil.z_min = melt.coil_excitation_z_m.front();
+        french.coil.z_max = melt.coil_excitation_z_m.back();
+        // Keep NI = I_ring * 4 when expanding each ring into N filaments (I_fil = I_ring / N).
+        if (n_fil > n_phys_rings)
+            french.coil.current_per_loop *= static_cast<Real>(n_phys_rings) / static_cast<Real>(n_fil);
+    }
+    else
+    {
+        french.coil.num_loops = static_cast<size_t>(melt.coil_num_loops);
+    }
     french.ampere_turns = french.coil.current_per_loop * static_cast<Real>(french.coil.num_loops);
 }
 

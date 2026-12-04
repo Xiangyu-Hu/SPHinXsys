@@ -79,7 +79,7 @@ constexpr RoleColor kColors[] = {
     {"coil", "感应线圈", 0.92, 0.48, 0.12, 0.95},
     {"cooling_pipes", "水冷壁", 0.18, 0.45, 0.95, 0.88},
     {"thermocouple", "热电偶", 0.95, 0.82, 0.15, 1.0},
-    // 显示只用甲方外观桨；paddle_solver 仅求解用，不再叠第二把桨
+    // 显示只用外观桨；paddle_solver 仅求解用，不再叠第二把桨
     {"paddle", "搅拌桨", 0.90, 0.88, 0.25, 1.0},
 };
 
@@ -125,17 +125,41 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   root->setContentsMargins(8, 8, 8, 8);
   root->setSpacing(6);
 
+  auto *product_title = new QLabel(QStringLiteral("冷坩埚数值模拟统一计算软件"));
+  product_title->setStyleSheet(QStringLiteral("font-size:16px;font-weight:600;"));
+  root->addWidget(product_title);
+
   auto *top = new QHBoxLayout;
   top->addWidget(new QLabel(QStringLiteral("工况")));
   case_box_ = new QComboBox;
-  case_box_->addItem(QStringLiteral("甲方自然对流"), QStringLiteral("nc"));
-  case_box_->addItem(QStringLiteral("甲方搅拌"), QStringLiteral("stir"));
+  case_box_->addItem(QStringLiteral("自然对流"), QStringLiteral("nc"));
+  case_box_->addItem(QStringLiteral("机械搅拌"), QStringLiteral("stir"));
   case_box_->setToolTip(
-      QStringLiteral("Doc248 出厂工况：\n"
-                     "· 甲方自然对流 — GPT 温场初场 + 周期 EM + 18 kW 目标吸收（ASSUMED）\n"
-                     "· 甲方搅拌 — 默认刚体桨；可在参数里改选弹性（高级）"));
+      QStringLiteral("出厂工况：\n"
+                     "· 自然对流 — 温场初场 + 周期 EM + 目标吸收功率\n"
+                     "· 机械搅拌 — 默认刚体桨；可在参数里改选弹性（高级）"));
   case_box_->setMinimumWidth(180);
   top->addWidget(case_box_);
+  top->addSpacing(12);
+  validation_label_ = new QLabel(QStringLiteral("算例"));
+  top->addWidget(validation_label_);
+  validation_box_ = new QComboBox;
+  validation_box_->addItem(QStringLiteral("（无 — 使用上方主工况）"), QString());
+  validation_box_->addItem(QStringLiteral("冷坩埚搅拌 EM"), QStringLiteral("french_stirring_em"));
+  validation_box_->addItem(QStringLiteral("TEAM7 A-phi"), QStringLiteral("team7_aphi"));
+  validation_box_->addItem(QStringLiteral("圆柱趋肤"), QStringLiteral("analytic_cylinder"));
+  validation_box_->addItem(QStringLiteral("方腔自然对流"), QStringLiteral("dvd_cavity"));
+  validation_box_->addItem(QStringLiteral("方腔加热"), QStringLiteral("cavity_heating"));
+  validation_box_->addItem(QStringLiteral("Zheng 共轭换热"), QStringLiteral("zheng_fig12"));
+  validation_box_->addItem(QStringLiteral("内域粘性二阶"), QStringLiteral("order_viscous"));
+  validation_box_->addItem(QStringLiteral("内域导热二阶"), QStringLiteral("order_heat"));
+  validation_box_->addItem(QStringLiteral("FZG 机械搅拌速度"), QStringLiteral("fzg_typec_piv"));
+  validation_box_->setToolTip(
+      QStringLiteral("专项算例（与主工况二选一）。\n"
+                     "冷坩埚搅拌 EM：Qmax；TEAM7：Bz 四项 L2；FZG：小轮 V/Vt。\n"
+                     "对比写入 validation_report.json / metrics/；后处理看 VTP/曲线。"));
+  validation_box_->setMinimumWidth(200);
+  top->addWidget(validation_box_);
   top->addSpacing(16);
   top->addWidget(new QLabel(QStringLiteral("计算设备")));
   top_backend_box_ = new QComboBox;
@@ -173,6 +197,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   connect(post_frame_timer_, &QTimer::timeout, this, &MainWindow::loadCurrentPostFrame);
 
   connect(case_box_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::onCaseChanged);
+  connect(validation_box_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+          &MainWindow::onValidationChanged);
   connect(top_backend_box_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::onTopBackendChanged);
   connect(&solver_, &SolverProcess::stageChanged, this, &MainWindow::onStageChanged);
   connect(&solver_, &SolverProcess::eventLine, this, &MainWindow::onEventLine);
@@ -332,7 +358,7 @@ void MainWindow::buildParamPanel(QWidget *host) {
   end_spin_->setRange(0.001, 100000);
   end_spin_->setDecimals(3);
   end_spin_->setSuffix(QStringLiteral(" s"));
-  end_spin_->setToolTip(QStringLiteral("模拟物理时长。甲方 NC 短烟常用 10–60 s；搅拌长跑可达数千秒。"));
+  end_spin_->setToolTip(QStringLiteral("模拟物理时长。自然对流 短烟常用 10–60 s；搅拌长跑可达数千秒。"));
   out_int_spin_ = new QDoubleSpinBox;
   out_int_spin_->setRange(0.001, 100);
   out_int_spin_->setDecimals(3);
@@ -357,10 +383,10 @@ void MainWindow::buildParamPanel(QWidget *host) {
   bf->addRow(QStringLiteral("液位"), melt_mm_);
   melt_mm_->setToolTip(
       QStringLiteral("熔体自由液面高度（自坩埚内底起）。\n"
-                     "机械搅拌：甲方桨叶最低约 180 mm，液位须明显高于桨底才能浸没桨叶；\n"
+                     "机械搅拌：产品桨叶最低约 180 mm，液位须明显高于桨底才能浸没桨叶；\n"
                      "杯壳外高约 250 mm，搅拌案默认液位 230 mm。"));
   paddle_h_mm_->setToolTip(
-      QStringLiteral("桨叶最低点高度（自坩埚外底起，甲方 CAD 约 180 mm）。\n"
+      QStringLiteral("桨叶最低点高度（自坩埚外底起，产品 CAD 约 180 mm）。\n"
                      "这是装配位置，不是「浸深」；浸深 = 液位 − 本值。"));
   bf->addRow(QStringLiteral("初始温度"), t0_spin_);
   bf->addRow(QStringLiteral("加热模式"), heat_mode_);
@@ -368,12 +394,12 @@ void MainWindow::buildParamPanel(QWidget *host) {
   bf->addRow(QStringLiteral("熔体吸收功率"), power_kw_);
   power_kw_->setToolTip(
       QStringLiteral("目标焦耳热 / 熔体吸收功率（写入 target_absorbed_power_W / heat_power_W）。\n"
-                     "甲方 NC 默认 18 kW；甲方搅拌默认 15 kW。均为工程 ASSUMED，勿标文献 PASS。"));
+                     "自然对流 默认 18 kW；机械搅拌默认 15 kW。均为工程 ASSUMED，勿标文献 PASS。"));
   bf->addRow(QStringLiteral("线圈频率"), freq_spin_ = new QDoubleSpinBox);
   freq_spin_->setRange(1e3, 1e7);
   freq_spin_->setDecimals(0);
   freq_spin_->setSuffix(QStringLiteral(" Hz"));
-  freq_spin_->setToolTip(QStringLiteral("仅电磁加热使用。甲方默认 100 kHz。"));
+  freq_spin_->setToolTip(QStringLiteral("仅电磁加热使用。默认 100 kHz。"));
   bf->addRow(QStringLiteral("线圈电流"), current_spin_ = new QDoubleSpinBox);
   current_spin_->setRange(0, 1e5);
   current_spin_->setDecimals(1);
@@ -447,10 +473,19 @@ void MainWindow::buildParamPanel(QWidget *host) {
   paddle_mode_box_->addItem(QStringLiteral("刚体桨（默认）"), QStringLiteral("prescribed_rigid_rotation"));
   paddle_mode_box_->addItem(QStringLiteral("弹性桨（高级）"), QStringLiteral("elastic_driven"));
   paddle_mode_box_->setToolTip(
-      QStringLiteral("甲方搅拌默认刚体规定转动（Doc248 C2r）。\n"
+      QStringLiteral("机械搅拌默认刚体规定转动（Doc248 C2r）。\n"
                      "弹性 = FSI / 软 E 观察窗口，勿作生产长跑默认；勿标不锈钢证书。"));
   paddle_mode_label_ = new QLabel(QStringLiteral("桨模式"));
   bf->addRow(paddle_mode_label_, paddle_mode_box_);
+  paddle_constitutive_box_ = new QComboBox;
+  paddle_constitutive_box_->addItem(QStringLiteral("Neo-Hookean（默认）"), QStringLiteral("neo_hookean"));
+  paddle_constitutive_box_->addItem(QStringLiteral("自定义本构（二次开发）"), QStringLiteral("custom"));
+  paddle_constitutive_box_->setToolTip(
+      QStringLiteral("仅弹性桨生效。\n"
+                     "自定义：编辑 electromagnetic_ophelie_user_solid.h 后重编 stir_f0/f1，"
+                     "再选此项（见 SECONDARY_DEV.md）。"));
+  paddle_constitutive_label_ = new QLabel(QStringLiteral("桨本构"));
+  bf->addRow(paddle_constitutive_label_, paddle_constitutive_box_);
   bf->addRow(QStringLiteral("转速"), rpm_spin_);
   bf->addRow(QStringLiteral("桨叶最低高度"), paddle_h_mm_);
   bf->addRow(QStringLiteral("启动斜坡 (转速升速时间)"), ramp_spin_);
@@ -495,6 +530,15 @@ void MainWindow::buildParamPanel(QWidget *host) {
   mf->addRow(QStringLiteral("比热容 cp"), cp_spin_);
   mf->addRow(QStringLiteral("导热系数 k"), k_spin_);
   mf->addRow(QStringLiteral("热膨胀 β"), beta_spin_);
+  buoyancy_model_box_ = new QComboBox;
+  buoyancy_model_box_->addItem(QStringLiteral("Boussinesq（默认）"), QStringLiteral("boussinesq"));
+  buoyancy_model_box_->addItem(QStringLiteral("关闭浮力"), QStringLiteral("none"));
+  buoyancy_model_box_->addItem(QStringLiteral("自定义浮力（二次开发）"), QStringLiteral("custom"));
+  buoyancy_model_box_->setToolTip(
+      QStringLiteral("自然对流 / NC 工况使用。\n"
+                     "自定义：编辑 electromagnetic_ophelie_user_buoyancy.h 后重编 nc_run，"
+                     "再选此项（见 SECONDARY_DEV.md）。"));
+  mf->addRow(QStringLiteral("浮力模型"), buoyancy_model_box_);
 
   sigma_model_ = new QComboBox;
   sigma_model_->addItem(QStringLiteral("常数值"), QStringLiteral("constant"));
@@ -630,11 +674,11 @@ void MainWindow::buildParamPanel(QWidget *host) {
   crucible_mode_->addItem(QStringLiteral("导入 STL (壳体)"), QStringLiteral("import_stl"));
   crucible_mode_->addItem(QStringLiteral("参数化圆柱"), QStringLiteral("parametric_cylinder"));
   id_mm_ = new QDoubleSpinBox;
-  id_mm_->setRange(100, 500);  // 甲方约 283 mm；勿用 50 mm 作下限（易误存成 0.05 m）
+  id_mm_->setRange(100, 500);  // 产品约 283 mm；勿用 50 mm 作下限（易误存成 0.05 m）
   id_mm_->setDecimals(1);
   id_mm_->setSuffix(QStringLiteral(" mm"));
   id_mm_->setValue(283.0);
-  id_mm_->setToolTip(QStringLiteral("熔体内径（米制写入 case）。甲方冷坩埚约 283 mm。"));
+  id_mm_->setToolTip(QStringLiteral("熔体内径（米制写入 case）。冷坩埚约 283 mm。"));
   gf->addRow(QStringLiteral("坩埚几何"), crucible_mode_);
   gf->addRow(QStringLiteral("坩埚内径"), id_mm_);
   display_dp_coil_mm_ = new QDoubleSpinBox;
@@ -723,10 +767,10 @@ void MainWindow::buildParamPanel(QWidget *host) {
   auto *gnote = new QLabel(QStringLiteral(
       "坐标系：中心 (0,0)，轴向 +Z。\n"
       "热电偶底部默认在液面下 12 cm（浸入深度）；Z 为底部绝对高度。\n"
-      "机械搅拌：桨轴偏心约 X=−67 mm；桨叶最低约 180 mm（甲方 CAD）。\n"
+      "机械搅拌：桨轴偏心约 X=−67 mm；桨叶最低约 180 mm（产品 CAD）。\n"
       "液位须高于桨底（默认 230 mm）才能浸没桨叶；数值壁带沿口防溅。\n"
-      "甲方桨 CAD 轴杆长于坩埚壳体属正常（电机轴段高出坩埚）。\n"
-      "熔体粒子按内径参数圆柱生成；壳体/线圈/水冷壁用甲方 STL。\n"
+      "产品桨 CAD 轴杆长于坩埚壳体属正常（电机轴段高出坩埚）。\n"
+      "熔体粒子按内径参数圆柱生成；壳体/线圈/水冷壁用产品 STL。\n"
       "选「参数化圆柱」再「生成粒子」才按新直径造熔体。"));
   gnote->setWordWrap(true);
   gf->addRow(gnote);
@@ -859,7 +903,7 @@ QWidget *MainWindow::buildPrePage() {
   auto *asm_box = new QGroupBox(QStringLiteral("装配与粒子"));
   auto *al = new QVBoxLayout(asm_box);
   stir_box_ = new QCheckBox(QStringLiteral("启用机械搅拌"));
-  stir_box_->setToolTip(QStringLiteral("仅机械搅拌算例显示。可关闭以按无桨工况运行（甲方允许）。"));
+  stir_box_->setToolTip(QStringLiteral("仅机械搅拌算例显示。可关闭以按无桨工况运行（允许）。"));
   al->addWidget(stir_box_);
   prep_hint_ = new QTextEdit;
   prep_hint_->setReadOnly(true);
@@ -1018,6 +1062,8 @@ QWidget *MainWindow::buildRunPage() {
   monitor_series_box_->addItem(QStringLiteral("T_mean"), QStringLiteral("T_mean"));
   monitor_series_box_->addItem(QStringLiteral("dT"), QStringLiteral("dT"));
   monitor_series_box_->addItem(QStringLiteral("residual"), QStringLiteral("residual"));
+  monitor_series_box_->addItem(QStringLiteral("Qmax"), QStringLiteral("Qmax"));
+  monitor_series_box_->addItem(QStringLiteral("err_Qmax"), QStringLiteral("err_Qmax"));
   monitor_series_box_->setItemData(
       3,
       QStringLiteral("来自求解器 stage4.1 日志字段 residual=…（能量/约束诊断残差，可正可负；"
@@ -1027,7 +1073,7 @@ QWidget *MainWindow::buildRunPage() {
   ml->addLayout(mrow);
   monitor_plot_ = new MonitorPlotWidget;
   monitor_plot_->setSeriesNames({QStringLiteral("U_max"), QStringLiteral("T_mean"), QStringLiteral("dT"),
-                                 QStringLiteral("residual")});
+                                 QStringLiteral("residual"), QStringLiteral("Qmax"), QStringLiteral("err_Qmax")});
   monitor_plot_->setActiveSeries(QStringLiteral("U_max"));
   ml->addWidget(monitor_plot_, 3);
   monitor_text_ = new QPlainTextEdit;
@@ -1348,7 +1394,7 @@ bool MainWindow::convertCadToStl(const QString &cadPath, const QString &stlOutPa
   if (tool.isEmpty()) {
     if (error)
       *error = QStringLiteral(
-          "找不到 ophelie-cad-import。请设置 OPHELIE_CAD_IMPORT，或确保 linux_src/bin/ 下有该工具。");
+          "找不到 CAD 导入工具。请设置 OPHELIE_CAD_IMPORT，或确保 linux_src/bin/ 下有该工具。");
     return false;
   }
 
@@ -1414,8 +1460,27 @@ void MainWindow::onCaseChanged(int index) {
   validated_ok_ = false;
   prep_check_acked_ = false;
   run_check_acked_ = false;
+  if (validation_box_) {
+    validation_box_->blockSignals(true);
+    validation_box_->setCurrentIndex(0);
+    validation_box_->blockSignals(false);
+  }
   const bool stir = case_box_->itemData(index).toString() == QStringLiteral("stir");
   loadExample(stir);
+}
+
+void MainWindow::onValidationChanged(int index) {
+  validated_ok_ = false;
+  prep_check_acked_ = false;
+  run_check_acked_ = false;
+  if (!validation_box_) return;
+  const QString id = validation_box_->itemData(index).toString();
+  if (id.isEmpty()) {
+    const bool stir = case_box_ && case_box_->currentData().toString() == QStringLiteral("stir");
+    loadExample(stir);
+    return;
+  }
+  loadValidationExample(id);
 }
 
 void MainWindow::loadExample(bool stirring) {
@@ -1424,13 +1489,32 @@ void MainWindow::loadExample(bool stirring) {
   const QString root = linuxSrcRoot();
   if (root.isEmpty()) {
     QMessageBox::warning(this, QStringLiteral("找不到示例"),
-                         QStringLiteral("请设置 OPHELIE_LINUX_SRC，或从仓库根启动。"));
+                         QStringLiteral("请设置软件资源目录（OPHELIE_LINUX_SRC），或从仓库根启动。"));
     return;
   }
   const QString path = root + (stirring ? QStringLiteral("/examples/mechanical-stirring/case.json")
                                         : QStringLiteral("/examples/natural-convection/case.json"));
   loadProjectPath(path);
   applyDefaultProjectNameIfNeeded(stirring);
+}
+
+void MainWindow::loadValidationExample(const QString &relDir) {
+  case_allows_stir_toggle_ = false;
+  validated_ok_ = false;
+  const QString root = linuxSrcRoot();
+  if (root.isEmpty()) {
+    QMessageBox::warning(this, QStringLiteral("找不到示例"),
+                         QStringLiteral("请设置软件资源目录（OPHELIE_LINUX_SRC），或从仓库根启动。"));
+    return;
+  }
+  const QString path = root + QStringLiteral("/examples/validation/") + relDir + QStringLiteral("/case.json");
+  loadProjectPath(path);
+}
+
+bool MainWindow::isValidationProject() const {
+  return project_.root().value(QStringLiteral("case_kind")).toString() == QStringLiteral("validation") ||
+         project_.root().value(QStringLiteral("schema_version")).toString() ==
+             QStringLiteral("ophelie-validation-2026-12-03");
 }
 
 void MainWindow::openCustomProject() {
@@ -1445,10 +1529,46 @@ void MainWindow::loadProjectPath(const QString &path) {
     QMessageBox::warning(this, QStringLiteral("打开失败"), err);
     return;
   }
-  case_allows_stir_toggle_ = project_.stirringEnabled();
-  case_box_->blockSignals(true);
-  case_box_->setCurrentIndex(project_.stirringEnabled() ? 1 : 0);
-  case_box_->blockSignals(false);
+  const bool validation = isValidationProject();
+  case_allows_stir_toggle_ = !validation && project_.stirringEnabled();
+  if (case_box_) {
+    case_box_->blockSignals(true);
+    if (!validation) case_box_->setCurrentIndex(project_.stirringEnabled() ? 1 : 0);
+    case_box_->blockSignals(false);
+  }
+  if (validation_box_) {
+    QString want;
+    const QString cid = project_.root().value(QStringLiteral("case_id")).toString();
+    if (cid.contains(QStringLiteral("french")) || cid.contains(QStringLiteral("stirring_em")))
+      want = QStringLiteral("french_stirring_em");
+    else if (cid.contains(QStringLiteral("team7")))
+      want = QStringLiteral("team7_aphi");
+    else if (cid.contains(QStringLiteral("cylinder"))) want = QStringLiteral("analytic_cylinder");
+    else if (cid.contains(QStringLiteral("dvd")) || cid.contains(QStringLiteral("square_cavity_nc")))
+      want = QStringLiteral("dvd_cavity");
+    else if (cid.contains(QStringLiteral("heating")) || cid.contains(QStringLiteral("thermal1d")))
+      want = QStringLiteral("cavity_heating");
+    else if (cid.contains(QStringLiteral("zheng"))) want = QStringLiteral("zheng_fig12");
+    else if (cid.contains(QStringLiteral("viscous"))) want = QStringLiteral("order_viscous");
+    else if (cid.contains(QStringLiteral("heat_order")) || cid.contains(QStringLiteral("heat")))
+      want = QStringLiteral("order_heat");
+    else if (cid.contains(QStringLiteral("fzg"))) want = QStringLiteral("fzg_typec_piv");
+    // Prefer path segment when available.
+    const QString abs = QFileInfo(path).absolutePath();
+    for (const auto &id :
+         {QStringLiteral("french_stirring_em"), QStringLiteral("team7_aphi"), QStringLiteral("analytic_cylinder"),
+          QStringLiteral("dvd_cavity"), QStringLiteral("cavity_heating"), QStringLiteral("zheng_fig12"),
+          QStringLiteral("order_viscous"), QStringLiteral("order_heat"), QStringLiteral("fzg_typec_piv")}) {
+      if (abs.contains(QStringLiteral("/validation/") + id)) {
+        want = id;
+        break;
+      }
+    }
+    validation_box_->blockSignals(true);
+    const int i = validation_box_->findData(want);
+    validation_box_->setCurrentIndex(validation ? (i >= 0 ? i : 0) : 0);
+    validation_box_->blockSignals(false);
+  }
   pre_geom_user_check_.clear();
   pre_display_mode_ = 2;
   if (view_mode_) {
@@ -1458,7 +1578,7 @@ void MainWindow::loadProjectPath(const QString &path) {
   }
   refreshUiFromProject();
   reloadAssemblyView();
-  onLogLine(QStringLiteral("已打开甲方示例/项目: %1").arg(path));
+  onLogLine(QStringLiteral("已打开示例/项目: %1").arg(path));
 }
 
 void MainWindow::refreshUiFromProject() {
@@ -1563,6 +1683,23 @@ void MainWindow::refreshUiFromProject() {
   cp_spin_->setValue(project_.cp());
   k_spin_->setValue(project_.conductivity());
   beta_spin_->setValue(project_.beta());
+  if (buoyancy_model_box_) {
+    const int i = buoyancy_model_box_->findData(project_.buoyancyModel());
+    buoyancy_model_box_->setCurrentIndex(i >= 0 ? i : 0);
+    buoyancy_model_box_->setEnabled(!project_.stirringEnabled());
+    buoyancy_model_box_->setToolTip(
+        project_.stirringEnabled()
+            ? QStringLiteral("浮力模型仅自然对流 / NC 工况使用。")
+            : QStringLiteral("自然对流 / NC 工况使用。\n"
+                             "自定义：编辑 electromagnetic_ophelie_user_buoyancy.h 后重编 nc_run，"
+                             "再选此项（见 SECONDARY_DEV.md）。"));
+  }
+  if (paddle_constitutive_box_) {
+    const int i = paddle_constitutive_box_->findData(project_.paddleConstitutive());
+    paddle_constitutive_box_->blockSignals(true);
+    paddle_constitutive_box_->setCurrentIndex(i >= 0 ? i : 0);
+    paddle_constitutive_box_->blockSignals(false);
+  }
   freq_spin_->setValue(project_.frequencyHz());
   current_spin_->setValue(project_.coilCurrentA());
   {
@@ -1589,20 +1726,26 @@ void MainWindow::refreshUiFromProject() {
   if (hydro_min_time_spin_) hydro_min_time_spin_->setValue(project_.hydroSettleMinTimeS());
 
   param_title_->setText(project_.paramTitle());
-  if (project_.stirringEnabled()) {
+  if (isValidationProject()) {
+    status_mode_->setText(QStringLiteral("模式: %1").arg(project_.projectName()));
+    prep_hint_->setPlainText(
+        QStringLiteral("专项算例：多数直跑专用二进制；冷坩埚搅拌 EM / TEAM7 需先生成粒子（Reload）。\n"
+                       "参数面板只读。对比写入 runs/…/validation_report.json 与 metrics/；\n"
+                       "后处理可查看粒子帧与场着色（若本算例写出了 VTP）。"));
+  } else if (project_.stirringEnabled()) {
     status_mode_->setText(project_.paddleIsRigid()
-                              ? QStringLiteral("模式: 甲方搅拌 / 刚体桨")
-                              : QStringLiteral("模式: 甲方搅拌 / 弹性桨"));
+                              ? QStringLiteral("模式: 机械搅拌 / 刚体桨")
+                              : QStringLiteral("模式: 机械搅拌 / 弹性桨"));
+    prep_hint_->setPlainText(
+        QStringLiteral("机械搅拌：默认刚体桨 + 温场初场 + 规定热功率形状。\n"
+                       "可在「桨模式」改选弹性（高级，短窗观察）；长跑请保持刚体。\n"
+                       "流程：填写项目名 → 检查输入 → 生成粒子（须 H=230 mm Reload）→ 计算。"));
   } else {
-    status_mode_->setText(QStringLiteral("模式: 甲方自然对流"));
+    status_mode_->setText(QStringLiteral("模式: 自然对流"));
+    prep_hint_->setPlainText(
+        QStringLiteral("自然对流：温场初场 + 周期 EM + 目标吸收功率。\n"
+                       "流程：填写项目名 → 检查输入 → 生成粒子（H=230）→ 计算。"));
   }
-  prep_hint_->setPlainText(
-      case_allows_stir_toggle_
-          ? QStringLiteral("甲方搅拌（Doc248）：默认刚体桨 + Fig8a 温场初场 + Fig10 Q 形状 + 15 kW 目标热。\n"
-                           "可在「桨模式」改选弹性（高级，短窗观察）；长跑请保持刚体。\n"
-                           "流程：填写项目名 → 检查输入 → 生成粒子（须 H=230 mm Reload）→ 计算。")
-          : QStringLiteral("甲方自然对流（Doc248 C0）：GPT 温场初场 + 周期 EM + 18 kW 目标吸收（ASSUMED）。\n"
-                           "勿标文献 PASS。流程：填写项目名 → 检查输入 → 生成粒子（H=230）→ 计算。"));
   project_info_->setPlainText(QStringLiteral("%1\n路径: %2")
                                   .arg(project_.acceptanceSummary(), project_.casePath()));
 
@@ -1631,6 +1774,57 @@ void MainWindow::refreshUiFromProject() {
     addBody(QStringLiteral("thermocouple"), QStringLiteral("热电偶"), false, false);
   }
   updateMeltPreviewBanner();
+  setValidationParamsLocked(isValidationProject());
+}
+
+void MainWindow::setValidationParamsLocked(bool locked) {
+  if (param_tabs_) param_tabs_->setEnabled(!locked);
+  // Keep project name editable so用户可另存结果目录；参数页本身灰掉。
+  if (case_box_) case_box_->setEnabled(!locked);
+}
+
+void MainWindow::showValidationReportSummary(const QString &runDir) {
+  if (runDir.isEmpty()) return;
+  const QString vr = QDir(runDir).filePath(QStringLiteral("validation_report.json"));
+  if (!QFileInfo::exists(vr)) return;
+  QFile f(vr);
+  if (!f.open(QIODevice::ReadOnly)) return;
+  const auto o = QJsonDocument::fromJson(f.readAll()).object();
+  QStringList lines;
+  lines << QStringLiteral("算例对比摘要");
+  const QString qty = o.value(QStringLiteral("compare_quantity")).toString();
+  const QString refn = o.value(QStringLiteral("reference_note")).toString();
+  const QString refv = o.value(QStringLiteral("reference_value")).toString();
+  const QString meas = o.value(QStringLiteral("measured")).toString();
+  const QString err = o.value(QStringLiteral("error")).toString();
+  const QJsonValue tolv = o.value(QStringLiteral("tol"));
+  const QString tol = tolv.isDouble() ? QString::number(tolv.toDouble())
+                                     : (tolv.isString() ? tolv.toString()
+                                                       : o.value(QStringLiteral("gate_tol")).toVariant().toString());
+  if (!qty.isEmpty()) lines << QStringLiteral("对比量: %1").arg(qty);
+  if (!refv.isEmpty()) lines << QStringLiteral("目标/参考值: %1").arg(refv);
+  if (!refn.isEmpty()) lines << QStringLiteral("参考说明: %1").arg(refn);
+  if (!meas.isEmpty()) lines << QStringLiteral("计算值: %1").arg(meas);
+  if (!err.isEmpty()) lines << QStringLiteral("误差: %1").arg(err);
+  if (!tol.isEmpty()) lines << QStringLiteral("门槛: %1").arg(tol);
+  lines << QStringLiteral("passed=%1").arg(o.value(QStringLiteral("passed")).toInt());
+  const QString head = o.value(QStringLiteral("headline")).toString();
+  if (!head.isEmpty()) lines << head;
+  lines << vr;
+  if (monitor_text_) monitor_text_->setPlainText(lines.join(QLatin1Char('\n')));
+  if (post_curve_hint_) {
+    post_curve_hint_->setText(
+        QStringLiteral("%1\n（后处理场着色取决于本算例是否写出 VTP 帧）").arg(lines.mid(0, lines.size() - 1).join(QStringLiteral(" · "))));
+  }
+  // Ensure monitor can show validation-specific series if CSV has them.
+  if (monitor_series_box_) {
+    auto ensure = [&](const QString &name) {
+      if (monitor_series_box_->findData(name) < 0) monitor_series_box_->addItem(name, name);
+    };
+    ensure(QStringLiteral("Qmax"));
+    ensure(QStringLiteral("err_Qmax"));
+    ensure(QStringLiteral("residual"));
+  }
 }
 
 void MainWindow::updateMeltPreviewBanner() {
@@ -1843,10 +2037,49 @@ void MainWindow::loadPostCurvesFromRunDir(const QString &runDir) {
     }
   }
 
+  // FZG pinion profile: d_m vs V/Vt (literature + SPH)
+  QStringList profileCandidates = {
+      QDir(runDir).filePath(QStringLiteral("pinion_vs_literature_curves.csv")),
+      QDir(runDir).filePath(QStringLiteral("metrics/pinion_vs_literature_curves.csv")),
+  };
+  for (const QString &prof : profileCandidates) {
+    if (!QFileInfo::exists(prof)) continue;
+    QFile f(prof);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
+    const QString header = QString::fromUtf8(f.readLine()).trimmed();
+    const QStringList hcols = header.split(QLatin1Char(','));
+    const int i_d = hcols.indexOf(QStringLiteral("d_m"));
+    const int i_lit = hcols.indexOf(QStringLiteral("literature_V_over_Vt"));
+    const int i_sph = hcols.indexOf(QStringLiteral("sph_V_over_Vt"));
+    if (i_d < 0 || i_lit < 0) continue;
+    const QString litName = QStringLiteral("文献小轮 V/Vt");
+    const QString sphName = QStringLiteral("计算小轮 V/Vt");
+    if (!series.contains(litName)) series << litName;
+    if (i_sph >= 0 && !series.contains(sphName)) series << sphName;
+    while (!f.atEnd()) {
+      const QString line = QString::fromUtf8(f.readLine()).trimmed();
+      if (line.isEmpty()) continue;
+      const QStringList cols = line.split(QLatin1Char(','));
+      if (cols.size() <= std::max(i_d, i_lit)) continue;
+      bool ok_d = false, ok_v = false;
+      const double d = cols.at(i_d).toDouble(&ok_d);
+      const double vlit = cols.at(i_lit).toDouble(&ok_v);
+      if (ok_d && ok_v) buffered[litName].append(QPointF(d, vlit));
+      if (i_sph >= 0 && cols.size() > i_sph) {
+        bool ok_s = false;
+        const double vs = cols.at(i_sph).toDouble(&ok_s);
+        if (ok_d && ok_s) buffered[sphName].append(QPointF(d, vs));
+      }
+    }
+    break;
+  }
+
   if (series.isEmpty()) {
     if (post_curve_hint_)
-      post_curve_hint_->setText(
-          QStringLiteral("目录中未找到 probes_timeseries.csv / monitor_timeseries.csv：\n%1").arg(runDir));
+      post_curve_hint_->setText(QStringLiteral(
+          "目录中未找到 probes_timeseries.csv / monitor_timeseries.csv / "
+          "pinion_vs_literature_curves.csv：\n%1")
+                                    .arg(runDir));
     return;
   }
 
@@ -1857,10 +2090,16 @@ void MainWindow::loadPostCurvesFromRunDir(const QString &runDir) {
   post_curve_series_->blockSignals(true);
   post_curve_series_->clear();
   for (const QString &s : series) post_curve_series_->addItem(s, s);
-  // Prefer thermocouple series
+  // Prefer thermocouple, then FZG pinion SPH curve
   int prefer = 0;
   for (int i = 0; i < series.size(); ++i) {
     if (series.at(i).contains(QStringLiteral("热电偶"))) {
+      prefer = i;
+      break;
+    }
+  }
+  for (int i = 0; i < series.size(); ++i) {
+    if (series.at(i).contains(QStringLiteral("计算小轮"))) {
       prefer = i;
       break;
     }
@@ -1878,6 +2117,13 @@ void MainWindow::applyParamsToProject() {
   // 参数变更后需重新检查输入
   // validated_ok_ 由显式检查置位；此处不自动清除以免保存时误伤
   if (project_name_edit_) project_.setProjectName(project_name_edit_->text());
+  if (isValidationProject()) {
+    // Do not overwrite validation argv / binary_key with product NC/stir fields.
+    if (top_backend_box_) project_.setBackend(top_backend_box_->currentData().toString());
+    else if (backend_box_) project_.setBackend(backend_box_->currentData().toString());
+    if (results_root_edit_) project_.setResultsRoot(results_root_edit_->text().trimmed());
+    return;
+  }
   if (case_allows_stir_toggle_ && stir_box_) project_.setStirringEnabled(stir_box_->isChecked());
   else if (!case_allows_stir_toggle_) project_.setStirringEnabled(false);
   if (case_allows_stir_toggle_ && project_.stirringEnabled() && paddle_mode_box_)
@@ -1933,6 +2179,9 @@ void MainWindow::applyParamsToProject() {
   project_.setCp(cp_spin_->value());
   project_.setConductivity(k_spin_->value());
   project_.setBeta(beta_spin_->value());
+  if (buoyancy_model_box_) project_.setBuoyancyModel(buoyancy_model_box_->currentData().toString());
+  if (paddle_constitutive_box_)
+    project_.setPaddleConstitutive(paddle_constitutive_box_->currentData().toString());
   project_.setFrequencyHz(freq_spin_->value());
   project_.setCoilCurrentA(current_spin_->value());
   project_.setCrucibleGeomMode(crucible_mode_->currentData().toString());
@@ -2304,6 +2553,25 @@ QStringList MainWindow::selectedPrepareBodies() const {
 void MainWindow::prepareParticles() {
   if (project_.casePath().isEmpty()) return;
   applyParamsToProject();
+  if (isValidationProject()) {
+    QString summary;
+    if (!runLocalValidation(&summary)) {
+      QMessageBox::warning(this, QStringLiteral("检查未通过"), summary);
+      return;
+    }
+    if (top_backend_box_) {
+      project_.setBackend(top_backend_box_->currentData().toString());
+      syncBackendBoxes(project_.backend());
+    }
+    QDir().mkpath(projectPreparedDir());
+    if (prep_log_) prep_log_->clear();
+    appendPrepLog(QStringLiteral("算例：写入 prepared stub（跳过松弛 / Reload）"));
+    awaiting_prepare_ = true;
+    awaiting_run_ = false;
+    setBusy(true);
+    solver_.prepare(project_.casePath(), projectPreparedDir());
+    return;
+  }
   applyPrepareBodiesToProject();
   if (!prep_check_acked_) {
     showPrepSettingsSummary();
@@ -2691,7 +2959,7 @@ void MainWindow::clearRunMonitors() {
   if (monitor_plot_) monitor_plot_->clear();
   if (monitor_plot_) {
     monitor_plot_->setSeriesNames({QStringLiteral("U_max"), QStringLiteral("T_mean"), QStringLiteral("dT"),
-                                   QStringLiteral("residual")});
+                                   QStringLiteral("residual"), QStringLiteral("Qmax"), QStringLiteral("err_Qmax")});
     if (monitor_series_box_) monitor_plot_->setActiveSeries(monitor_series_box_->currentData().toString());
   }
   if (log_text_) log_text_->clear();
@@ -2711,27 +2979,32 @@ void MainWindow::refreshMonitorFromCsv() {
                                  : QDir(current_run_dir_).filePath(QStringLiteral("monitor_timeseries.csv"));
   if (monitor_plot_ && QFileInfo::exists(mon_path)) {
     monitor_plot_->clear();
-    monitor_plot_->setSeriesNames(
-        {QStringLiteral("U_max"), QStringLiteral("T_mean"), QStringLiteral("dT"), QStringLiteral("residual")});
+    monitor_plot_->setSeriesNames({QStringLiteral("U_max"), QStringLiteral("T_mean"), QStringLiteral("dT"),
+                                   QStringLiteral("residual"), QStringLiteral("Qmax"), QStringLiteral("err_Qmax")});
     QFile f(mon_path);
     if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
       const QString header = QString::fromUtf8(f.readLine());
-      const bool has_phase = header.contains(QStringLiteral("phase"));
-      const int i_t = has_phase ? 3 : 2;
-      const int i_u = has_phase ? 4 : 3;
-      const int i_tm = has_phase ? 5 : 4;
-      const int i_dt = has_phase ? 6 : 5;
-      const int i_res = has_phase ? 7 : 6;
+      const QStringList hdr = header.trimmed().split(QLatin1Char(','));
+      auto colOf = [&](const QString &name) -> int { return hdr.indexOf(name); };
+      const int i_t = colOf(QStringLiteral("physical_time_s"));
+      const int i_wall = colOf(QStringLiteral("wall_time_s"));
+      const int i_u = colOf(QStringLiteral("U_max"));
+      const int i_tm = colOf(QStringLiteral("T_mean"));
+      const int i_dt = colOf(QStringLiteral("dT"));
+      const int i_res = colOf(QStringLiteral("residual"));
+      const int i_q = colOf(QStringLiteral("Qmax"));
+      const int i_eq = colOf(QStringLiteral("err_Qmax"));
       while (!f.atEnd()) {
         const QString line = QString::fromUtf8(f.readLine()).trimmed();
         if (line.isEmpty()) continue;
         const QStringList cols = line.split(QLatin1Char(','));
-        if (cols.size() <= i_res) continue;
         bool ok_t = false;
-        const double t = cols.at(i_t).toDouble(&ok_t);
+        double t = 0;
+        if (i_t >= 0 && i_t < cols.size() && !cols.at(i_t).isEmpty()) t = cols.at(i_t).toDouble(&ok_t);
+        if (!ok_t && i_wall >= 0 && i_wall < cols.size()) t = cols.at(i_wall).toDouble(&ok_t);
         if (!ok_t) continue;
         auto add = [&](int col, const QString &name) {
-          if (col >= cols.size() || cols.at(col).isEmpty()) return;
+          if (col < 0 || col >= cols.size() || cols.at(col).isEmpty()) return;
           bool ok = false;
           const double v = cols.at(col).toDouble(&ok);
           if (ok) monitor_plot_->appendPoint(name, t, v);
@@ -2740,6 +3013,8 @@ void MainWindow::refreshMonitorFromCsv() {
         add(i_tm, QStringLiteral("T_mean"));
         add(i_dt, QStringLiteral("dT"));
         add(i_res, QStringLiteral("residual"));
+        add(i_q, QStringLiteral("Qmax"));
+        add(i_eq, QStringLiteral("err_Qmax"));
       }
     }
     if (monitor_series_box_) monitor_plot_->setActiveSeries(monitor_series_box_->currentData().toString());
@@ -3251,19 +3526,29 @@ void MainWindow::setBusy(bool busy) {
   for (auto *w : std::initializer_list<QWidget *>{
            melt_mm_, t0_spin_, heat_mode_, cooling_mode_, h_side_spin_, h_bottom_spin_, h_free_spin_,
            emissivity_spin_, t_cool_spin_, power_kw_, dp_mm_, end_spin_, out_int_spin_, backend_box_, sigma_spin_,
-           mu_spin_, rho_spin_, cp_spin_, k_spin_, beta_spin_, freq_spin_, current_spin_, id_mm_, relax_spin_,
-           vtp_every_spin_, hydro_spin_, hydro_u_quiet_spin_, hydro_quiet_steps_spin_, hydro_min_time_spin_, case_box_,
-           top_backend_box_}) {
+           mu_spin_, rho_spin_, cp_spin_, k_spin_, beta_spin_, buoyancy_model_box_, freq_spin_, current_spin_,
+           id_mm_, relax_spin_, vtp_every_spin_, hydro_spin_, hydro_u_quiet_spin_, hydro_quiet_steps_spin_,
+           hydro_min_time_spin_, case_box_, validation_box_, top_backend_box_}) {
     if (w) w->setEnabled(!busy);
   }
   if (!busy) {
     applyCoolingBoundaryPreset(false);
     applyHeatingModeUi();
     applyPaddleModeUi();
+    if (buoyancy_model_box_) {
+      const bool nc = !(case_allows_stir_toggle_ && stir_box_ && stir_box_->isChecked());
+      buoyancy_model_box_->setEnabled(nc);
+    }
   }
   stir_box_->setEnabled(!busy && case_allows_stir_toggle_);
   const bool stir_on = case_allows_stir_toggle_ && stir_box_ && stir_box_->isChecked();
   if (paddle_mode_box_) paddle_mode_box_->setEnabled(!busy && stir_on);
+  if (paddle_constitutive_box_) {
+    const bool elastic =
+        stir_on && paddle_mode_box_ &&
+        paddle_mode_box_->currentData().toString() == QStringLiteral("elastic_driven");
+    paddle_constitutive_box_->setEnabled(!busy && elastic);
+  }
   rpm_spin_->setEnabled(!busy && stir_on);
   paddle_h_mm_->setEnabled(!busy && stir_on);
   ramp_spin_->setEnabled(!busy && stir_on);
@@ -3453,9 +3738,12 @@ void MainWindow::onEventLine(const QString &line) {
         add("T_mean");
         add("dT");
         add("residual");
+        add("Qmax");
+        add("err_Qmax");
       }
       if (monitor_text_ && (o.contains(QStringLiteral("residual")) || o.contains(QStringLiteral("T_mean")) ||
-                            o.contains(QStringLiteral("U_max")))) {
+                            o.contains(QStringLiteral("U_max")) || o.contains(QStringLiteral("Qmax")) ||
+                            o.contains(QStringLiteral("err_Qmax")))) {
         monitor_text_->appendPlainText(
             QStringLiteral("%1 t=%2 N=%3 U_max=%4 T_mean=%5 dT=%6 residual=%7")
                 .arg(tag)
@@ -3559,9 +3847,40 @@ void MainWindow::onSolverFinished(int code, SolverProcess::Stage stage) {
     if (code == 0) {
       refreshPostFrames();
       if (run_status_) run_status_->setText(QStringLiteral("(已完成)"));
-      QMessageBox::information(this, QStringLiteral("计算完成"),
-                               QStringLiteral("计算已正常结束。\n结果目录:\n%1\n可到「后处理」查看帧。")
-                                   .arg(current_run_dir_.isEmpty() ? QStringLiteral("(未知)") : current_run_dir_));
+      QString extra;
+      if (!current_run_dir_.isEmpty()) {
+        showValidationReportSummary(current_run_dir_);
+        const QString vr = QDir(current_run_dir_).filePath(QStringLiteral("validation_report.json"));
+        if (QFileInfo::exists(vr)) {
+          QFile f(vr);
+          if (f.open(QIODevice::ReadOnly)) {
+            const auto o = QJsonDocument::fromJson(f.readAll()).object();
+            const QString qty = o.value(QStringLiteral("compare_quantity")).toString();
+            const QString refv = o.value(QStringLiteral("reference_value")).toString(
+                o.value(QStringLiteral("reference_note")).toString());
+            const QString meas = o.value(QStringLiteral("measured")).toString();
+            const QString err = o.value(QStringLiteral("error")).toString();
+            const QString tol = o.value(QStringLiteral("tol")).toString(
+                o.value(QStringLiteral("gate_tol")).toVariant().toString());
+            const QString head = o.value(QStringLiteral("headline")).toString();
+            const int passed = o.value(QStringLiteral("passed")).toInt();
+            QStringList bits;
+            if (!qty.isEmpty()) bits << QStringLiteral("对比量: %1").arg(qty);
+            if (!refv.isEmpty()) bits << QStringLiteral("目标/参考: %1").arg(refv);
+            if (!meas.isEmpty()) bits << QStringLiteral("计算值: %1").arg(meas);
+            if (!err.isEmpty()) bits << QStringLiteral("误差: %1").arg(err);
+            if (!tol.isEmpty()) bits << QStringLiteral("门槛: %1").arg(tol);
+            bits << QStringLiteral("passed=%1").arg(passed);
+            if (!head.isEmpty()) bits << head;
+            extra = QStringLiteral("\n\n%1\n详见 validation_report.json / metrics/").arg(bits.join(QLatin1Char('\n')));
+          }
+        }
+      }
+      QMessageBox::information(
+          this, QStringLiteral("计算完成"),
+          QStringLiteral("计算已正常结束。\n结果目录:\n%1\n可到「后处理」查看帧（VTP/曲线）。%2")
+              .arg(current_run_dir_.isEmpty() ? QStringLiteral("(未知)") : current_run_dir_)
+              .arg(extra));
     } else if (stage == SolverProcess::Stage::Cancelled) {
       if (run_status_) run_status_->setText(QStringLiteral("(已停止)"));
       QMessageBox::warning(this, QStringLiteral("计算已停止"),
@@ -3606,6 +3925,7 @@ void MainWindow::refreshPostFrames() {
   }
   rebuildPostFrameIndex(raw);
   loadPostCurvesFromRunDir(current_run_dir_);
+  if (!current_run_dir_.isEmpty()) showValidationReportSummary(current_run_dir_);
 }
 
 bool MainWindow::isIgnoredPostVtpName(const QString &fileName) {
@@ -3949,12 +4269,12 @@ void MainWindow::openInParaView() {
 }
 
 QString MainWindow::defaultProjectName(bool stirring) const {
-  return stirring ? QStringLiteral("甲方搅拌") : QStringLiteral("甲方自然对流");
+  return stirring ? QStringLiteral("机械搅拌") : QStringLiteral("自然对流");
 }
 
 QString MainWindow::userProjectsRoot() const {
   const QString root = linuxSrcRoot();
-  if (root.isEmpty()) return QDir::home().filePath(QStringLiteral("OPHELIE_Projects"));
+  if (root.isEmpty()) return QDir::home().filePath(QStringLiteral("ColdCrucible_Projects"));
   return QDir(root).filePath(QStringLiteral("user_projects"));
 }
 
@@ -3970,8 +4290,8 @@ bool MainWindow::projectNamePathConflict(const QString &name, QString *conflict_
 }
 
 void MainWindow::applyElectromagneticHeatingDefaults() {
-  // 甲方工况：频率默认 100 kHz。
-  // 电流甲方未实测确认：填入演示假定电流 800 A 作 EM 种子（写入 case，供 --coil-current）。
+  // 产品工况：频率默认 100 kHz。
+  // 电流未实测确认：填入演示假定电流 800 A 作 EM 种子（写入 case，供 --coil-current）。
   // 熔体入热由「熔体吸收功率」经 spatial_frozen_q / --target-power 控制。
   constexpr double kClientFreqHz = 100000.0;
   constexpr double kDemoCurrentA = 800.0;
@@ -3995,6 +4315,7 @@ void MainWindow::applyHeatingModeUi() {
   // 规定体积热 / 搅拌 ASSUMED：只需目标热功率；频率/电流/σ 灰显。
   // 电磁加热：功率 + 频率 + 电流 + σ 均可编辑。
   if (!heat_mode_) return;
+  if (isValidationProject()) return;
   const QString mode = heat_mode_->currentData().toString();
   const bool em =
       (mode == QStringLiteral("spatial_frozen_q") || mode == QStringLiteral("fixed_absorbed_power"));
@@ -4006,13 +4327,13 @@ void MainWindow::applyHeatingModeUi() {
     power_kw_->setEnabled(has_heat);
     power_kw_->setToolTip(
         has_heat
-            ? (em ? QStringLiteral("目标吸收功率 → --target-absorbed-power（甲方 NC 默认 18 kW，ASSUMED）。")
-                  : QStringLiteral("目标热功率 → --heat-power（甲方搅拌默认 15 kW，ASSUMED；Q CSV 只定形状）。"))
+            ? (em ? QStringLiteral("目标吸收功率 → --target-absorbed-power（自然对流 默认 18 kW，ASSUMED）。")
+                  : QStringLiteral("目标热功率 → --heat-power（机械搅拌默认 15 kW，ASSUMED；Q CSV 只定形状）。"))
             : QStringLiteral("当前为「无加热 / 等温」，不使用吸收功率。"));
   }
   if (freq_spin_) {
     freq_spin_->setEnabled(em);
-    freq_spin_->setToolTip(em ? QStringLiteral("线圈频率（甲方默认 100 kHz）。")
+    freq_spin_->setToolTip(em ? QStringLiteral("线圈频率（默认 100 kHz）。")
                               : QStringLiteral("仅「电磁加热」可改。"));
   }
   if (current_spin_) {
@@ -4046,6 +4367,14 @@ void MainWindow::applyPaddleModeUi() {
     paddle_mode_box_->setEnabled(stir);
   }
   if (paddle_mode_label_) paddle_mode_label_->setVisible(stir);
+  const bool elastic =
+      stir && paddle_mode_box_ &&
+      paddle_mode_box_->currentData().toString() == QStringLiteral("elastic_driven");
+  if (paddle_constitutive_box_) {
+    paddle_constitutive_box_->setVisible(elastic);
+    paddle_constitutive_box_->setEnabled(elastic);
+  }
+  if (paddle_constitutive_label_) paddle_constitutive_label_->setVisible(elastic);
   if (!stir || !paddle_mode_box_ || !heat_mode_) return;
   const bool rigid = paddle_mode_box_->currentData().toString() == QStringLiteral("prescribed_rigid_rotation");
   // Soft-suggest heating mode when user switches paddle mode (do not fight explicit EM choices).
@@ -4087,7 +4416,7 @@ void MainWindow::applyCoolingBoundaryPreset(bool fill_defaults) {
     }
   }
   if (cooling_note_) {
-    // 甲方要求：文献水冷项不跟长注释；绝热/等温壁保留一行短说明。
+    // 产品要求：文献水冷项不跟长注释；绝热/等温壁保留一行短说明。
     if (mode == QStringLiteral("french_natural")) {
       cooling_note_->clear();
       cooling_note_->setVisible(false);

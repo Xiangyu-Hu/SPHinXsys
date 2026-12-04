@@ -4,7 +4,7 @@
  *
  * Geometry follows Doc software plan / Doc229:
  *   - melt from inner radius + provisional liquid depth (NOT shell STL fill)
- *   - R≈0.1415 m, H_melt default 0.180 m (provisional), bottom at z≈0.001 m
+ *   - R≈0.1415 m, H_melt default 0.230 m (Doc248/249 NC fill), bottom at z≈0.001 m
  *   - writes melt/probe JSON and effective material snapshot; Reload for later NC short runs
  *
  * Pattern mirrors test_3d_ophelie_french_natural_glass_relax.

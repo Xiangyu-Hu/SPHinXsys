@@ -12,10 +12,19 @@ from .backend import BACKENDS, describe_backend_availability
 from .case_io import load_case
 from .events import emit
 from .inspect_run import import_history, inspect_run
-from .paths import DEFAULT_BUILD, LINUX_SRC_ROOT, REPO_ROOT, TARGETS, examples_root, resolve_binary
+from .paths import (
+    DEFAULT_BUILD,
+    LINUX_SRC_ROOT,
+    REPO_ROOT,
+    TARGETS,
+    examples_root,
+    resolve_binary,
+    validation_catalog,
+)
 from .prepare import prepare
 from .run import run
 from .validate import validate_case
+from .validation import list_validation_examples
 
 
 def cmd_info(_: argparse.Namespace) -> int:
@@ -45,7 +54,14 @@ def cmd_info(_: argparse.Namespace) -> int:
             "mechanical_stirring_elastic_driven": True,
             "full_revolution": False,
             "online_em": False,
-            "note": "F1 prescribed heat != EM; E2 short window != full revolution",
+            "validation_menu": True,
+            "note": "F1 prescribed heat != EM; E2 short window != full revolution; Rushton deferred",
+        },
+        "validation": {
+            "catalog": validation_catalog(),
+            "examples": list_validation_examples(),
+            "deferred": ["rushton_si1000"],
+            "report": "runs/<id>/validation_report.json + metrics/ (≤10% gates); post UI shows VTP/curves",
         },
         "binaries": bins,
         "gui": {
@@ -119,6 +135,19 @@ def cmd_selfcheck(_: argparse.Namespace) -> int:
             continue
         rep = validate_case(load_case(cfg))
         add(aid, "PASS" if rep["ok"] else "FAIL", f"mechanics={rep.get('mechanics_mode')}")
+
+    val_rows = list_validation_examples()
+    add("A02_validation_menu", "PASS" if len(val_rows) >= 8 else "FAIL", f"n={len(val_rows)}")
+    for row in val_rows:
+        cfg = Path(row["path"])
+        rep = validate_case(load_case(cfg))
+        # Binary may be unbuilt; schema/argv must still validate structurally except MISSING_BINARY.
+        hard = [i for i in rep.get("issues", []) if i.get("severity") == "error" and i.get("code") != "MISSING_BINARY"]
+        add(
+            f"A02_val_{row['id']}",
+            "PASS" if not hard else "FAIL",
+            f"binary_exists={rep.get('binary_exists')} issues={len(rep.get('issues', []))}",
+        )
 
     # A08 missing paddle interception
     stir_case = ex / "mechanical-stirring/case.json"

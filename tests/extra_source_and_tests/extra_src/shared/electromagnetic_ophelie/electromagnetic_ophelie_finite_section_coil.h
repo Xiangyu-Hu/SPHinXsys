@@ -314,7 +314,20 @@ inline OphelieFiniteSectionCoilSpec makeFrenchSharedCoilSpec(const OphelieMultil
                   << " radial_width=" << section_radial_width_m << "\n";
         std::exit(2);
     }
-    ophelieCoilFillEndpointTurnCenters(spec.num_turns, coil.z_min, coil.z_max, spec.turn_center_z_m);
+    if (!coil.explicit_turn_center_z_m.empty())
+    {
+        if (coil.explicit_turn_center_z_m.size() != coil.num_loops)
+        {
+            std::cerr << "[ophelie][error] explicit_turn_center_z_m size=" << coil.explicit_turn_center_z_m.size()
+                      << " != num_loops=" << coil.num_loops << "\n";
+            std::exit(2);
+        }
+        spec.turn_center_z_m = coil.explicit_turn_center_z_m;
+    }
+    else
+    {
+        ophelieCoilFillEndpointTurnCenters(spec.num_turns, coil.z_min, coil.z_max, spec.turn_center_z_m);
+    }
     spec.z_envelope_low_m = spec.turn_center_z_m.front() - Real(0.5) * section_axial_height_m;
     spec.z_envelope_high_m = spec.turn_center_z_m.back() + Real(0.5) * section_axial_height_m;
     spec.current_per_turn_real = coil.current_per_loop;

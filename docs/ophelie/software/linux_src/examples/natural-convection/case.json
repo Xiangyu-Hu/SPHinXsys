@@ -1,7 +1,7 @@
 {
   "schema_version": "ophelie-case-2026-11-21",
   "case_id": "doc248_C0_client_nc",
-  "project_name": "甲方自然对流",
+  "project_name": "自然对流",
   "purpose": "Doc248 C0 client NC: GPT T IC + periodic EM + 18 kW target absorbed (ASSUMED, not literature PASS)",
   "stirring": {
     "enabled": false
@@ -30,7 +30,9 @@
   },
   "material": {
     "id": "french_table1_sigma16_borrowed",
-    "note": "ASSUMED client NC material path; do not label literature PASS"
+    "note": "ASSUMED client NC material path; do not label literature PASS",
+    "buoyancy_model": "boussinesq",
+    "buoyancy_model_note": "boussinesq|none|custom — custom edits electromagnetic_ophelie_user_buoyancy.h then rebuild nc_run"
   },
   "thermal": {
     "t_initial_k": 1273.15,

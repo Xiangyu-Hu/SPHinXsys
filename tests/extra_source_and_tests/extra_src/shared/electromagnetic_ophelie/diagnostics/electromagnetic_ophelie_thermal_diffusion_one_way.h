@@ -516,6 +516,63 @@ inline size_t setupOphelieThermalFrenchNaturalBoundaryFaces(BaseParticles &parti
 }
 
 /**
+ * Doc257 P2c / Doc207 B: geometric particle→face gap for French cylinder.
+ * For each tagged face weight, d_face = distance to that geometric plane/cylinder;
+ * stored gap = min d among active faces (nearest unresolved gap). Interior → 0.
+ * Call after every boundary face (re)tag. Does not invent skull thickness.
+ */
+inline void hostFillFrenchCylinderWallGaps(BaseParticles &particles, const OphelieFrenchReducedCaseParams &french)
+{
+    const size_t n = particles.TotalRealParticles();
+    const Vecd &center = french.glass_center;
+    const Real z_lo = center[2] - french.glass_half_height;
+    const Real z_hi = center[2] + french.glass_half_height;
+    syncVariableToHost<Vecd>(particles, "Position");
+    syncVariableToHost<Real>(particles, kOphelieThermalBoundaryWeightSideField);
+    syncVariableToHost<Real>(particles, kOphelieThermalBoundaryWeightBottomField);
+    syncVariableToHost<Real>(particles, kOphelieThermalBoundaryWeightFreeField);
+    syncVariableToHost<Real>(particles, kOphelieThermalWallGapField);
+    const Vecd *pos = particles.getVariableDataByName<Vecd>("Position");
+    const Real *w_side = particles.getVariableDataByName<Real>(kOphelieThermalBoundaryWeightSideField);
+    const Real *w_bottom = particles.getVariableDataByName<Real>(kOphelieThermalBoundaryWeightBottomField);
+    const Real *w_free = particles.getVariableDataByName<Real>(kOphelieThermalBoundaryWeightFreeField);
+    Real *gap = particles.getVariableDataByName<Real>(kOphelieThermalWallGapField);
+    Real gap_min = std::numeric_limits<Real>::max();
+    Real gap_max = Real(0);
+    Real gap_sum = Real(0);
+    size_t n_gap = 0;
+    for (size_t i = 0; i < n; ++i)
+    {
+        gap[i] = Real(0);
+        if (w_side[i] + w_bottom[i] + w_free[i] <= TinyReal)
+            continue;
+        const Real dx = pos[i][0] - center[0];
+        const Real dy = pos[i][1] - center[1];
+        const Real r = std::sqrt(dx * dx + dy * dy);
+        Real d_best = std::numeric_limits<Real>::max();
+        if (w_side[i] > TinyReal)
+            d_best = std::min(d_best, std::max(Real(0), french.glass_radius - r));
+        if (w_bottom[i] > TinyReal)
+            d_best = std::min(d_best, std::max(Real(0), pos[i][2] - z_lo));
+        if (w_free[i] > TinyReal)
+            d_best = std::min(d_best, std::max(Real(0), z_hi - pos[i][2]));
+        if (!(d_best < std::numeric_limits<Real>::max() / Real(2)))
+            d_best = Real(0);
+        gap[i] = d_best;
+        gap_min = std::min(gap_min, d_best);
+        gap_max = std::max(gap_max, d_best);
+        gap_sum += d_best;
+        ++n_gap;
+    }
+    syncVariableToDevice<Real>(particles, kOphelieThermalWallGapField);
+    if (n_gap == 0)
+        gap_min = Real(0);
+    std::cout << "[ophelie][doc257][P2c] wall_gap n=" << n_gap << " d_min=" << gap_min << " d_mean="
+              << (n_gap ? gap_sum / static_cast<Real>(n_gap) : Real(0)) << " d_max=" << gap_max
+              << " (geometric particle→face; not skull)\n";
+}
+
+/**
  * Scale non-exclusive face weights so discrete A_f = Σ w_f V_i/δ equals geometric A_f
  * of the tagging cylinder (doc 40 R03). Re-run after every retag. Logs the three scales.
  */
@@ -908,6 +965,59 @@ inline Real ophelieSeriesGapFaceFluxWm2(Real Ti, Real d, Real k_cond, Real h, Re
     }
     const Real t2 = Tw_out * Tw_out;
     return h * (Tw_out - t_inf) + rad_c * (t2 * t2 - tr2 * tr2);
+}
+
+/**
+ * Side-face only series-gap audit (Doc257 P2c): reconstruct Tw with d=R−r, compare to legacy h(Ti−Tc).
+ */
+inline void hostAuditFrenchSideSeriesGapPowers(BaseParticles &particles,
+                                               const OphelieThermalDiffusionOneWayOptions &options,
+                                               const OphelieFrenchReducedCaseParams &french, Real shell_thickness,
+                                               Real k_fallback, Real &P_legacy_side, Real &P_series_side,
+                                               Real &Tw_mean, Real &Ti_mean, size_t &n_side)
+{
+    P_legacy_side = P_series_side = Tw_mean = Ti_mean = Real(0);
+    n_side = 0;
+    const size_t n = particles.TotalRealParticles();
+    const Vecd &center = french.glass_center;
+    syncVariableToHost<Vecd>(particles, "Position");
+    syncVariableToHost<Real>(particles, kOphelieTemperatureField);
+    syncVariableToHost<Real>(particles, kOphelieThermalBoundaryWeightSideField);
+    syncVariableToHost<Real>(particles, kOphelieThermalConductivityField);
+    syncVariableToHost<Real>(particles, "VolumetricMeasure");
+    const Vecd *pos = particles.getVariableDataByName<Vecd>("Position");
+    const Real *T = particles.getVariableDataByName<Real>(kOphelieTemperatureField);
+    const Real *w_side = particles.getVariableDataByName<Real>(kOphelieThermalBoundaryWeightSideField);
+    const Real *kcond = particles.getVariableDataByName<Real>(kOphelieThermalConductivityField);
+    const Real *vol = particles.getVariableDataByName<Real>("VolumetricMeasure");
+    const Real inv_delta = Real(1) / (shell_thickness + TinyReal);
+    Real Tw_acc = 0, Ti_acc = 0, w_acc = 0;
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (w_side[i] <= TinyReal)
+            continue;
+        const Real dx = pos[i][0] - center[0];
+        const Real dy = pos[i][1] - center[1];
+        const Real r = std::sqrt(dx * dx + dy * dy);
+        const Real d = std::max(Real(0), french.glass_radius - r);
+        const Real k = (kcond[i] > TinyReal) ? kcond[i] : k_fallback;
+        const Real area = vol[i] * inv_delta;
+        Real Tw = T[i];
+        const Real q_s = ophelieSeriesGapFaceFluxWm2(T[i], d, k, options.h_side, options.t_cool, Real(0),
+                                                     options.t_rad_ambient, options.stefan_boltzmann, Tw);
+        const Real q_leg = options.h_side * (T[i] - options.t_cool);
+        P_series_side += w_side[i] * q_s * area;
+        P_legacy_side += w_side[i] * q_leg * area;
+        Tw_acc += w_side[i] * area * Tw;
+        Ti_acc += w_side[i] * area * T[i];
+        w_acc += w_side[i] * area;
+        ++n_side;
+    }
+    if (w_acc > TinyReal)
+    {
+        Tw_mean = Tw_acc / w_acc;
+        Ti_mean = Ti_acc / w_acc;
+    }
 }
 
 /**

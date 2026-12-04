@@ -18,6 +18,8 @@
 #include "electromagnetic_ophelie_french_reduced_geometry.h"
 #include "electromagnetic_ophelie_multiloop_source.h"
 #include "electromagnetic_ophelie_progress.h"
+#include "electromagnetic_ophelie_aind_diagnostic.h"
+#include "electromagnetic_ophelie_spatial_sigma_field.h"
 #include "io_environment.h"
 #include "sphinxsys.h"
 
@@ -57,6 +59,16 @@ struct LocalCli
      * σ=σ0*(1.2+0.3*x/R). Labeled diagnostic — NOT literature temperature data.
      */
     bool doc217_fm_var_sigma_snapshot = false;
+    /** Doc252: constant | spatial-field (rz/xyz/OriginalID CSV). */
+    std::string sigma_mode = "constant";
+    std::string sigma_field_file;
+    /** Doc252 M2: optional glass self-induction Picard (default off). */
+    bool aind_on = false;
+    size_t self_induction_max_iter = 40;
+    /** Doc253: dump actual Biot turn centres after CLI resolve. */
+    std::string dump_coil_centers_csv;
+    /** Doc253: assert resolved centres match this comma list (tol 1e-6 m). */
+    std::string require_turn_centers;
 };
 
 inline void applyFrenchNaturalEmDefaults(OphelieParameters &params, OphelieFrenchReducedCaseParams &french)
@@ -79,7 +91,8 @@ inline void applyFrenchNaturalEmDefaults(OphelieParameters &params, OphelieFrenc
     // Stage1.5 coil geometry: EREBUS inductor diameter=570mm => coil radius ~285mm
     french.coil.loop_radius = 0.285;
     french.coil.segments_per_loop = 64;
-    french.coil.use_cell_centered_loops = true;
+    // Doc151/Doc253: French L0/L1 Biot uses endpoint/explicit centres; keep flag consistent.
+    french.coil.use_cell_centered_loops = false;
     // Stage1.5 coil stack height total = 230mm, center-aligned with glass center.
     // glass_center[2] == glass_half_height, so half stack-height is 0.115m.
     french.coil_z_inset = 0.0;
@@ -155,6 +168,37 @@ inline bool parseLocalCli(int ac, char *av[], LocalCli &local_cli, StdVec<std::s
         {
             local_cli.use_reload = false;
             local_cli.lattice_only = true;
+            continue;
+        }
+        if (std::strncmp(arg, "--sigma-mode=", 13) == 0)
+        {
+            local_cli.sigma_mode = std::string(arg + 13);
+            continue;
+        }
+        if (std::strncmp(arg, "--sigma-field-file=", 19) == 0)
+        {
+            local_cli.sigma_field_file = std::string(arg + 19);
+            continue;
+        }
+        if (std::strncmp(arg, "--aind=", 7) == 0)
+        {
+            const std::string v(arg + 7);
+            local_cli.aind_on = (v == "on" || v == "1" || v == "true");
+            continue;
+        }
+        if (std::strncmp(arg, "--self-induction-max-iter=", 26) == 0)
+        {
+            local_cli.self_induction_max_iter = static_cast<size_t>(std::atoi(arg + 26));
+            continue;
+        }
+        if (std::strncmp(arg, "--dump-coil-centers=", 20) == 0)
+        {
+            local_cli.dump_coil_centers_csv = std::string(arg + 20);
+            continue;
+        }
+        if (std::strncmp(arg, "--require-turn-centers=", 23) == 0)
+        {
+            local_cli.require_turn_centers = std::string(arg + 23);
             continue;
         }
         if (std::strcmp(arg, "--doc217-d2-local-poly") == 0)
@@ -334,6 +378,47 @@ int main(int ac, char *av[])
     printNaturalEmSummary(french, local_cli.excitation_mode);
     printDoc217FmProfile(params, french, local_cli.excitation_mode, local_cli.doc217_fm_var_sigma_snapshot);
 
+    {
+        StdVec<Real> resolved_zc;
+        frenchReducedResolveExcitationTurnCenters(french, resolved_zc);
+        std::cout << "[ophelie][doc253][actual_turn_centers] N=" << resolved_zc.size()
+                  << " R_centerline=" << french.coil.loop_radius << " source="
+                  << (french.coil.explicit_turn_center_z_m.empty() ? "endpoint_from_zmin_zmax"
+                                                                   : "explicit_turn_centers")
+                  << " z=";
+        for (size_t k = 0; k < resolved_zc.size(); ++k)
+            std::cout << (k ? "," : "") << resolved_zc[k];
+        std::cout << std::endl;
+        if (!local_cli.require_turn_centers.empty())
+        {
+            StdVec<Real> expected;
+            std::string parse_error;
+            if (!frenchReducedParseCommaSeparatedReals(local_cli.require_turn_centers.c_str(), expected,
+                                                      parse_error))
+            {
+                std::cerr << "[ophelie][doc253] FATAL bad --require-turn-centers: " << parse_error << std::endl;
+                return 2;
+            }
+            std::string assert_error;
+            if (!frenchReducedAssertTurnCenters(french, expected, Real(1.0e-6), assert_error))
+            {
+                std::cerr << "[ophelie][doc253] FATAL turn-center assert failed: " << assert_error << std::endl;
+                return 2;
+            }
+            std::cout << "[ophelie][doc253] turn-center assert OK tol=1e-6 m" << std::endl;
+        }
+        if (!local_cli.dump_coil_centers_csv.empty())
+        {
+            std::string dump_error;
+            if (!frenchReducedDumpActualCoilCentersCsv(french, local_cli.dump_coil_centers_csv, dump_error))
+            {
+                std::cerr << "[ophelie][doc253] FATAL dump coil centers: " << dump_error << std::endl;
+                return 2;
+            }
+            std::cout << "[ophelie][doc253] wrote " << local_cli.dump_coil_centers_csv << std::endl;
+        }
+    }
+
     if (!cli_options.reload_dir.empty())
     {
         local_cli.reload_dir = cli_options.reload_dir;
@@ -397,6 +482,37 @@ int main(int ac, char *av[])
 
     BaseParticles &glass_particles = glass_body.getBaseParticles();
     const size_t n_glass = glass_particles.TotalRealParticles();
+
+    if (local_cli.doc217_fm_var_sigma_snapshot && local_cli.sigma_mode == "spatial-field")
+    {
+        std::cerr << "[ophelie][error] refuse --doc217-fm-var-sigma-snapshot with --sigma-mode=spatial-field\n";
+        return 2;
+    }
+    if (local_cli.sigma_mode == "spatial-field")
+    {
+        if (local_cli.sigma_field_file.empty())
+        {
+            std::cerr << "[ophelie][error] --sigma-mode=spatial-field requires --sigma-field-file=\n";
+            return 2;
+        }
+        const OphelieSpatialSigmaLoadReport sigma_load =
+            loadAndAssignOphelieSpatialSigmaField(glass_particles, glass_names, local_cli.sigma_field_file);
+        if (!sigma_load.ok)
+        {
+            std::cerr << "[ophelie][error] Doc252/spatial sigma load failed: " << sigma_load.error << std::endl;
+            return 2;
+        }
+        std::cout << "[ophelie][doc252] frozen spatial sigma ACTIVE mode=" << sigma_load.match_mode
+                  << " path=" << local_cli.sigma_field_file << " sigma=[" << sigma_load.sigma_min << ","
+                  << sigma_load.sigma_max << "] mean_vol=" << sigma_load.sigma_mean_vol
+                  << " (sigma(T)/constant override disabled for this run)" << std::endl;
+    }
+    else if (local_cli.sigma_mode != "constant")
+    {
+        std::cerr << "[ophelie][error] --sigma-mode must be constant|spatial-field, got " << local_cli.sigma_mode
+                  << std::endl;
+        return 2;
+    }
 
     if (local_cli.doc217_fm_var_sigma_snapshot)
     {
@@ -506,14 +622,49 @@ int main(int ac, char *av[])
         }
     }
 
-    OphelieFrenchEmSolveResult em_result =
-        runFrenchReducedEmPipeline<MainExecutionPolicy>(glass_body, *glass_inner, glass_names, params, french);
-
-    if (local_cli.excitation_mode == ExcitationMode::TargetPower)
+    OphelieFrenchEmSolveResult em_result{};
+    OphelieFrenchSelfInductionPicardResult aind_result{};
+    if (local_cli.aind_on)
     {
-        calibrateFrenchCoilCurrentToTargetPower(french, params, em_result.joule_power_raw);
+        params.enable_self_induction_ = true;
+        params.self_induction_max_iterations_ = local_cli.self_induction_max_iter;
+        std::cout << "[ophelie][doc252] Aind Picard ON max_iter=" << local_cli.self_induction_max_iter << std::endl;
+        aind_result =
+            runFrenchReducedSelfInductionPicard<MainExecutionPolicy>(glass_body, *glass_inner, glass_names, params, french);
+        em_result.joule_power_raw = aind_result.joule_power_w;
+        em_result.joule_power_recon_edge = aind_result.joule_power_w;
+        em_result.phi_solver_rel_residual = aind_result.phi_solver_rel_residual;
+        em_result.phi_eq_res_vol = aind_result.phi_eq_res_vol;
+        if (local_cli.excitation_mode == ExcitationMode::TargetPower)
+        {
+            calibrateFrenchCoilCurrentToTargetPower(french, params, aind_result.joule_power_w);
+            aind_result = runFrenchReducedSelfInductionPicard<MainExecutionPolicy>(glass_body, *glass_inner, glass_names,
+                                                                                    params, french);
+            em_result.joule_power_raw = aind_result.joule_power_w;
+            em_result.joule_power_recon_edge = aind_result.joule_power_w;
+            em_result.phi_solver_rel_residual = aind_result.phi_solver_rel_residual;
+            em_result.phi_eq_res_vol = aind_result.phi_eq_res_vol;
+        }
+        std::cout << "[ophelie][doc252] Aind Picard done converged=" << (aind_result.picard_converged ? 1 : 0)
+                  << " iters=" << aind_result.self_induction_iterations
+                  << " fixed_point=" << aind_result.fixed_point_residual
+                  << " phi_eq=" << aind_result.phi_eq_res_vol << " P=" << aind_result.joule_power_w << std::endl;
+        if (!aind_result.picard_converged)
+        {
+            std::cout << "[ophelie][doc252] status=FAILED_NONCONVERGED (do not treat as physical exclusion)\n";
+        }
+    }
+    else
+    {
         em_result =
             runFrenchReducedEmPipeline<MainExecutionPolicy>(glass_body, *glass_inner, glass_names, params, french);
+
+        if (local_cli.excitation_mode == ExcitationMode::TargetPower)
+        {
+            calibrateFrenchCoilCurrentToTargetPower(french, params, em_result.joule_power_raw);
+            em_result =
+                runFrenchReducedEmPipeline<MainExecutionPolicy>(glass_body, *glass_inner, glass_names, params, french);
+        }
     }
 
     const Real p_report =

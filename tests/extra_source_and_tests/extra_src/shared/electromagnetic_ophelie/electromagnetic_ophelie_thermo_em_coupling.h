@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <iomanip>
 #include <initializer_list>
 #include <iostream>
 #include <limits>
@@ -598,6 +599,37 @@ inline bool evaluateSigmaFromTemperature(const OphelieTemperatureLaw &sigma_law,
         if (!std::isfinite(s) || s <= TinyReal)
         {
             error = "invalid sigma(T) at particle " + std::to_string(i) + " T=" + std::to_string(t) +
+                    " sigma=" + std::to_string(s);
+            return false;
+        }
+        sigma_raw[i] = s;
+    }
+    return true;
+}
+
+/** Doc257: table endpoint-hold (legacy) or IV.10 analytic formula with independent floor. */
+inline bool evaluateSigmaFromTemperature(const FrenchLiteratureParameters &lit, const Real *temperature, size_t n,
+                                         StdVec<Real> &sigma_raw, std::string &error)
+{
+    if (lit.sigma_T_eval != SigmaTemperatureEvalMode::AnalyticFormulaIV10)
+    {
+        return evaluateSigmaFromTemperature(lit.material.sigma, temperature, n, sigma_raw, error);
+    }
+
+    sigma_raw.resize(n);
+    const Real floor = lit.sigma_positive_floor;
+    for (size_t i = 0; i < n; ++i)
+    {
+        const Real t = temperature[i];
+        if (!std::isfinite(t) || t <= TinyReal)
+        {
+            error = "invalid temperature at particle " + std::to_string(i) + " T=" + std::to_string(t);
+            return false;
+        }
+        const Real s = jacoutotThesisIV10SigmaAnalytic(t, floor);
+        if (!std::isfinite(s) || s <= TinyReal)
+        {
+            error = "invalid sigma_formula_iv10 at particle " + std::to_string(i) + " T=" + std::to_string(t) +
                     " sigma=" + std::to_string(s);
             return false;
         }
@@ -1844,7 +1876,12 @@ struct FrenchEnergyBudgetRowExtras
     Real max_abs_mass_minus_rho_vol = 0.0;
     Real rms_mass_minus_rho_vol = 0.0;
     Real rel_l2_mass_vs_rho_vol = 0.0;
-    Real thermal_energy_mass = 0.0; // H_m = Σ m cp ΔT; ledger still uses rho0·V H
+    /** H_m = Σ m cp (T−T_ref). Doc251 stirring ledger residual uses this for constant-cp. */
+    Real thermal_energy_mass = 0.0;
+    /** H(t)−H(0) for the ledger energy definition (mass-based when constant-cp stirring). */
+    Real delta_H_ledger = 0.0;
+    /** 1 if residual_H* columns are evaluated with H_mass; 0 if H_rho0V (legacy). */
+    int ledger_uses_H_mass = 0;
 };
 
 inline void writeFrenchEnergyBudgetCsvHeader(const std::string &path)
@@ -1855,7 +1892,8 @@ inline void writeFrenchEnergyBudgetCsvHeader(const std::string &path)
            "mu_min,mu_mean,mu_max,cp_min,cp_mean,cp_max,k_min,k_mean,k_max,constant_thermal_rheology,"
            "p_em_recon,p_heat_fluid,e_q_applied,e_boundary_out,energy_residual_H,energy_residual_H_rel,"
            "energy_residual_H_rel_vs_net,sum_mass,sum_vol,sum_rho0_vol,sum_rho_vol,rho_min,rho_max,rho_mean,"
-           "max_abs_mass_minus_rho_vol,rms_mass_minus_rho_vol,rel_l2_mass_vs_rho_vol,thermal_energy_mass,schema\n";
+           "max_abs_mass_minus_rho_vol,rms_mass_minus_rho_vol,rel_l2_mass_vs_rho_vol,thermal_energy_mass,"
+           "delta_H_ledger,ledger_uses_H_mass,schema\n";
 }
 
 inline void appendFrenchEnergyBudgetCsv(const std::string &path, Real time, Real thermal_energy, Real dE_dt,
@@ -1873,16 +1911,17 @@ inline void appendFrenchEnergyBudgetCsv(const std::string &path, Real time, Real
     FrenchEnergyBudgetRowExtras z;
     const FrenchEnergyBudgetRowExtras &x = extras != nullptr ? *extras : z;
     std::ofstream out(path, std::ios::app);
-    out << time << "," << thermal_energy << "," << dE_dt << "," << joule_power << "," << wall_loss << "," << free_loss
-        << "," << bottom_loss << "," << residual << "," << residual_rel << "," << t_min << "," << t_mean << ","
-        << t_max << "," << u_max << "," << u_buoy << "," << thermal_diffusion << "," << r.mu_min << "," << r.mu_mean
-        << "," << r.mu_max << "," << r.cp_min << "," << r.cp_mean << "," << r.cp_max << "," << r.k_min << ","
-        << r.k_mean << "," << r.k_max << "," << constant_thermal_rheology << "," << x.p_em_recon << ","
-        << x.p_heat_fluid << "," << x.e_q_applied << "," << x.e_boundary_out << "," << x.residual_H << ","
-        << x.residual_H_rel << "," << x.residual_H_rel_vs_net << "," << x.sum_mass << "," << x.sum_vol << ","
-        << x.sum_rho0_vol << "," << x.sum_rho_vol << "," << x.rho_min << "," << x.rho_max << "," << x.rho_mean << ","
-        << x.max_abs_mass_minus_rho_vol << "," << x.rms_mass_minus_rho_vol << "," << x.rel_l2_mass_vs_rho_vol << ","
-        << x.thermal_energy_mass << ",5\n";
+    out << std::setprecision(17) << time << "," << thermal_energy << "," << dE_dt << "," << joule_power << ","
+        << wall_loss << "," << free_loss << "," << bottom_loss << "," << residual << "," << residual_rel << ","
+        << t_min << "," << t_mean << "," << t_max << "," << u_max << "," << u_buoy << "," << thermal_diffusion << ","
+        << r.mu_min << "," << r.mu_mean << "," << r.mu_max << "," << r.cp_min << "," << r.cp_mean << "," << r.cp_max
+        << "," << r.k_min << "," << r.k_mean << "," << r.k_max << "," << constant_thermal_rheology << ","
+        << x.p_em_recon << "," << x.p_heat_fluid << "," << x.e_q_applied << "," << x.e_boundary_out << ","
+        << x.residual_H << "," << x.residual_H_rel << "," << x.residual_H_rel_vs_net << "," << x.sum_mass << ","
+        << x.sum_vol << "," << x.sum_rho0_vol << "," << x.sum_rho_vol << "," << x.rho_min << "," << x.rho_max << ","
+        << x.rho_mean << "," << x.max_abs_mass_minus_rho_vol << "," << x.rms_mass_minus_rho_vol << ","
+        << x.rel_l2_mass_vs_rho_vol << "," << x.thermal_energy_mass << "," << x.delta_H_ledger << ","
+        << x.ledger_uses_H_mass << ",6\n";
 }
 
 /**
@@ -1905,7 +1944,7 @@ inline bool buildUnderRelaxedAxisymmetricSigma(const FrenchLiteratureParameters 
     }
     else
     {
-        if (!evaluateSigmaFromTemperature(lit.material.sigma, temperature, n, sigma_raw, error))
+        if (!evaluateSigmaFromTemperature(lit, temperature, n, sigma_raw, error))
         {
             return false;
         }
@@ -1955,7 +1994,7 @@ inline bool mapFluidTemperatureToUnderRelaxedEmSigma(const FrenchLiteratureParam
         const Real s0 = lit.material.sigma.evaluate(lit.t_initial_k);
         sigma_raw.assign(n_fluid, s0);
     }
-    else if (!evaluateSigmaFromTemperature(lit.material.sigma, t_fluid, n_fluid, sigma_raw, error))
+    else if (!evaluateSigmaFromTemperature(lit, t_fluid, n_fluid, sigma_raw, error))
     {
         return false;
     }

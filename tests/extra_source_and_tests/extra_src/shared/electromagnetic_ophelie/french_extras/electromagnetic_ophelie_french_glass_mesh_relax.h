@@ -20,17 +20,22 @@ namespace ophelie
 /** Log multiloop filament coil layout (axis-aligned solenoid-like rings). */
 inline void logFrenchReducedCoilGeometry(const OphelieFrenchReducedCaseParams &french)
 {
+    StdVec<Real> zc;
+    frenchReducedResolveExcitationTurnCenters(french, zc);
+    const char *source =
+        french.coil.explicit_turn_center_z_m.empty() ? "endpoint_from_zmin_zmax" : "explicit_turn_centers";
     std::cout << "[ophelie] coil_geometry: multiloop horizontal circular filaments (Biot I·dl), axis=+z\n"
               << "[ophelie]   stack_center=" << french.coil.stack_center.transpose()
               << " loop_radius=" << french.coil.loop_radius << " m (glass_radius=" << french.glass_radius << " m)\n"
               << "[ophelie]   num_loops=" << french.coil.num_loops << " z_range=[" << french.coil.z_min << ","
               << french.coil.z_max << "] segments_per_loop=" << french.coil.segments_per_loop
-              << " cell_centered=" << (french.coil.use_cell_centered_loops ? 1 : 0) << std::endl;
-    for (size_t k = 0; k < french.coil.num_loops; ++k)
+              << " cell_centered_flag=" << (french.coil.use_cell_centered_loops ? 1 : 0)
+              << " excitation_centers=" << source
+              << " (cell_centered_loops ignored by French L0/L1 Biot path)" << std::endl;
+    for (size_t k = 0; k < zc.size(); ++k)
     {
-        const Real z_loop = multiloopZPosition(k, french.coil);
         std::cout << "[ophelie]   loop[" << k << "] center=(" << french.coil.stack_center[0] << ","
-                  << french.coil.stack_center[1] << "," << z_loop << ") R=" << french.coil.loop_radius
+                  << french.coil.stack_center[1] << "," << zc[k] << ") R=" << french.coil.loop_radius
                   << " I_per_loop=" << french.coil.current_per_loop << " A" << std::endl;
     }
 }

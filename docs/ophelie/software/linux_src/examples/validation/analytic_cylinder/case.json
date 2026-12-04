@@ -1,0 +1,47 @@
+{
+    "argv": [
+        "--dp=0.025",
+        "--radius=0.10",
+        "--half-height=0.30",
+        "--b0=0.01",
+        "--sigma=16",
+        "--frequency=300000",
+        "--self-induction-max-iter=15",
+        "--doc199-p1-power"
+    ],
+    "binary_key": "val_cylinder",
+    "case_id": "analytic_cylinder_skin",
+    "case_kind": "validation",
+    "docs": [
+        "tests/extra_source_and_tests/3d_examples/test_3d_ophelie_analytic_cylinder_skin/README.md",
+        "docs/ophelie/34_LONG_CYLINDER_ANALYTIC_SELF_INDUCTION_2026-09-20.md"
+    ],
+    "geometry": {
+        "thermocouple_offset_m": {
+            "x": 0,
+            "y": 0,
+            "z": 0.06
+        }
+    },
+    "metric": {
+        "gates": "J_rel≤5%, field_rel≤1% (doc199_p1); binary prints passed=0/1",
+        "literature_note": "infinite-cylinder Bessel reference; not a single unified 10% product gate",
+        "primary": "passed"
+    },
+    "numerics": {
+        "prepare_bodies": [
+            "glass",
+            "coil",
+            "cooling_pipes"
+        ],
+        "relax_steps": 20,
+        "relax_vtp_every": 20
+    },
+    "project_name": "圆柱趋肤",
+    "run": {
+        "backend": "nvidia_sycl_gpu"
+    },
+    "schema_version": "ophelie-validation-2026-12-03",
+    "skip_prepare": true,
+    "title": "Analytic cylinder self-induction / skin effect"
+}

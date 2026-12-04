@@ -1,0 +1,41 @@
+{
+    "argv": [
+        "--dvd-exact",
+        "--out",
+        "validation_report.json"
+    ],
+    "binary_key": "val_dvd",
+    "case_id": "dvd_square_cavity_nc",
+    "case_kind": "validation",
+    "docs": [
+        "tests/extra_source_and_tests/2d_examples/test_2d_ophelie_natural_convection_validation/"
+    ],
+    "geometry": {
+        "thermocouple_offset_m": {
+            "x": 0,
+            "y": 0,
+            "z": 0.06
+        }
+    },
+    "metric": {
+        "gates": "err_Nu≤5%, err_V/U≤10%, err_x/y≤5% vs Nu_ref=4.519",
+        "literature_note": "DVD Table V Ra=1e5 Pr=0.71",
+        "primary": "dvd_exact_pass"
+    },
+    "numerics": {
+        "prepare_bodies": [
+            "glass",
+            "coil",
+            "cooling_pipes"
+        ],
+        "relax_steps": 20,
+        "relax_vtp_every": 20
+    },
+    "project_name": "方腔自然对流",
+    "run": {
+        "backend": "nvidia_sycl_gpu"
+    },
+    "schema_version": "ophelie-validation-2026-12-03",
+    "skip_prepare": true,
+    "title": "de Vahl Davis square cavity (2D, Table V)"
+}

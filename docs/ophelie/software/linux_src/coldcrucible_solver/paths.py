@@ -24,6 +24,10 @@ IN_BUNDLE = (_MODULE_DIR.parent.name == "share")
 
 DEFAULT_BUILD = Path(os.environ.get("OPHELIE_BUILD", REPO_ROOT / "build"))
 EXTRA_3D = DEFAULT_BUILD / "tests/extra_source_and_tests/3d_examples"
+EXTRA_2D = DEFAULT_BUILD / "tests/extra_source_and_tests/2d_examples"
+
+# Zheng formal binary often lives in a separate CPU FSI build tree.
+_ZHENG_ALT_BUILD = Path(os.environ.get("OPHELIE_ZHENG_BUILD", REPO_ROOT / "build_cpu_fsi2"))
 
 TARGETS = {
     "nc_relax": EXTRA_3D / "test_3d_ophelie_client_nc_glass_relax/bin/test_3d_ophelie_client_nc_glass_relax",
@@ -36,7 +40,102 @@ TARGETS = {
     # Optional elastic FSI (advanced; not product default)
     "stir_f0": EXTRA_3D / "test_3d_ophelie_client_stirring_f0_elastic_fsi/bin/test_3d_ophelie_client_stirring_f0_elastic_fsi",
     "stir_f1": EXTRA_3D / "test_3d_ophelie_client_stirring_f1_heated_elastic/bin/test_3d_ophelie_client_stirring_f1_heated_elastic",
+    # Validation menu (TEAM7 / Rushton still deferred)
+    "val_cylinder": EXTRA_3D
+    / "test_3d_ophelie_analytic_cylinder_skin/bin/test_3d_ophelie_analytic_cylinder_skin",
+    "val_dvd": EXTRA_2D
+    / "test_2d_ophelie_natural_convection_validation/bin/test_2d_ophelie_natural_convection_validation",
+    "val_zheng": _ZHENG_ALT_BUILD
+    / "tests/extra_source_and_tests/2d_examples/test_2d_ophelie_zheng_fig12_cht/bin/test_2d_ophelie_zheng_fig12_cht",
+    "val_order_viscous": EXTRA_2D
+    / "test_2d_ophelie_verify_interior_viscous_spatial_order/bin/test_2d_ophelie_verify_interior_viscous_spatial_order",
+    "val_order_heat": EXTRA_2D
+    / "test_2d_ophelie_verify_interior_heat_spatial_order/bin/test_2d_ophelie_verify_interior_heat_spatial_order",
+    "val_french_stir_relax": EXTRA_3D
+    / "test_3d_ophelie_french_stirring_glass_relax/bin/test_3d_ophelie_french_stirring_glass_relax",
+    "val_french_stir": EXTRA_3D
+    / "test_3d_ophelie_french_stirring_em/bin/test_3d_ophelie_french_stirring_em",
+    "val_team7": DEFAULT_BUILD
+    / "tests/extra_source_and_tests/team7_aphi_ck/3d_examples"
+    / "test_3d_aphi_ck_team7_native_geometry_bz_reference_probe/bin"
+    / "test_3d_aphi_ck_team7_native_geometry_bz_reference_probe",
+    "val_fzg_relax": EXTRA_3D / "test_3d_fzg_typec_piv_relax/bin/test_3d_fzg_typec_piv_relax",
+    "val_fzg": EXTRA_3D / "test_3d_fzg_typec_piv_ck/bin/test_3d_fzg_typec_piv_ck",
 }
+
+_BUNDLE_NAME_MAP = {
+    "nc_relax": "test_3d_ophelie_client_nc_glass_relax",
+    "nc_run": "test_3d_ophelie_french_natural_convection_frozen_q",
+    "stir_relax": "test_3d_ophelie_client_stirring_glass_relax",
+    "stir_rigid": "test_3d_ophelie_client_stirring_rigid_heated",
+    "stir_f0": "test_3d_ophelie_client_stirring_f0_elastic_fsi",
+    "stir_f1": "test_3d_ophelie_client_stirring_f1_heated_elastic",
+    "val_cylinder": "test_3d_ophelie_analytic_cylinder_skin",
+    "val_dvd": "test_2d_ophelie_natural_convection_validation",
+    "val_zheng": "test_2d_ophelie_zheng_fig12_cht",
+    "val_order_viscous": "test_2d_ophelie_verify_interior_viscous_spatial_order",
+    "val_order_heat": "test_2d_ophelie_verify_interior_heat_spatial_order",
+    "val_french_stir_relax": "test_3d_ophelie_french_stirring_glass_relax",
+    "val_french_stir": "test_3d_ophelie_french_stirring_em",
+    "val_team7": "test_3d_aphi_ck_team7_native_geometry_bz_reference_probe",
+    "val_fzg_relax": "test_3d_fzg_typec_piv_relax",
+    "val_fzg": "test_3d_fzg_typec_piv_ck",
+}
+
+
+def validation_catalog() -> dict[str, str]:
+    """binary_key → human label for packaged validation menu (Rushton still deferred)."""
+    return {
+        "val_french_stir": "冷坩埚搅拌 EM",
+        "val_team7": "TEAM7 A-phi",
+        "val_cylinder": "圆柱趋肤",
+        "val_dvd": "方腔自然对流 / 方腔加热",
+        "val_zheng": "Zheng 共轭换热",
+        "val_order_viscous": "内域粘性二阶",
+        "val_order_heat": "内域导热二阶",
+        "val_fzg": "FZG 机械搅拌速度",
+    }
+
+
+def team7_frozen_reload_dir(preset: str = "multires_legacy_dp3_l2_fb08") -> Path:
+    """Local-only TEAM7 frozen reload (gitignored under team7_aphi_ck/frozen_assets)."""
+    env = os.environ.get("OPHELIE_TEAM7_RELOAD")
+    if env:
+        return Path(env)
+    return (
+        REPO_ROOT
+        / "tests/extra_source_and_tests/team7_aphi_ck/frozen_assets/reload_cases"
+        / preset
+    )
+
+
+def french_stir_reload_preset_dir(preset: str = "g0_h215_d340") -> Path:
+    """Doc251 G0 Reload: prefer bundled copy, else physics build tree."""
+    candidates = [
+        REPO_ROOT / "solver" / "test_3d_ophelie_french_stirring_glass_relax" / f"reload_{preset}",
+        EXTRA_3D / "test_3d_ophelie_french_stirring_glass_relax" / "bin" / f"reload_{preset}",
+    ]
+    for c in candidates:
+        if (c / "Reload.xml").is_file():
+            return c
+    return candidates[-1]
+
+
+def fzg_reload_preset_dir(preset: str = "dp12_v0") -> Path:
+    """FZG Type C relax Reload (Gear24/Pinion16/Wall)."""
+    env = os.environ.get("OPHELIE_FZG_RELOAD")
+    if env:
+        return Path(env)
+    candidates = [
+        REPO_ROOT / "solver" / "test_3d_fzg_typec_piv_relax" / f"reload_{preset}",
+        EXTRA_3D / "test_3d_fzg_typec_piv_relax" / "bin" / f"reload_{preset}",
+        EXTRA_3D / "test_3d_fzg_typec_piv_relax" / "bin" / "reload",
+        EXTRA_3D / "test_3d_fzg_typec_piv_ck" / "bin" / "reload",
+    ]
+    for c in candidates:
+        if (c / "Reload.xml").is_file():
+            return c
+    return candidates[1]
 
 
 def examples_root() -> Path:
@@ -57,15 +156,18 @@ def resolve_binary(key: str) -> Path:
     if override:
         return Path(override)
     if IN_BUNDLE:
-        name_map = {
-            "nc_relax": "test_3d_ophelie_client_nc_glass_relax",
-            "nc_run": "test_3d_ophelie_french_natural_convection_frozen_q",
-            "stir_relax": "test_3d_ophelie_client_stirring_glass_relax",
-            "stir_rigid": "test_3d_ophelie_client_stirring_rigid_heated",
-            "stir_f0": "test_3d_ophelie_client_stirring_f0_elastic_fsi",
-            "stir_f1": "test_3d_ophelie_client_stirring_f1_heated_elastic",
-        }
-        bundled = REPO_ROOT / "solver" / name_map[key] / name_map[key]
-        if bundled.is_file():
-            return bundled
-    return TARGETS[key]
+        name = _BUNDLE_NAME_MAP.get(key)
+        if name:
+            bundled = REPO_ROOT / "solver" / name / name
+            if bundled.is_file():
+                return bundled
+    path = TARGETS[key]
+    # Zheng: fall back to default build tree if alt build missing.
+    if key == "val_zheng" and not path.is_file():
+        alt = (
+            EXTRA_2D
+            / "test_2d_ophelie_zheng_fig12_cht/bin/test_2d_ophelie_zheng_fig12_cht"
+        )
+        if alt.is_file():
+            return alt
+    return path

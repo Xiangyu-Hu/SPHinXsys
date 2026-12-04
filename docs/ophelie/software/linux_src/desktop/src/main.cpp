@@ -32,7 +32,7 @@ int main(int argc, char *argv[]) {
   // ASCII desktop id — required for Wayland/GNOME to match .desktop + StartupWMClass.
   QApplication::setApplicationName(QStringLiteral("ophelie-desktop"));
   QApplication::setApplicationDisplayName(QStringLiteral("冷坩埚数值模拟统一计算软件"));
-  QApplication::setOrganizationName(QStringLiteral("OPHELIE"));
+  QApplication::setOrganizationName(QStringLiteral("ColdCrucible"));
   QApplication::setDesktopFileName(QStringLiteral("ophelie-desktop"));
   const QIcon app_icon = loadAppIcon();
   QApplication::setWindowIcon(app_icon);

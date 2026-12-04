@@ -30,6 +30,11 @@ struct OphelieMultiloopCoilSpec
     Real current_per_loop = 1.0;
     size_t segments_per_loop = 360;
     bool use_cell_centered_loops = false;
+    /**
+     * Optional explicit turn centres (Doc249 CAD absolute). Empty => derive from
+     * z_min/z_max (endpoint-uniform or cell-centered). Size must equal num_loops when set.
+     */
+    StdVec<Real> explicit_turn_center_z_m;
 };
 
 inline Real analyticCircularLoopBzOnAxis(Real z_observer, Real z_loop, Real radius, Real current, Real mu0)
@@ -44,6 +49,12 @@ inline Real multiloopZPosition(size_t loop_index, const OphelieMultiloopCoilSpec
     if (spec.num_loops == 0)
     {
         return 0.0;
+    }
+    if (!spec.explicit_turn_center_z_m.empty())
+    {
+        if (loop_index >= spec.explicit_turn_center_z_m.size())
+            return spec.explicit_turn_center_z_m.back();
+        return spec.explicit_turn_center_z_m[loop_index];
     }
     if (spec.num_loops == 1)
     {

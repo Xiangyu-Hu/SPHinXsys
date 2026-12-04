@@ -1,0 +1,60 @@
+{
+    "argv": [
+        "--team7-dp=0.003",
+        "--team7-air=legacy",
+        "--team7-reload-case=multires_legacy_dp3_l2"
+    ],
+    "binary_key": "val_team7",
+    "case_id": "team7_aphi_fb08_four_l2",
+    "case_kind": "validation",
+    "docs": [
+        "tests/extra_source_and_tests/team7_aphi_ck/README.md",
+        "tests/extra_source_and_tests/team7_aphi_ck/3d_examples/test_3d_aphi_ck_team7_native_geometry_bz_reference_probe/FROZEN_FB08_FOUR_L2_PASS.md"
+    ],
+    "geometry": {
+        "thermocouple_offset_m": {
+            "x": 0,
+            "y": 0,
+            "z": 0.06
+        }
+    },
+    "metric": {
+        "gates": "A1–B1 / A2–B2 × 0°/90° relative L2 all ≤10% (gate=0.10)",
+        "literature_note": "muFEM Bz reference CSVs; frozen fb08 production pass",
+        "outputs": [
+            "validation_report.json",
+            "metrics/four_l2.txt",
+            "metrics/four_l2.json",
+            "solver_out/team7_native_bz_reference_report/probe_A1_B1_Bz.csv",
+            "solver_out/team7_native_bz_reference_report/probe_A2_B2_Bz.csv",
+            "solver_out/team7_native_bz_reference_report/comparison_A1_B1_vs_reference.csv",
+            "solver_out/team7_native_bz_reference_report/comparison_A2_B2_vs_reference.csv"
+        ],
+        "post_script": "tests/extra_source_and_tests/team7_aphi_ck/scripts/report_four_l2.py",
+        "primary": "max_of_four_L2"
+    },
+    "needs_reload": true,
+    "numerics": {
+        "prepare_bodies": [
+            "glass",
+            "coil",
+            "cooling_pipes"
+        ],
+        "relax_steps": 20,
+        "relax_vtp_every": 20
+    },
+    "project_name": "验证·TEAM7 A-phi（四项 L2≤10%）",
+    "reload_source": {
+        "alias": "multires_legacy_dp3_l2",
+        "kit_rel": "tests/extra_source_and_tests/team7_aphi_ck/frozen_assets/reload_cases/multires_legacy_dp3_l2_fb08",
+        "note": "Local-only frozen reload (~440MB); gitignored. Convert Coil/Plate/Air_rld.xml → Reload.xml before solve.",
+        "preset": "multires_legacy_dp3_l2_fb08"
+    },
+    "run": {
+        "backend": "nvidia_sycl_gpu"
+    },
+    "run_mode": "team7_frozen_fb08",
+    "schema_version": "ophelie-validation-2026-12-03",
+    "skip_prepare": false,
+    "title": "TEAM7 native Bz reference probe — frozen fb08, four relative L2 ≤10%"
+}

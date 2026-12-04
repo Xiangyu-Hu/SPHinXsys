@@ -10,6 +10,7 @@
 #include "electromagnetic_ophelie_device_sync.h"
 #include "electromagnetic_ophelie_field_names.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -103,10 +104,11 @@ inline OphelieSpatialSigmaLoadReport loadAndAssignOphelieSpatialSigmaField(
         return r;
     }
     const int i_oid = ophelieCsvCol(hdr, {"originalid", "original_id", "id"});
-    const int i_sig = ophelieCsvCol(hdr, {"sigma_s_m", "sigma", "sigma_sm"});
+    const int i_sig = ophelieCsvCol(hdr, {"sigma_s_m", "sigma", "sigma_sm", "sigma_lowband_floor_s_m", "sigma_mid_s_m"});
     const int i_x = ophelieCsvCol(hdr, {"x_m", "x"});
     const int i_y = ophelieCsvCol(hdr, {"y_m", "y"});
     const int i_z = ophelieCsvCol(hdr, {"z_m", "z"});
+    const int i_r = ophelieCsvCol(hdr, {"r_m", "r"});
     const int i_valid = ophelieCsvCol(hdr, {"valid"});
     if (i_sig < 0)
     {
@@ -117,8 +119,9 @@ inline OphelieSpatialSigmaLoadReport loadAndAssignOphelieSpatialSigmaField(
     struct Row
     {
         long oid = -1;
-        Real x = 0, y = 0, z = 0, s = 0;
+        Real x = 0, y = 0, z = 0, radial = 0, s = 0;
         bool has_xyz = false;
+        bool has_rz = false;
     };
     std::vector<Row> rows;
     while (std::getline(in, line))
@@ -143,7 +146,8 @@ inline OphelieSpatialSigmaLoadReport loadAndAssignOphelieSpatialSigmaField(
         }
         Row row;
         row.s = static_cast<Real>(std::atof(at(i_sig).c_str()));
-        if (!std::isfinite(static_cast<double>(row.s)) || row.s <= TinyReal)
+        // Doc252 S_floor uses 1e-6; accept any strictly positive finite sigma.
+        if (!std::isfinite(static_cast<double>(row.s)) || !(row.s > Real(0)))
         {
             r.error = "nonfinite_or_nonpositive_sigma_in_file";
             return r;
@@ -156,6 +160,13 @@ inline OphelieSpatialSigmaLoadReport loadAndAssignOphelieSpatialSigmaField(
             row.y = static_cast<Real>(std::atof(at(i_y).c_str()));
             row.z = static_cast<Real>(std::atof(at(i_z).c_str()));
             row.has_xyz = true;
+        }
+        if (i_r >= 0 && i_z >= 0)
+        {
+            row.radial = static_cast<Real>(std::atof(at(i_r).c_str()));
+            row.z = static_cast<Real>(std::atof(at(i_z).c_str()));
+            row.has_rz = std::isfinite(static_cast<double>(row.radial)) &&
+                         std::isfinite(static_cast<double>(row.z)) && row.radial >= Real(0);
         }
         rows.push_back(row);
     }
@@ -227,9 +238,116 @@ inline OphelieSpatialSigmaLoadReport loadAndAssignOphelieSpatialSigmaField(
             ++r.n_assigned;
         }
     }
+    else if (i_r >= 0 && i_z >= 0)
+    {
+        // Doc252: axisymmetric rz reconstruction (r_m,z_m,sigma) → 3D particles about z-axis.
+        r.match_mode = "axisymmetric_rz";
+        std::vector<Real> r_nodes;
+        std::vector<Real> z_nodes;
+        r_nodes.reserve(128);
+        z_nodes.reserve(128);
+        auto push_unique_sorted = [](std::vector<Real> &nodes, Real v) {
+            for (Real u : nodes)
+                if (std::abs(u - v) <= Real(1.0e-12))
+                    return;
+            nodes.push_back(v);
+        };
+        for (const Row &row : rows)
+        {
+            if (!row.has_rz)
+                continue;
+            push_unique_sorted(r_nodes, row.radial);
+            push_unique_sorted(z_nodes, row.z);
+        }
+        std::sort(r_nodes.begin(), r_nodes.end());
+        std::sort(z_nodes.begin(), z_nodes.end());
+        if (r_nodes.size() < 2 || z_nodes.size() < 2)
+        {
+            r.error = "axisym_grid_too_small";
+            return r;
+        }
+        const size_t nr = r_nodes.size();
+        const size_t nz = z_nodes.size();
+        std::vector<Real> field(nr * nz, std::numeric_limits<Real>::quiet_NaN());
+        auto idx_of = [](const std::vector<Real> &nodes, Real v) -> int {
+            for (size_t i = 0; i < nodes.size(); ++i)
+                if (std::abs(nodes[i] - v) <= Real(1.0e-12))
+                    return static_cast<int>(i);
+            return -1;
+        };
+        for (const Row &row : rows)
+        {
+            if (!row.has_rz)
+                continue;
+            const int ir = idx_of(r_nodes, row.radial);
+            const int iz = idx_of(z_nodes, row.z);
+            if (ir < 0 || iz < 0)
+                continue;
+            field[static_cast<size_t>(iz) * nr + static_cast<size_t>(ir)] = row.s;
+        }
+        for (Real v : field)
+        {
+            if (!std::isfinite(static_cast<double>(v)))
+            {
+                r.error = "axisym_grid_has_missing_nodes";
+                return r;
+            }
+        }
+        const Real r_max = r_nodes.back();
+        const Real z_min = z_nodes.front();
+        const Real z_max = z_nodes.back();
+        const Real tol_r = Real(1.0e-6) * std::max(r_max, Real(1));
+        const Real tol_z = Real(1.0e-6) * std::max(z_max - z_min, Real(1));
+        auto lower_index = [](const std::vector<Real> &nodes, Real v) -> size_t {
+            size_t hi = nodes.size() - 1;
+            if (v <= nodes.front())
+                return 0;
+            if (v >= nodes.back())
+                return hi - 1;
+            size_t lo = 0;
+            while (hi - lo > 1)
+            {
+                const size_t mid = (lo + hi) / 2;
+                if (nodes[mid] <= v)
+                    lo = mid;
+                else
+                    hi = mid;
+            }
+            return lo;
+        };
+        for (size_t i = 0; i < n; ++i)
+        {
+            const Real rp = std::hypot(pos[i][0], pos[i][1]);
+            const Real zp = pos[i][2];
+            if (rp < -tol_r || rp > r_max + tol_r || zp < z_min - tol_z || zp > z_max + tol_z)
+            {
+                ++r.n_unmatched;
+                continue;
+            }
+            const Real rc = std::min(std::max(rp, r_nodes.front()), r_nodes.back());
+            const Real zc = std::min(std::max(zp, z_nodes.front()), z_nodes.back());
+            const size_t ir0 = lower_index(r_nodes, rc);
+            const size_t iz0 = lower_index(z_nodes, zc);
+            const size_t ir1 = ir0 + 1;
+            const size_t iz1 = iz0 + 1;
+            const Real dr = r_nodes[ir1] - r_nodes[ir0];
+            const Real dz = z_nodes[iz1] - z_nodes[iz0];
+            const Real tr = (dr > TinyReal) ? (rc - r_nodes[ir0]) / dr : Real(0);
+            const Real tz = (dz > TinyReal) ? (zc - z_nodes[iz0]) / dz : Real(0);
+            const Real s00 = field[iz0 * nr + ir0];
+            const Real s10 = field[iz0 * nr + ir1];
+            const Real s01 = field[iz1 * nr + ir0];
+            const Real s11 = field[iz1 * nr + ir1];
+            const Real s0 = s00 * (Real(1) - tr) + s10 * tr;
+            const Real s1 = s01 * (Real(1) - tr) + s11 * tr;
+            sigma[i] = s0 * (Real(1) - tz) + s1 * tz;
+            assigned[i] = 1;
+            ++r.n_assigned;
+        }
+    }
     else
     {
-        r.error = "need_OriginalID_or_xyz_columns";
+        r.error = "need_OriginalID_or_xyz_or_rz_columns";
         return r;
     }
 

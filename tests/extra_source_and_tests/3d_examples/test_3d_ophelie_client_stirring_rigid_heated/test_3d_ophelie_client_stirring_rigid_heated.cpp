@@ -31,6 +31,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <sstream>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -87,6 +88,11 @@ struct RigidCli
     bool state_recording = true;
     std::string out_dir = ".";
     std::string summary_json = "doc248_C2r_rigid_summary.json";
+    /** Mid-run checkpoint (RestartIO). Distinct from Reload.xml. */
+    long restart_step = 0;            /**< advection step to resume; 0 = fresh */
+    Real checkpoint_interval = 0;     /**< physical-time cadence [s]; 0 = off */
+    bool write_checkpoints = false;   /**< also set implicitly if interval > 0 */
+    std::string restart_dir;          /**< empty → <out_dir>/restart */
 };
 
 /** T += Q dt/(ρ cp); ΔT authoritative (same contract as french ApplyGridJouleHeat). */
@@ -380,6 +386,14 @@ void applyCli(int ac, char *av[], RigidCli &cli, StdVec<char *> &sph_av)
             cli.out_dir = arg + 10;
         else if (std::strncmp(arg, "--summary-json=", 15) == 0)
             cli.summary_json = arg + 15;
+        else if (std::strncmp(arg, "--restart-step=", 15) == 0)
+            cli.restart_step = std::stol(arg + 15);
+        else if (std::strncmp(arg, "--checkpoint-interval=", 22) == 0)
+            cli.checkpoint_interval = static_cast<Real>(std::atof(arg + 22));
+        else if (std::strncmp(arg, "--restart-dir=", 14) == 0)
+            cli.restart_dir = arg + 14;
+        else if (std::strcmp(arg, "--write-checkpoints") == 0)
+            cli.write_checkpoints = true;
         else if (std::strcmp(arg, "--no-state-recording") == 0)
             cli.state_recording = false;
         else if (std::strcmp(arg, "--help") == 0 || std::strcmp(arg, "-h") == 0)
@@ -388,7 +402,9 @@ void applyCli(int ac, char *av[], RigidCli &cli, StdVec<char *> &sph_av)
                          "  --reload-dir= --rotor-stl= --end-time= --c0= --omega-ramp=\n"
                          "  --heat-power= --target-T-K= (0 disables early stop; default 1400)\n"
                          "  --init-T-rz-csv= --init-Q-rz-csv=  (ASSUMED Fig.8a/Fig.10 remap)\n"
-                         "  --out-dir= --summary-json= --max-wall-hours= --no-state-recording\n";
+                         "  --out-dir= --summary-json= --max-wall-hours= --no-state-recording\n"
+                         "  --write-checkpoints --checkpoint-interval=<s> --restart-step=<adv>\n"
+                         "  --restart-dir=  (default <out-dir>/restart; Reload≠Restart)\n";
             std::exit(0);
         }
         else
@@ -408,8 +424,14 @@ int main(int ac, char *av[])
     RigidCli cli;
     StdVec<char *> sph_av;
     applyCli(ac, av, cli, sph_av);
+    if (cli.checkpoint_interval > TinyReal)
+        cli.write_checkpoints = true;
+    if (cli.restart_dir.empty())
+        cli.restart_dir = (fs::path(cli.out_dir) / "restart").string();
     fs::create_directories(cli.out_dir);
+    fs::create_directories(cli.restart_dir);
     fs::create_directories("./output");
+    const bool restarting = cli.restart_step > 0;
 
     OphelieClientStirringCaseParams g_case;
     g_case.rotor_stl_solver_m = cli.rotor_stl;
@@ -454,8 +476,12 @@ int main(int ac, char *av[])
     const BoundingBoxd flow_bounds = clientStirringRelaxDomainBounds(g_case);
     SPHSystem sph_system(flow_bounds, dp);
     sph_system.setReloadParticles(true);
+    if (restarting)
+        sph_system.setRestartStep(static_cast<size_t>(cli.restart_step));
     sph_system.handleCommandlineOptions(static_cast<int>(sph_av.size()), sph_av.data());
     IO::getEnvironment().resetReloadFolder(cli.reload_dir, true);
+    // keep_existing when resuming so Restart_<step>.xml is not wiped by RestartIO ctor.
+    IO::getEnvironment().resetRestartFolder(cli.restart_dir, restarting);
 
     SolidBody rotor(sph_system, makeShared<OphelieClientStirringRotorShape>("Rotor", g_case));
     rotor.defineAdaptationRatios(1.3, 1.0);
@@ -493,7 +519,9 @@ int main(int ac, char *av[])
     const Vecd melt_center = g_case.french_stirring.french.glass_center;
     const Real melt_half_h = g_case.french_stirring.french.glass_half_height;
     const Real melt_R = g_case.melt_radius_m;
-    if (!cli.init_T_rz_csv.empty())
+    // Fresh run: prescribe T0/Q. Restart: Temperature/ΔT come from RestartIO; Q is re-applied
+    // below (prescribed fixed heat, not evolving EM).
+    if (!restarting && !cli.init_T_rz_csv.empty())
     {
         Doc248RzTemperatureGrid t_grid;
         std::string terr;
@@ -503,6 +531,10 @@ int main(int ac, char *av[])
             return 2;
         }
         hostApplyInitTRzAbsolute(glass_particles, melt_center, t0, t_grid, "client-rigid/init-T-rz");
+    }
+    else if (restarting)
+    {
+        std::cout << "[ophelie][client-rigid][restart] skip init-T-rz (restored from RestartIO)\n";
     }
 
     const Real melt_volume = hostMeltVolume(glass_particles);
@@ -527,6 +559,8 @@ int main(int ac, char *av[])
     {
         hostAssignUniformJouleHeat(glass_particles, q_uniform);
     }
+    // Persist prescribed Q across RestartIO (otherwise only T/ΔT evolve by default).
+    glass_particles.addEvolvingVariable<Real>("JouleHeat");
     glass_particles.addVariableToWrite<Real>("JouleHeat");
 
     // Legacy CAD tip (AABB) + Doc248 midradius virtual probe (r=0.5R, depth 0.12 m).
@@ -629,6 +663,15 @@ int main(int ac, char *av[])
     rotor_state_recorder.addToWrite<Vecd>(rotor, "Velocity");
     rotor_state_recorder.addToWrite<Vecd>(rotor, "ViscousForceFromFluid");
     rotor_state_recorder.addToWrite<Vecd>(rotor, "PressureForceFromFluid");
+
+    // RestartIOCK: mid-run particle checkpoint (not Reload). Construct after setRestartStep.
+    auto &restart_io = main_methods.addIODynamics<RestartIOCK>(sph_system);
+    const fs::path ckpt_sidecar_dir = fs::path(cli.restart_dir) / "sidecars";
+    if (cli.write_checkpoints || restarting)
+        fs::create_directories(ckpt_sidecar_dir);
+    Real next_checkpoint_time =
+        (cli.write_checkpoints && cli.checkpoint_interval > TinyReal) ? cli.checkpoint_interval
+                                                                      : Real(1.0e300);
 
     StateDynamics<execution::MainExecutionPolicy, ApplyPrescribedVolumetricHeatCK> apply_prescribed_heat(
         glass, rho0, cp, t0);
@@ -761,6 +804,108 @@ int main(int ac, char *av[])
         last_theta = theta;
     };
 
+    auto write_rigid_sidecar = [&](size_t step_tag) {
+        const fs::path step_path =
+            ckpt_sidecar_dir / ("client_rigid_state_step_" + std::to_string(step_tag) + ".json");
+        const fs::path tip_path = ckpt_sidecar_dir / "client_rigid_state.json";
+        auto dump = [&](std::ostream &out) {
+            out << std::setprecision(17);
+            out << "{\n";
+            out << "  \"schema\": \"client_rigid_restart_sidecar_v1\",\n";
+            out << "  \"restart_step\": " << step_tag << ",\n";
+            out << "  \"physical_time_s\": " << time_stepper.getPhysicalTime() << ",\n";
+            out << "  \"E_heat_applied_J\": " << E_heat_applied << ",\n";
+            out << "  \"last_theta_rad\": " << last_theta << ",\n";
+            out << "  \"last_omega_rad_s\": " << last_omega << ",\n";
+            out << "  \"heat_power_W\": " << cli.heat_power_w << "\n";
+            out << "}\n";
+        };
+        {
+            std::ofstream out(step_path);
+            dump(out);
+        }
+        {
+            std::ofstream out(tip_path);
+            dump(out);
+        }
+        std::cout << "[ophelie][client-rigid][checkpoint] wrote Restart step=" << step_tag
+                  << " t=" << time_stepper.getPhysicalTime() << " sidecar=" << step_path.string() << "\n";
+    };
+
+    auto write_checkpoint_now = [&](size_t step_tag) {
+        restart_io.writeToFile(step_tag);
+        write_rigid_sidecar(step_tag);
+    };
+
+    auto load_rigid_sidecar = [&]() -> bool {
+        const fs::path step_bound =
+            ckpt_sidecar_dir / ("client_rigid_state_step_" + std::to_string(cli.restart_step) + ".json");
+        const fs::path tip_path = ckpt_sidecar_dir / "client_rigid_state.json";
+        fs::path load_path = tip_path;
+        if (fs::exists(step_bound))
+            load_path = step_bound;
+        std::ifstream in(load_path);
+        if (!in)
+        {
+            std::cerr << "[ophelie][client-rigid][restart] missing sidecar " << load_path
+                      << " (will estimate E_heat from P*t)\n";
+            return false;
+        }
+        std::string txt((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        auto find_num = [&](const char *key, Real &dst) -> bool {
+            const std::string k = std::string("\"") + key + "\"";
+            const auto p = txt.find(k);
+            if (p == std::string::npos)
+                return false;
+            const auto colon = txt.find(':', p + k.size());
+            if (colon == std::string::npos)
+                return false;
+            dst = static_cast<Real>(std::atof(txt.c_str() + colon + 1));
+            return true;
+        };
+        Real e_heat = 0, th = 0, om = 0;
+        find_num("E_heat_applied_J", e_heat);
+        find_num("last_theta_rad", th);
+        find_num("last_omega_rad_s", om);
+        E_heat_applied = e_heat;
+        last_theta = th;
+        last_omega = om;
+        std::cout << "[ophelie][client-rigid][restart] loaded sidecar " << load_path
+                  << " E_heat=" << E_heat_applied << " theta=" << last_theta << "\n";
+        return true;
+    };
+
+    if (restarting)
+    {
+        const Real t_res = restart_io.readRestartFiles(static_cast<size_t>(cli.restart_step));
+        time_stepper.setPhysicalTime(t_res);
+        advection_steps = static_cast<size_t>(cli.restart_step);
+        if (!load_rigid_sidecar())
+            E_heat_applied = cli.heat_power_w * t_res;
+        // pos0 remains Reload rest pose; drive rotor to consistent pose at t_res.
+        apply_rigid_pose(t_res);
+        update_glass_cell_linked_list.exec();
+        update_wall_cell_linked_list.exec();
+        update_rotor_cell_linked_list.exec();
+        update_glass_relations.exec();
+        update_rotor_fluid_contact.exec();
+        update_thermocouple_probe_contact.exec();
+        density_regularization.exec();
+        fluid_advection_step_setup.exec();
+        constant_gravity.exec();
+        fluid_viscous_force.exec();
+        viscous_force_from_fluid_on_rotor.exec();
+        if (cli.write_checkpoints && cli.checkpoint_interval > TinyReal)
+        {
+            next_checkpoint_time = cli.checkpoint_interval;
+            while (next_checkpoint_time <= t_res + Real(1.0e-12))
+                next_checkpoint_time += cli.checkpoint_interval;
+        }
+        std::cout << "[ophelie][client-rigid][restart] active t=" << t_res
+                  << " step=" << cli.restart_step << " next_ckpt_t=" << next_checkpoint_time
+                  << " restart_dir=" << cli.restart_dir << "\n";
+    }
+
     while (!time_stepper.isEndTime(cli.end_time))
     {
         if (elapsed_s() > wall_clock_budget_s)
@@ -797,6 +942,13 @@ int main(int ac, char *av[])
             {
                 glass_state_recorder.writeToFile(advection_steps);
                 rotor_state_recorder.writeToFile(advection_steps);
+            }
+
+            if (cli.write_checkpoints && cli.checkpoint_interval > TinyReal &&
+                time_stepper.getPhysicalTime() + TinyReal >= next_checkpoint_time)
+            {
+                write_checkpoint_now(advection_steps);
+                next_checkpoint_time += cli.checkpoint_interval;
             }
 
             if (advection_steps % 50 == 0)
@@ -874,6 +1026,9 @@ int main(int ac, char *av[])
         if (reached_target || diverged)
             break;
     }
+
+    if (cli.write_checkpoints && advection_steps > 0 && !diverged)
+        write_checkpoint_now(advection_steps);
 
     const Real wall_s = static_cast<Real>(elapsed_s());
     const Real t_final = time_stepper.getPhysicalTime();
@@ -976,6 +1131,11 @@ int main(int ac, char *av[])
         js << "  \"em_enabled\": 0,\n";
         js << "  \"boussinesq_enabled\": 0,\n";
         js << "  \"solid_thermal_strain_enabled\": 0,\n";
+        js << "  \"restart_step\": " << cli.restart_step << ",\n";
+        js << "  \"checkpoint_interval_s\": " << cli.checkpoint_interval << ",\n";
+        js << "  \"write_checkpoints\": " << (cli.write_checkpoints ? 1 : 0) << ",\n";
+        js << "  \"restart_dir\": \"" << cli.restart_dir << "\",\n";
+        js << "  \"advection_steps\": " << advection_steps << ",\n";
         js << "  \"thermocouple_probe\": {\n";
         js << "    \"id\": \"" << thermo_probe_def.probe_id << "\",\n";
         js << "    \"stl\": \"" << clientStirringThermocoupleStlName() << "\",\n";

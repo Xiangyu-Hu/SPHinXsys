@@ -49,6 +49,17 @@ enum class ThermoEMCouplingMode
 };
 
 /**
+ * Doc257: how σ(T) is evaluated for thermo-EM mapping (stirred IV.10 path).
+ * - TableEndpointHold: legacy 900–1700 K knots + OphelieTemperatureLaw endpoint hold
+ * - AnalyticFormulaIV10: σ=10^(a-b/T) with independent positive floor (no fake T=900)
+ */
+enum class SigmaTemperatureEvalMode
+{
+    TableEndpointHold,
+    AnalyticFormulaIV10
+};
+
+/**
  * Unified French-literature knobs. Existing case structs remain the storage for geometry;
  * this record documents the two regimes and OPEN_PARAMETER items that must not be silently
  * overwritten.
@@ -76,6 +87,10 @@ struct FrenchLiteratureParameters
     ThermoEMCouplingMode coupling = ThermoEMCouplingMode::Off;
     Real em_update_interval_s = 10.0;
     Real sigma_under_relaxation = 0.3;
+    /** Default keeps Doc256 A2 regression; Doc257 Cσ uses AnalyticFormulaIV10 via CLI. */
+    SigmaTemperatureEvalMode sigma_T_eval = SigmaTemperatureEvalMode::TableEndpointHold;
+    /** Only applied in AnalyticFormulaIV10; does not synthesize T=900 K. */
+    Real sigma_positive_floor = Real(1.0e-10);
     bool enable_aind = false;
     bool enable_thermal_diffusion = false;
     bool q_conservative_remap = false;
@@ -190,7 +205,9 @@ inline bool isFrenchLiteratureCouplingCliOption(const char *arg)
            std::strcmp(arg, "--q-conservative-remap") == 0 || std::strcmp(arg, "--no-boussinesq") == 0 ||
            std::strcmp(arg, "--zero-buoyancy") == 0 ||
            std::strcmp(arg, "--temperature-dependent-properties") == 0 ||
-           std::strcmp(arg, "--constant-thermal-rheology") == 0;
+           std::strcmp(arg, "--constant-thermal-rheology") == 0 ||
+           std::strncmp(arg, "--sigma-T-eval=", 15) == 0 ||
+           std::strncmp(arg, "--sigma-positive-floor=", 23) == 0;
 }
 
 /**
@@ -251,6 +268,20 @@ inline bool tryApplyFrenchLiteratureCli(const char *arg, FrenchLiteratureParamet
         p.constant_sigma = true;
         return true;
     }
+    if (std::strncmp(arg, "--sigma-T-eval=", 15) == 0)
+    {
+        const std::string mode(arg + 15);
+        if (mode == "formula_iv10" || mode == "analytic" || mode == "formula")
+            p.sigma_T_eval = SigmaTemperatureEvalMode::AnalyticFormulaIV10;
+        else
+            p.sigma_T_eval = SigmaTemperatureEvalMode::TableEndpointHold;
+        return true;
+    }
+    if (std::strncmp(arg, "--sigma-positive-floor=", 23) == 0)
+    {
+        p.sigma_positive_floor = static_cast<Real>(std::atof(arg + 23));
+        return true;
+    }
     if (std::strcmp(arg, "--temperature-dependent-properties") == 0)
     {
         p.constant_thermal_rheology = false;
@@ -303,9 +334,19 @@ inline const char *frenchHeatCapacityModeName(const FrenchLiteratureParameters &
     return p.constant_thermal_rheology ? "constant_cp_at_T0" : "particle_cp_T_enthalpy";
 }
 
+inline const char *frenchSigmaTemperatureEvalModeName(SigmaTemperatureEvalMode mode)
+{
+    return mode == SigmaTemperatureEvalMode::AnalyticFormulaIV10 ? "formula_iv10_analytic"
+                                                                : "table_iv10_endpoint_hold";
+}
+
 inline const char *frenchSigmaModeName(const FrenchLiteratureParameters &p)
 {
-    return p.constant_sigma ? "constant_sigma_at_T0" : "sigma_T_under_relaxed_rz_average";
+    if (p.constant_sigma)
+        return "constant_sigma_at_T0";
+    return p.sigma_T_eval == SigmaTemperatureEvalMode::AnalyticFormulaIV10
+               ? "sigma_T_formula_iv10_under_relaxed_rz_average"
+               : "sigma_T_table_hold_under_relaxed_rz_average";
 }
 
 inline void logFrenchLiteratureParameters(const FrenchLiteratureParameters &p)
@@ -325,6 +366,8 @@ inline void logFrenchLiteratureParameters(const FrenchLiteratureParameters &p)
               << " q_conservative_remap=" << (p.q_conservative_remap ? 1 : 0) << std::endl;
     std::cout << "[ophelie][french-lit] property_modes:"
               << " sigma=" << frenchSigmaModeName(p)
+              << " sigma_T_eval=" << frenchSigmaTemperatureEvalModeName(p.sigma_T_eval)
+              << " sigma_positive_floor=" << p.sigma_positive_floor
               << " cp=" << frenchHeatCapacityModeName(p)
               << " k=" << frenchThermalConductivityModeName(p)
               << " viscosity=" << frenchViscosityModeName(p)

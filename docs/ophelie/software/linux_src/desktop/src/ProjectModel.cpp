@@ -29,9 +29,12 @@ bool ProjectModel::load(const QString &casePath, QString *error) {
   root_ = doc.object();
   case_path_ = casePath;
   project_dir_ = QFileInfo(casePath).absolutePath();
+  const bool validation =
+      root_.value(QStringLiteral("case_kind")).toString() == QStringLiteral("validation") ||
+      root_.value(QStringLiteral("schema_version")).toString() == QStringLiteral("ophelie-validation-2026-12-03");
   // UI spin「坩埚内径」最小值曾是 50 mm；误存 0.05 m 后会反复触发离谱校验。
   // 甲方冷坩埚内径约 283 mm — 过小值视为损坏并自动纠正。
-  {
+  if (!validation) {
     auto g = ensureObject(QStringLiteral("geometry"));
     const double d = g.value(QStringLiteral("crucible_inner_diameter_m")).toDouble(0.283);
     if (d < 0.15 || d > 0.6) {
@@ -368,6 +371,29 @@ void ProjectModel::setBeta(double v) {
   putObject(QStringLiteral("material"), m);
 }
 
+QString ProjectModel::buoyancyModel() const {
+  const QString m =
+      ensureObject(QStringLiteral("material")).value(QStringLiteral("buoyancy_model")).toString(QStringLiteral("boussinesq"));
+  return m.isEmpty() ? QStringLiteral("boussinesq") : m;
+}
+void ProjectModel::setBuoyancyModel(const QString &m) {
+  auto mat = ensureObject(QStringLiteral("material"));
+  mat.insert(QStringLiteral("buoyancy_model"), m);
+  putObject(QStringLiteral("material"), mat);
+}
+
+QString ProjectModel::paddleConstitutive() const {
+  const QString m = ensureObject(QStringLiteral("stirring"))
+                        .value(QStringLiteral("paddle_constitutive"))
+                        .toString(QStringLiteral("neo_hookean"));
+  return m.isEmpty() ? QStringLiteral("neo_hookean") : m;
+}
+void ProjectModel::setPaddleConstitutive(const QString &m) {
+  auto s = ensureObject(QStringLiteral("stirring"));
+  s.insert(QStringLiteral("paddle_constitutive"), m);
+  putObject(QStringLiteral("stirring"), s);
+}
+
 double ProjectModel::frequencyHz() const {
   const auto h = ensureObject(QStringLiteral("heating"));
   if (h.contains(QStringLiteral("frequency_Hz"))) return h.value(QStringLiteral("frequency_Hz")).toDouble(1e5);
@@ -671,17 +697,24 @@ void ProjectModel::setResultsRoot(const QString &absolutePath) {
 QString ProjectModel::purpose() const { return root_.value(QStringLiteral("purpose")).toString(); }
 
 QString ProjectModel::paramTitle() const {
-  if (stirringEnabled()) {
-    return paddleIsRigid() ? QStringLiteral("仿真参数 — 甲方搅拌（刚体桨）")
-                           : QStringLiteral("仿真参数 — 甲方搅拌（弹性桨）");
+  const bool validation =
+      root_.value(QStringLiteral("case_kind")).toString() == QStringLiteral("validation") ||
+      root_.value(QStringLiteral("schema_version")).toString() == QStringLiteral("ophelie-validation-2026-12-03");
+  if (validation) {
+    const QString name = projectName().trimmed();
+    return name.isEmpty() ? QStringLiteral("仿真参数（只读）") : QStringLiteral("仿真参数 — %1（只读）").arg(name);
   }
-  return QStringLiteral("仿真参数 — 甲方自然对流");
+  if (stirringEnabled()) {
+    return paddleIsRigid() ? QStringLiteral("仿真参数 — 机械搅拌（刚体桨）")
+                           : QStringLiteral("仿真参数 — 机械搅拌（弹性桨）");
+  }
+  return QStringLiteral("仿真参数 — 自然对流");
 }
 
 QString ProjectModel::acceptanceSummary() const {
   QStringList lines;
   lines << QStringLiteral("项目名: %1").arg(projectName());
-  lines << QStringLiteral("模式: %1").arg(stirringEnabled() ? QStringLiteral("甲方搅拌") : QStringLiteral("甲方自然对流"));
+  lines << QStringLiteral("模式: %1").arg(stirringEnabled() ? QStringLiteral("机械搅拌") : QStringLiteral("自然对流"));
   if (stirringEnabled()) {
     lines << QStringLiteral("桨模式: %1").arg(paddleIsRigid() ? QStringLiteral("刚体（默认）") : QStringLiteral("弹性（高级）"));
     lines << QStringLiteral("力学: %1").arg(mechanicsMode());

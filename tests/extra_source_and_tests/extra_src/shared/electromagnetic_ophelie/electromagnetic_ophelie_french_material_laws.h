@@ -1212,6 +1212,20 @@ inline OphelieTemperatureLaw makeJacoutotThesisSigmaTemperatureLawIV10()
     return sigma;
 }
 
+/**
+ * Doc257 / 257A: direct thesis Fig.IV.10 formula without 900 K table endpoint hold.
+ * Low-T is the same analytic Arrhenius expression (NUM curve continues below 900 K in journal Fig.2d);
+ * this is documented extrapolation, not a claim of measured σ at 330–900 K.
+ * @param sigma_floor independent positive floor (solver stability); must not be used as a fake T=900 K.
+ */
+inline Real jacoutotThesisIV10SigmaAnalytic(Real temperature_k, Real sigma_floor = Real(1.0e-10))
+{
+    constexpr Real a = Real(4.05726);
+    constexpr Real b = Real(3923.73);
+    const Real raw = std::pow(Real(10), a - b / temperature_k);
+    return std::max(std::max(sigma_floor, TinyReal), raw);
+}
+
 inline OphelieFrenchGlassMaterialLaws makeProvisionalJacoutotLikeMaterialLaws()
 {
     OphelieFrenchGlassMaterialLaws laws = makeJacoutot1473KReferenceMaterialLaws();

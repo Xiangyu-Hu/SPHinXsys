@@ -21,6 +21,7 @@
 #include "electromagnetic_ophelie_french_material_laws.h"
 #include "electromagnetic_ophelie_init_trz_qrz.h"
 #include "electromagnetic_ophelie_joule_to_heat_one_way.h"
+#include "electromagnetic_ophelie_paddle_constitutive.h"
 #include "io_environment.h"
 #include "sphinxsys.h"
 
@@ -99,6 +100,8 @@ struct F1Cli
     bool state_recording = true;
     std::string out_dir = ".";
     std::string summary_json = "doc228_f1_summary.json";
+    /** Secondary-dev: neo_hookean (default) | custom → OphelieUserPaddleSolid slot. */
+    OpheliePaddleConstitutiveId paddle_constitutive = OpheliePaddleConstitutiveId::NeoHookean;
 };
 
 /** T += Q dt/(ρ cp); ΔT authoritative (same contract as french ApplyGridJouleHeat). */
@@ -413,6 +416,16 @@ void applyCli(int ac, char *av[], F1Cli &cli, StdVec<char *> &sph_av)
             cli.out_dir = arg + 10;
         else if (std::strncmp(arg, "--summary-json=", 15) == 0)
             cli.summary_json = arg + 15;
+        else if (std::strncmp(arg, "--paddle-constitutive=", 22) == 0)
+        {
+            OpheliePaddleConstitutiveId id = OpheliePaddleConstitutiveId::NeoHookean;
+            if (!parseOpheliePaddleConstitutive(std::string(arg + 22), id))
+            {
+                std::cerr << "[ophelie] --paddle-constitutive must be neo_hookean|custom\n";
+                std::exit(2);
+            }
+            cli.paddle_constitutive = id;
+        }
         else if (std::strcmp(arg, "--no-state-recording") == 0)
             cli.state_recording = false;
         else if (std::strcmp(arg, "--help") == 0 || std::strcmp(arg, "-h") == 0)
@@ -423,6 +436,7 @@ void applyCli(int ac, char *av[], F1Cli &cli, StdVec<char *> &sph_av)
                          "  --youngs-modulus= (ASSUMED soft E for multi-s FSI; ≤0 = stainless 2e11)\n"
                          "  --rpm= --solid-damping= --max-elastic-offset=\n"
                          "  --init-T-rz-csv= --init-Q-rz-csv=  (ASSUMED Fig.8a/Fig.10 remap)\n"
+                         "  --paddle-constitutive=neo_hookean|custom\n"
                          "  --max-wall-hours= --no-state-recording\n";
             std::exit(0);
         }
@@ -503,10 +517,13 @@ int main(int ac, char *av[])
 
     SolidBody rotor(sph_system, makeShared<OphelieClientStirringRotorShape>("Rotor", g_case));
     rotor.defineAdaptationRatios(1.3, 1.0);
-    rotor.defineMatterMaterial<NeoHookeanSolid>(g_case.steel.rho_kg_m3, g_case.steel.youngs_modulus_pa,
-                                                 g_case.steel.poisson);
+    // Secondary-dev slot: OphelieUserPaddleSolid defaults to NeoHookean; edit user_solid.h for custom.
+    rotor.defineMatterMaterial<OphelieUserPaddleSolid>(g_case.steel.rho_kg_m3, g_case.steel.youngs_modulus_pa,
+                                                       g_case.steel.poisson);
+    std::cout << "[ophelie][constitutive] paddle=" << opheliePaddleConstitutiveName(cli.paddle_constitutive)
+              << " material=OphelieUserPaddleSolid (edit electromagnetic_ophelie_user_solid.h for custom)\n";
     rotor.generateParticles<BaseParticles, Reload>(rotor.Name());
-    // NeoHookean: structure integration uses "Velocity"; Wall/FSI AverageVelocityVariable
+    // NeoHookean/user solid: structure integration uses "Velocity"; Wall/FSI AverageVelocityVariable
     // registers "AverageVelocity". Both must exist before CK Wall / solid dynamics construct.
     rotor.getBaseParticles().registerStateVariable<Vecd>("Velocity");
     rotor.getBaseParticles().registerStateVariable<Vecd>("AverageVelocity");
@@ -683,7 +700,7 @@ int main(int ac, char *av[])
     auto &rotor_linear_correction =
         main_methods.addInteractionDynamicsWithUpdate<LinearCorrectionMatrix>(rotor_inner);
     auto &solid_1st =
-        main_methods.addInteractionDynamicsOneLevel<solid_dynamics::StructureIntegration1stHalf, NeoHookeanSolid,
+        main_methods.addInteractionDynamicsOneLevel<solid_dynamics::StructureIntegration1stHalf, OphelieUserPaddleSolid,
                                                     NoKernelCorrectionCK>(rotor_inner, cli.solid_numerical_damping);
     auto &solid_2nd =
         main_methods.addInteractionDynamicsOneLevel<solid_dynamics::StructureIntegration2ndHalf>(rotor_inner);

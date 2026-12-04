@@ -1,0 +1,25 @@
+{
+  "schema_version": "ophelie-validation-2026-12-03",
+  "case_kind": "validation",
+  "case_id": "square_cavity_heating_thermal1d",
+  "project_name": "方腔加热",
+  "title": "Square cavity heating / frozen-flow thermal-1d (same binary family as DVD)",
+  "binary_key": "val_dvd",
+  "skip_prepare": true,
+  "argv": [
+    "--thermal-1d",
+    "--out",
+    "validation_report.json"
+  ],
+  "metric": {
+    "primary": "thermal_1d_pass",
+    "gates": "Nu_contact≈1 (±15% coarse); T L2 small (Doc204)",
+    "literature_note": "heating/conduction identity on square cavity; not buoyant DVD Table V"
+  },
+  "run": {
+    "backend": "nvidia_sycl_gpu"
+  },
+  "docs": [
+    "tests/extra_source_and_tests/2d_examples/test_2d_ophelie_natural_convection_validation/"
+  ]
+}

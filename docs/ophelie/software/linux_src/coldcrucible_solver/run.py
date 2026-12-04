@@ -14,6 +14,7 @@ from .case_io import asset_path, mechanics_mode, stirring_enabled
 from .events import emit, log
 from .paths import REPO_ROOT, resolve_binary
 from .validate import validate_case
+from .validation import is_validation_case, run_validation
 
 
 def _resolve_data_path(rel_or_abs: str | None) -> Path | None:
@@ -147,6 +148,19 @@ def _resolve_prepared(prepared_dir: Path) -> Path:
 
 
 def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_override: str | None = None) -> int:
+    if is_validation_case(case):
+        # Allow first-time validation run without a prior prepare click.
+        try:
+            prepared = _resolve_prepared(prepared_dir)
+        except FileNotFoundError:
+            from .prepare import prepare as prepare_case
+
+            rc = prepare_case(case, Path(prepared_dir), backend_override=backend_override)
+            if rc != 0:
+                return rc
+            prepared = _resolve_prepared(prepared_dir)
+        return run_validation(case, prepared, run_dir, backend_override=backend_override)
+
     report = validate_case(case)
     if not report["ok"]:
         emit("error", stage="validate", issues=report["issues"])
@@ -340,6 +354,15 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
                 )
             effective["u_blowup_gate_mps"] = u_blowup_gate
             _append_hydro_settle_flags(cmd, em_settle, run_cfg, effective)
+            mat = case.get("material") or {}
+            buoy = str(mat.get("buoyancy_model") or "boussinesq").strip().lower()
+            if buoy in ("none", "off", "disabled", "zero"):
+                cmd.append("--buoyancy-model=none")
+            elif buoy in ("custom", "user", "secondary"):
+                cmd.append("--buoyancy-model=custom")
+            else:
+                cmd.append("--buoyancy-model=boussinesq")
+            effective["buoyancy_model"] = buoy if buoy else "boussinesq"
             if coil_current > 0:
                 cmd.append(f"--coil-current={coil_current}")
             _append_thermal_bc_flags(cmd, case, effective)
@@ -448,6 +471,12 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
         ]
         if not use_rigid:
             cmd.append("--clamp-top-band=0.05")
+            paddle_const = str(stirring.get("paddle_constitutive") or "neo_hookean").strip().lower()
+            if paddle_const in ("custom", "user", "secondary"):
+                cmd.append("--paddle-constitutive=custom")
+            else:
+                cmd.append("--paddle-constitutive=neo_hookean")
+            effective["paddle_constitutive"] = paddle_const if paddle_const else "neo_hookean"
         # Target joule/heat power (UI: 目标焦耳热). Rigid/elastic use --heat-power=.
         try:
             heat_w = float(

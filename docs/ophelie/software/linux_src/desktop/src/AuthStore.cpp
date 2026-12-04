@@ -7,7 +7,7 @@
 #include <QSettings>
 
 namespace {
-constexpr const char *kOrg = "OPHELIE";
+constexpr const char *kOrg = "ColdCrucible";
 constexpr const char *kApp = "ColdCrucibleDesktop";
 constexpr const char *kUsersKey = "security/users_json";
 constexpr const char *kLegacyKey = "security/password_sha256";

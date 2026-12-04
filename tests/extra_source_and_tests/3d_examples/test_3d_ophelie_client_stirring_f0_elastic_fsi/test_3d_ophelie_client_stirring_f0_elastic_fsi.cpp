@@ -13,6 +13,7 @@
 #include "electromagnetic_ophelie_client_stirring_geometry.h"
 #include "electromagnetic_ophelie_device_sync.h"
 #include "electromagnetic_ophelie_french_material_laws.h"
+#include "electromagnetic_ophelie_paddle_constitutive.h"
 #include "io_environment.h"
 #include "sphinxsys.h"
 
@@ -227,6 +228,8 @@ struct F0Cli
     Real c0 = Real(8);
     Real omega_ramp_s = Real(0.05);
     Real clamp_top_band_m = Real(0.05);
+    /** Secondary-dev: neo_hookean | custom → OphelieUserPaddleSolid slot. */
+    OpheliePaddleConstitutiveId paddle_constitutive = OpheliePaddleConstitutiveId::NeoHookean;
     Real state_record_interval = Real(0.01);
     int screen_every = 20;
     int csv_every = 20;
@@ -932,10 +935,21 @@ void applyCli(int ac, char *av[], F0Cli &cli, StdVec<char *> &sph_av)
             cli.doc244_pprime_fs_overpack_ratio = static_cast<Real>(std::atof(arg + 34));
         else if (std::strncmp(arg, "--doc244-pprime-fs-overpack-band=", 33) == 0)
             cli.doc244_pprime_fs_overpack_band_m = static_cast<Real>(std::atof(arg + 33));
+        else if (std::strncmp(arg, "--paddle-constitutive=", 22) == 0)
+        {
+            OpheliePaddleConstitutiveId id = OpheliePaddleConstitutiveId::NeoHookean;
+            if (!parseOpheliePaddleConstitutive(std::string(arg + 22), id))
+            {
+                std::cerr << "[ophelie] --paddle-constitutive must be neo_hookean|custom\n";
+                std::exit(2);
+            }
+            cli.paddle_constitutive = id;
+        }
         else if (std::strcmp(arg, "--help") == 0 || std::strcmp(arg, "-h") == 0)
         {
             std::cout << "Doc242/243/244 F0 isothermal elastic FSI:\n"
                          "  --reload-dir= --rotor-stl= --end-time= --c0= --omega-ramp=\n"
+                         "  --paddle-constitutive=neo_hookean|custom\n"
                          "  --clamp-top-band= --out-dir= --summary-json= --max-wall-hours=\n"
                          "  --dp=  (optional; else inferred from Reload Vol^(1/3))\n"
                          "  --dp-match-tol=0.15  --allow-dp-mismatch\n"
@@ -1068,10 +1082,12 @@ int main(int ac, char *av[])
 
     SolidBody rotor(sph_system, makeShared<OphelieClientStirringRotorShape>("Rotor", g_case));
     rotor.defineAdaptationRatios(1.3, 1.0);
-    rotor.defineMatterMaterial<NeoHookeanSolid>(g_case.steel.rho_kg_m3, g_case.steel.youngs_modulus_pa,
+    rotor.defineMatterMaterial<OphelieUserPaddleSolid>(g_case.steel.rho_kg_m3, g_case.steel.youngs_modulus_pa,
                                                  g_case.steel.poisson);
+    std::cout << "[ophelie][constitutive] paddle=" << opheliePaddleConstitutiveName(cli.paddle_constitutive)
+              << " material=OphelieUserPaddleSolid (edit electromagnetic_ophelie_user_solid.h for custom)\n";
     rotor.generateParticles<BaseParticles, Reload>(rotor.Name());
-    // NeoHookean: structure integration uses "Velocity"; Wall/FSI AverageVelocityVariable
+    // User/NeoHookean solid: structure integration uses "Velocity"; Wall/FSI AverageVelocityVariable
     // registers "AverageVelocity". Both must exist before CK Wall / solid dynamics construct.
     rotor.getBaseParticles().registerStateVariable<Vecd>("Velocity");
     rotor.getBaseParticles().registerStateVariable<Vecd>("AverageVelocity");
@@ -1207,7 +1223,7 @@ int main(int ac, char *av[])
     auto &rotor_linear_correction =
         main_methods.addInteractionDynamicsWithUpdate<LinearCorrectionMatrix>(rotor_inner);
     auto &solid_1st =
-        main_methods.addInteractionDynamicsOneLevel<solid_dynamics::StructureIntegration1stHalf, NeoHookeanSolid,
+        main_methods.addInteractionDynamicsOneLevel<solid_dynamics::StructureIntegration1stHalf, OphelieUserPaddleSolid,
                                                     NoKernelCorrectionCK>(rotor_inner);
     auto &solid_2nd =
         main_methods.addInteractionDynamicsOneLevel<solid_dynamics::StructureIntegration2ndHalf>(rotor_inner);

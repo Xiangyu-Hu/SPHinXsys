@@ -13,20 +13,29 @@ from .display_particles import generate_display_body
 from .events import emit, log
 from .paths import resolve_binary
 from .validate import validate_case
+from .validation import is_validation_case, prepare_validation
 
 
 def _fingerprint(case: dict[str, Any]) -> str:
-    payload = {
-        "stirring": stirring_enabled(case),
-        "mechanics": mechanics_mode(case),
-        "dp": (case.get("numerics") or {}).get("dp_m"),
-        "melt_height": (case.get("geometry") or {}).get("melt_height_m"),
-        "roles": (case.get("assembly") or {}).get("roles"),
-        "prepare_bodies": (case.get("numerics") or {}).get("prepare_bodies"),
-        "relax_steps": (case.get("numerics") or {}).get("relax_steps"),
-        "display_dp_coil_m": (case.get("numerics") or {}).get("display_dp_coil_m"),
-        "display_dp_cooling_m": (case.get("numerics") or {}).get("display_dp_cooling_m"),
-    }
+    if is_validation_case(case):
+        payload = {
+            "case_kind": "validation",
+            "case_id": case.get("case_id"),
+            "binary_key": case.get("binary_key"),
+            "argv": case.get("argv"),
+        }
+    else:
+        payload = {
+            "stirring": stirring_enabled(case),
+            "mechanics": mechanics_mode(case),
+            "dp": (case.get("numerics") or {}).get("dp_m"),
+            "melt_height": (case.get("geometry") or {}).get("melt_height_m"),
+            "roles": (case.get("assembly") or {}).get("roles"),
+            "prepare_bodies": (case.get("numerics") or {}).get("prepare_bodies"),
+            "relax_steps": (case.get("numerics") or {}).get("relax_steps"),
+            "display_dp_coil_m": (case.get("numerics") or {}).get("display_dp_coil_m"),
+            "display_dp_cooling_m": (case.get("numerics") or {}).get("display_dp_cooling_m"),
+        }
     raw = json.dumps(payload, sort_keys=True).encode()
     return hashlib.sha256(raw).hexdigest()[:16]
 
@@ -141,6 +150,12 @@ def _copy_particle_vtps(work: Path, prepared: Path, bodies: list[str]) -> dict[s
 
 
 def prepare(case: dict[str, Any], output_dir: Path, *, backend_override: str | None = None) -> int:
+    if is_validation_case(case):
+        # One fingerprint dir so desktop projectPreparedDir() still resolves.
+        fp = _fingerprint(case)
+        prepared = Path(output_dir) / fp
+        return prepare_validation(case, prepared)
+
     report = validate_case(case)
     if not report["ok"]:
         emit("error", stage="validate", issues=report["issues"])

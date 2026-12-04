@@ -23,8 +23,19 @@ fi
 
 export OPHELIE_LINUX_SRC="${OPHELIE_LINUX_SRC:-$LINUX_SRC}"
 export OPHELIE_SOLVER="${OPHELIE_SOLVER:-$LINUX_SRC/bin/coldcrucible-solver}"
-export OPHELIE_BUILD="${OPHELIE_BUILD:-/home/ubuntu/SPHinXsys/build}"
-# Prefer GPU for solver child processes unless user overrides
+# Prefer this worktree build (not a stale sibling checkout).
+if [[ -z "${OPHELIE_BUILD:-}" ]]; then
+  if [[ -d "$ROOT/build/tests/extra_source_and_tests" ]]; then
+    export OPHELIE_BUILD="$ROOT/build"
+  elif [[ -d /home/ubuntu/SPHinXsys/build/tests/extra_source_and_tests ]]; then
+    export OPHELIE_BUILD="/home/ubuntu/SPHinXsys/build"
+  else
+    export OPHELIE_BUILD="$ROOT/build"
+  fi
+fi
+export OPHELIE_ZHENG_BUILD="${OPHELIE_ZHENG_BUILD:-$ROOT/build_cpu_fsi2}"
+export OPHELIE_REPO_ROOT="${OPHELIE_REPO_ROOT:-$ROOT}"
+# Prefer GPU for solver child processes — do not fall back to CPU.
 export ONEAPI_DEVICE_SELECTOR="${ONEAPI_DEVICE_SELECTOR:-cuda:gpu}"
 
 # Ensure dock / launcher can resolve the app icon (Wayland needs .desktop + hicolor).

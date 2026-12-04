@@ -23,6 +23,7 @@
 #include "electromagnetic_ophelie_french_skull_shell.h"
 #include "electromagnetic_ophelie_thermal_diffusion_one_way.h"
 #include "electromagnetic_ophelie_thermo_em_coupling.h"
+#include "electromagnetic_ophelie_buoyancy_models.h"
 #include "io_environment.h"
 #include "interaction_ck.h"
 #include "sphinxsys.h"
@@ -653,6 +654,9 @@ struct LocalCli
     Real u_ref = 0.0;              // 0 -> sqrt(gH); was 0.05 and delayed the first advection
     Real c0 = 0.0;                 // 0 -> 10*sqrt(gH); was 5 and too soft for hydrostatics
     Real beta = 1.0e-5;
+    /** Secondary-dev slot: boussinesq | none | custom (see electromagnetic_ophelie_user_buoyancy.h). */
+    OphelieBuoyancyModelId buoyancy_model = OphelieBuoyancyModelId::Boussinesq;
+    bool buoyancy_model_user_set = false;
     Real gravity_g = 9.81;
     Real wall_thickness_factor = 4.0; // still-water / stirring dummy-wall width; 2 dp leaks through the floor
     Real wall_rim_height = -1.0;   // <0 -> 6*dp splash guard above the melt (still open top)
@@ -1134,6 +1138,11 @@ struct LocalCli
     bool bottom_band_vel_zero = false;
     Real target_power_w = 50000.0;
     std::string summary_json;
+    /** Mid-run RestartIO checkpoint (distinct from Reload.xml). */
+    long restart_step = 0;
+    Real checkpoint_interval = 0; /**< physical-time cadence [s]; 0 = off */
+    bool write_checkpoints = false;
+    std::string restart_dir; /**< empty → <summary parent|/output>/restart */
     /**
      * Doc232 B: fixed-space probe timeseries CSV (production sampler). Empty =>
      * default output/probes_timeseries.csv when --client-nc-geometry.
@@ -1221,14 +1230,34 @@ struct LocalCli
     bool client_nc_geometry = false;
     /** Doc230: install client development materials (frozen μ @ 1000°C, σ16 borrowed). */
     bool client_nc_material = false;
+    /**
+     * Doc249 M0/M1: frozen (default) | formula.
+     * formula installs mu=exp(-4+8500/T); pair with --doc226-local-particle-viscosity --doc226-mu-T-only.
+     */
+    std::string client_nc_mu_mode = "frozen";
+    /**
+     * Doc249: if client-nc and free-surface discrete area ratio < this, FATAL (default 0.95).
+     * Set 0 to disable (historical short Reload debugging only).
+     */
+    Real client_nc_min_free_area_ratio = Real(0.95);
     /** Optional override when --client-nc-geometry; NaN => development 0.230 m. */
     Real client_melt_height_m = std::numeric_limits<Real>::quiet_NaN();
     /**
      * Optional coil filament band as fraction of melt height (with --client-nc-geometry).
      * NaN => adapt default [0.15, 0.92]. Upper-localized e.g. 0.55,0.95 toward Fig.6 Q tongue.
+     * Forbidden together with --client-nc-coil-mode=cad-absolute (Doc249).
      */
     Real client_coil_z_lo_frac = std::numeric_limits<Real>::quiet_NaN();
     Real client_coil_z_hi_frac = std::numeric_limits<Real>::quiet_NaN();
+    /** Doc249: melt-remap (default/historical) | cad-absolute. */
+    std::string client_nc_coil_mode = "melt-remap";
+    /** Doc249: centerline | axial-quadrature. */
+    std::string client_nc_coil_section_model = "centerline";
+    int client_nc_coil_axial_samples = 1;
+    /** Optional path for coil_excitation.csv (actual Biot filaments). */
+    std::string client_nc_export_coil_excitation;
+    /** Doc249: optional path for Q height-layer power CSV after first EM (+kappa if any). */
+    std::string client_nc_export_q_layers;
     /**
      * Doc245: independent μ/k/cp dataset switch (does not change ρ/β/σ/power/geometry).
      * LEGACY_APPROX_TABLE | JAC_THESIS_RAW_BORROWED | JAC_THESIS_SHAPE_CEP_ANCHORED
@@ -1268,6 +1297,14 @@ inline int applyLocalCli(int ac, char *av[], OphelieFrenchReducedCaseParams &fre
         {
             cli.client_nc_material = true;
         }
+        else if (std::strncmp(av[i], "--client-nc-mu-mode=", 20) == 0)
+        {
+            cli.client_nc_mu_mode = std::string(av[i] + 20);
+        }
+        else if (std::strncmp(av[i], "--client-nc-min-free-area-ratio=", 32) == 0)
+        {
+            cli.client_nc_min_free_area_ratio = static_cast<Real>(std::atof(av[i] + 32));
+        }
         else if (std::strncmp(av[i], "--material-dataset=", 19) == 0)
         {
             cli.material_dataset = std::string(av[i] + 19);
@@ -1296,6 +1333,26 @@ inline int applyLocalCli(int ac, char *av[], OphelieFrenchReducedCaseParams &fre
         else if (std::strncmp(av[i], "--client-nc-coil-z-frac-hi=", 27) == 0)
         {
             cli.client_coil_z_hi_frac = static_cast<Real>(std::atof(av[i] + 27));
+        }
+        else if (std::strncmp(av[i], "--client-nc-coil-mode=", 22) == 0)
+        {
+            cli.client_nc_coil_mode = std::string(av[i] + 22);
+        }
+        else if (std::strncmp(av[i], "--client-nc-coil-section-model=", 31) == 0)
+        {
+            cli.client_nc_coil_section_model = std::string(av[i] + 31);
+        }
+        else if (std::strncmp(av[i], "--client-nc-coil-axial-samples=", 31) == 0)
+        {
+            cli.client_nc_coil_axial_samples = std::atoi(av[i] + 31);
+        }
+        else if (std::strncmp(av[i], "--client-nc-export-coil-excitation=", 35) == 0)
+        {
+            cli.client_nc_export_coil_excitation = std::string(av[i] + 35);
+        }
+        else if (std::strncmp(av[i], "--client-nc-export-q-layers=", 28) == 0)
+        {
+            cli.client_nc_export_q_layers = std::string(av[i] + 28);
         }
         else if (std::strncmp(av[i], "--end-time=", 11) == 0)
         {
@@ -1376,7 +1433,21 @@ inline int applyLocalCli(int ac, char *av[], OphelieFrenchReducedCaseParams &fre
             else if (std::strcmp(av[i], "--no-boussinesq") == 0 || std::strcmp(av[i], "--zero-buoyancy") == 0)
             {
                 // literature.enable_boussinesq already cleared
+                cli.buoyancy_model = OphelieBuoyancyModelId::None;
+                cli.buoyancy_model_user_set = true;
             }
+        }
+        else if (std::strncmp(av[i], "--buoyancy-model=", 17) == 0)
+        {
+            OphelieBuoyancyModelId id = OphelieBuoyancyModelId::Boussinesq;
+            if (!parseOphelieBuoyancyModel(std::string(av[i] + 17), id))
+            {
+                std::cerr << "[ophelie] --buoyancy-model must be boussinesq|none|custom\n";
+                std::exit(2);
+            }
+            cli.buoyancy_model = id;
+            cli.buoyancy_model_user_set = true;
+            cli.literature.enable_boussinesq = (id != OphelieBuoyancyModelId::None);
         }
         else if (tryApplyFrenchSkullCli(av[i], cli.skull))
         {
@@ -2081,6 +2152,22 @@ inline int applyLocalCli(int ac, char *av[], OphelieFrenchReducedCaseParams &fre
         {
             cli.summary_json = std::string(av[i] + 15);
         }
+        else if (std::strncmp(av[i], "--restart-step=", 15) == 0)
+        {
+            cli.restart_step = std::stol(av[i] + 15);
+        }
+        else if (std::strncmp(av[i], "--checkpoint-interval=", 22) == 0)
+        {
+            cli.checkpoint_interval = static_cast<Real>(std::atof(av[i] + 22));
+        }
+        else if (std::strncmp(av[i], "--restart-dir=", 14) == 0)
+        {
+            cli.restart_dir = std::string(av[i] + 14);
+        }
+        else if (std::strcmp(av[i], "--write-checkpoints") == 0)
+        {
+            cli.write_checkpoints = true;
+        }
         else if (std::strncmp(av[i], "--probes-timeseries=", 20) == 0)
         {
             cli.probes_timeseries_csv = std::string(av[i] + 20);
@@ -2527,6 +2614,7 @@ inline int applyLocalCli(int ac, char *av[], OphelieFrenchReducedCaseParams &fre
         // Override warm-path diffusion; adiabatic gate is production Q only.
         cli.literature.enable_thermal_diffusion = false;
         cli.literature.enable_boussinesq = false;
+        cli.buoyancy_model = OphelieBuoyancyModelId::None;
         cli.hydro_settle_time = Real(0);
         std::cout << "[ophelie][doc232][C] adiabatic production heat gate: BC/diffusion/buoyancy off; "
                      "hydro_settle forced 0; thermal-only keep\n";
@@ -2534,6 +2622,7 @@ inline int applyLocalCli(int ac, char *av[], OphelieFrenchReducedCaseParams &fre
     if (cli.doc232_boundary_face_audit)
     {
         cli.literature.enable_boussinesq = false;
+        cli.buoyancy_model = OphelieBuoyancyModelId::None;
         cli.hydro_settle_time = Real(0);
         cli.literature.enable_thermal_diffusion = false;
         if (cli.doc232_boundary_face_audit_exit && !(cli.literature.zero_q) && !cli.prescribed_heat_mode)
@@ -5185,6 +5274,124 @@ inline void hostSampleEulerQOntoParticles(BaseParticles &particles, const rh200:
 }
 
 /**
+ * Doc249 §4: volume-weighted Q power in fixed Δz layers (glass particles only).
+ * Writes layer CSV + one summary JSON-ish sidecar (.summary.csv).
+ */
+inline bool writeClientNcQLayerPowerCsv(BaseParticles &particles, const std::string &q_field, Real glass_bottom_z,
+                                       Real melt_h, Real dz_bin, const std::string &path, bool verbose = true)
+{
+    if (!(melt_h > TinyReal) || !(dz_bin > TinyReal) || path.empty())
+        return false;
+    // Prefer an already-registered thermal Q on the hydro body. Edge-recon complex names may
+    // exist only on the EM body and must not be sync'd here (nullptr abort).
+    std::string field = q_field;
+    if (particles.getVariableDataByName<Real>(field) == nullptr)
+    {
+        if (particles.getVariableDataByName<Real>("JouleHeat") != nullptr)
+            field = "JouleHeat";
+        else if (particles.getVariableDataByName<Real>("JouleHeatEM") != nullptr)
+            field = "JouleHeatEM";
+        else
+        {
+            if (verbose)
+                std::cout << "[ophelie][client-nc][q-layers] skip: no usable Q field (asked=" << q_field
+                          << ")\n";
+            return false;
+        }
+    }
+    syncVariableToHost<Vecd>(particles, "Position");
+    syncVariableToHost<Real>(particles, "VolumetricMeasure");
+    syncVariableToHost<Real>(particles, field);
+    const Vecd *pos = particles.getVariableDataByName<Vecd>("Position");
+    const Real *vol = particles.getVariableDataByName<Real>("VolumetricMeasure");
+    const Real *q = particles.getVariableDataByName<Real>(field);
+    if (pos == nullptr || vol == nullptr || q == nullptr)
+        return false;
+
+    const size_t n = particles.TotalRealParticles();
+    const size_t n_layers = static_cast<size_t>(std::ceil(static_cast<double>(melt_h / dz_bin)));
+    StdVec<Real> p_layer(n_layers, Real(0));
+    StdVec<Real> v_layer(n_layers, Real(0));
+    Real p_tot = Real(0), mom_z = Real(0), v_tot = Real(0), p_upper = Real(0);
+    Real q_max = Real(0);
+    Vecd q_max_pos = Vecd::Zero();
+    bool have_qmax = false;
+    const Real z_mid = glass_bottom_z + Real(0.5) * melt_h;
+    for (size_t i = 0; i < n; ++i)
+    {
+        const Real z = pos[i][2];
+        const Real qi = q[i];
+        const Real vi = vol[i];
+        const Real pi = qi * vi;
+        p_tot += pi;
+        mom_z += pi * z;
+        v_tot += vi;
+        if (z >= z_mid)
+            p_upper += pi;
+        if (!have_qmax || qi > q_max)
+        {
+            q_max = qi;
+            q_max_pos = pos[i];
+            have_qmax = true;
+        }
+        Real xi = (z - glass_bottom_z) / dz_bin;
+        if (xi < Real(0))
+            xi = Real(0);
+        size_t li = static_cast<size_t>(xi);
+        if (li >= n_layers)
+            li = n_layers - 1;
+        p_layer[li] += pi;
+        v_layer[li] += vi;
+    }
+    const Real z_centroid = (p_tot > TinyReal) ? (mom_z / p_tot) : (glass_bottom_z + Real(0.5) * melt_h);
+    const Real upper_frac = (p_tot > TinyReal) ? (p_upper / p_tot) : Real(0);
+
+    try
+    {
+        const auto parent = fs::path(path).parent_path();
+        if (!parent.empty())
+            fs::create_directories(parent);
+    }
+    catch (...)
+    {
+    }
+    std::ofstream ofs(path);
+    if (!ofs)
+        return false;
+    ofs << std::setprecision(16);
+    ofs << "layer_index,z_lo_m,z_hi_m,power_W,volume_m3,q_mean_W_m3\n";
+    Real p_sum_check = Real(0);
+    for (size_t li = 0; li < n_layers; ++li)
+    {
+        const Real z_lo = glass_bottom_z + static_cast<Real>(li) * dz_bin;
+        const Real z_hi = std::min(z_lo + dz_bin, glass_bottom_z + melt_h);
+        const Real q_mean = (v_layer[li] > TinyReal) ? (p_layer[li] / v_layer[li]) : Real(0);
+        ofs << li << "," << z_lo << "," << z_hi << "," << p_layer[li] << "," << v_layer[li] << "," << q_mean << "\n";
+        p_sum_check += p_layer[li];
+    }
+    const std::string summary_path = path + ".summary.csv";
+    std::ofstream sum(summary_path);
+    if (sum)
+    {
+        sum << std::setprecision(16);
+        sum << "q_field,p_total_W,p_layers_sum_W,z_centroid_m,upper_half_power_frac,q_max_W_m3,"
+               "q_max_x,q_max_y,q_max_z,glass_bottom_z,melt_h,dz_bin,n_layers,n_particles,volume_m3\n";
+        sum << field << "," << p_tot << "," << p_sum_check << "," << z_centroid << "," << upper_frac << ","
+            << q_max << "," << q_max_pos[0] << "," << q_max_pos[1] << "," << q_max_pos[2] << ","
+            << glass_bottom_z << "," << melt_h << "," << dz_bin << "," << n_layers << "," << n << "," << v_tot
+            << "\n";
+    }
+    if (verbose)
+    {
+        std::cout << "[ophelie][client-nc][q-layers] field=" << field << " P=" << p_tot
+                  << " z_centroid=" << z_centroid << " upper_frac=" << upper_frac << " Qmax=" << q_max
+                  << " at=(" << q_max_pos[0] << "," << q_max_pos[1] << "," << q_max_pos[2] << ") csv=" << path
+                  << "\n";
+    }
+    return true;
+}
+
+/**
  * Doc246 Q1_UPPER diagnostic: keep raw EM Q in JouleHeatEM; write controlled Q to JouleHeat.
  * z measured from glass bottom; H = melt height. Does not modify EM solver.
  */
@@ -5704,14 +5911,22 @@ inline bool depositEmQAndRecord(BaseParticles &em_particles, const OphelieGlassF
     return true;
 }
 
-/** Doc232 B + Doc248: fixed-space NC probes (legacy tip + midradius depth-12cm + interiors). */
+/** Doc232 B + Doc248/249: fixed-space NC probes (formal axis triad + midradius + diagnostics). */
 inline StdVec<OphelieFixedSpaceProbeDef> makeDoc232ClientNcProbes(const OphelieFrenchReducedCaseParams &french)
 {
     StdVec<OphelieFixedSpaceProbeDef> probes;
     const Real z_bot = french.glass_center[2] - french.glass_half_height;
     const Real H = Real(2) * french.glass_half_height;
+    const Real z_surf = z_bot + H;
     const Real z_mid = french.glass_center[2];
     const Real R = french.glass_radius;
+    // Doc249 §7 formal axis constraints (depths below free surface for H=230 mm fill).
+    probes.push_back({"doc249_axis_depth_02cm", Vecd(0, 0, z_surf - Real(0.02)), "doc249_formal_axis", true,
+                      "axis depth 2cm; target 817.54C / 1090.69K"});
+    probes.push_back({"doc249_axis_depth_07cm", Vecd(0, 0, z_surf - Real(0.07)), "doc249_formal_axis", true,
+                      "axis depth 7cm; target 1068.82C / 1341.97K"});
+    probes.push_back({"doc249_axis_depth_12cm", Vecd(0, 0, z_surf - Real(0.12)), "doc249_formal_axis", true,
+                      "axis depth 12cm; target 980.66C / 1253.81K"});
     const OphelieClientProbeDefinition thermo =
         makeClientNominalThermocoupleProbe(makeClientNaturalConvectionAssemblyCatalog());
     probes.push_back({"legacy_centerline_probes_tip_proxy",
@@ -6465,9 +6680,71 @@ int main(int ac, char *av[])
 
     if (const int cli_rc = applyLocalCli(ac, av, french, local_cli))
         return cli_rc;
+    // Sync buoyancy slot ↔ legacy enable_boussinesq (secondary-dev API).
+    if (local_cli.buoyancy_model_user_set)
+        local_cli.literature.enable_boussinesq =
+            (local_cli.buoyancy_model != OphelieBuoyancyModelId::None);
+    else if (!local_cli.literature.enable_boussinesq)
+        local_cli.buoyancy_model = OphelieBuoyancyModelId::None;
+    if (local_cli.checkpoint_interval > TinyReal)
+        local_cli.write_checkpoints = true;
+    if (local_cli.restart_dir.empty())
+    {
+        if (!local_cli.summary_json.empty())
+        {
+            const auto parent = fs::path(local_cli.summary_json).parent_path();
+            local_cli.restart_dir = parent.empty() ? std::string("./restart")
+                                                   : (parent / "restart").string();
+        }
+        else
+            local_cli.restart_dir = "./restart";
+    }
+    const bool restarting = local_cli.restart_step > 0;
+    if (restarting)
+    {
+        // Resume mid-keep: do not re-run gravity settle or wipe U/T at t=0.
+        local_cli.hydro_settle_time = Real(0);
+        std::cout << "[ophelie][restart] restart_step=" << local_cli.restart_step
+                  << " → hydro_settle_time forced 0; RestartIO from " << local_cli.restart_dir << "\n";
+    }
     if (local_cli.client_nc_geometry)
     {
-        OphelieClientMeltGeometryM melt = makeClientNcMeltGeometryDevelopment();
+        const bool coil_frac_set = std::isfinite(static_cast<double>(local_cli.client_coil_z_lo_frac)) ||
+                                   std::isfinite(static_cast<double>(local_cli.client_coil_z_hi_frac));
+        const bool cad_absolute = (local_cli.client_nc_coil_mode == "cad-absolute");
+        if (!cad_absolute && local_cli.client_nc_coil_mode != "melt-remap")
+        {
+            std::cerr << "[ophelie][client-nc] FATAL: --client-nc-coil-mode must be "
+                         "melt-remap|cad-absolute (got '"
+                      << local_cli.client_nc_coil_mode << "')\n";
+            return 2;
+        }
+        if (cad_absolute && coil_frac_set)
+        {
+            std::cerr << "[ophelie][client-nc] FATAL: --client-nc-coil-mode=cad-absolute conflicts with "
+                         "--client-nc-coil-z-frac-lo/hi (Doc249: do not remap CAD rings into melt band)\n";
+            return 2;
+        }
+
+        OphelieClientNcCoilSectionModel section_model = OphelieClientNcCoilSectionModel::Centerline;
+        if (local_cli.client_nc_coil_section_model == "axial-quadrature")
+            section_model = OphelieClientNcCoilSectionModel::AxialQuadrature;
+        else if (local_cli.client_nc_coil_section_model != "centerline")
+        {
+            std::cerr << "[ophelie][client-nc] FATAL: --client-nc-coil-section-model must be "
+                         "centerline|axial-quadrature (got '"
+                      << local_cli.client_nc_coil_section_model << "')\n";
+            return 2;
+        }
+        if (local_cli.client_nc_coil_axial_samples < 1)
+        {
+            std::cerr << "[ophelie][client-nc] FATAL: --client-nc-coil-axial-samples must be >= 1\n";
+            return 2;
+        }
+
+        OphelieClientMeltGeometryM melt =
+            cad_absolute ? makeClientNcMeltGeometryCadAbsolute(section_model, local_cli.client_nc_coil_axial_samples)
+                         : makeClientNcMeltGeometryDevelopment();
         if (std::isfinite(static_cast<double>(local_cli.client_melt_height_m)) &&
             local_cli.client_melt_height_m > TinyReal)
         {
@@ -6476,7 +6753,23 @@ int main(int ac, char *av[])
             melt.glass_center_z_m = melt.inner_bottom_z_m + melt.glass_half_height;
             melt.glass_center = Vecd(0, 0, melt.glass_center_z_m);
             melt.melt_height_status = "user_cli_override";
+            // Melt height changes fluid only; CAD-absolute coil stays fixed to outer bottom.
+            if (!cad_absolute)
+            {
+                const Real lo = std::isfinite(static_cast<double>(local_cli.client_coil_z_lo_frac))
+                                    ? local_cli.client_coil_z_lo_frac
+                                    : Real(0.15);
+                const Real hi = std::isfinite(static_cast<double>(local_cli.client_coil_z_hi_frac))
+                                    ? local_cli.client_coil_z_hi_frac
+                                    : Real(0.92);
+                adaptClientNcCoilStackToMeltHeight(melt, lo, hi);
+            }
+            else
+            {
+                applyClientNcCadAbsoluteCoilCenters(melt, section_model, local_cli.client_nc_coil_axial_samples);
+            }
         }
+        else if (!cad_absolute)
         {
             const Real lo = std::isfinite(static_cast<double>(local_cli.client_coil_z_lo_frac))
                                 ? local_cli.client_coil_z_lo_frac
@@ -6488,26 +6781,120 @@ int main(int ac, char *av[])
         }
         // Client development default 10 mm (matches relax). Later filterFrenchReduced applies --dp= if set.
         applyClientNcMeltToFrenchReduced(french, melt, Real(0.010));
+
+        // Doc249: CAD centre audit (≤0.1 mm) when absolute mode.
+        Real max_err_mm = Real(0);
+        if (cad_absolute && melt.coil_centers_set)
+        {
+            const auto rings = clientCoilRingsRelativeToOuterBottom();
+            for (size_t i = 0; i < rings.size(); ++i)
+            {
+                const Real ref_m = rings[i].center_height_mm * Real(1.0e-3);
+                const Real err_mm = std::abs(melt.coil_center_z_m[i] - ref_m) * Real(1.0e3);
+                max_err_mm = std::max(max_err_mm, err_mm);
+            }
+            if (max_err_mm > Real(0.1))
+            {
+                std::cerr << "[ophelie][client-nc] FATAL: CAD absolute ring centre error "
+                          << max_err_mm << " mm exceeds 0.1 mm\n";
+                return 2;
+            }
+        }
+
         std::cout << "[ophelie][client-nc] geometry: R=" << french.glass_radius
                   << " H=" << (Real(2) * french.glass_half_height) << " center_z=" << french.glass_center[2]
                   << " bottom_z=" << (french.glass_center[2] - french.glass_half_height)
                   << " dp=" << french.dp
+                  << " coil_mode=" << local_cli.client_nc_coil_mode
+                  << " coil_section=" << local_cli.client_nc_coil_section_model
+                  << " coil_axial_samples=" << local_cli.client_nc_coil_axial_samples
                   << " coil_loops=" << french.coil.num_loops
                   << " coil_z=[" << french.coil.z_min << "," << french.coil.z_max << "]"
                   << " coil_frac=[" << melt.coil_z_lo_frac << "," << melt.coil_z_hi_frac << "]"
                   << " coil_adapt=" << melt.coil_adapt_status
+                  << " q_upper_kappa=" << local_cli.doc246_q_upper_kappa
+                  << " cad_center_err_mm=" << max_err_mm
                   << " f_Hz=" << french.frequency_hz
                   << " (avoid bare --glass-height= after this; use --melt-height=)\n";
+        if (!french.coil.explicit_turn_center_z_m.empty())
+        {
+            std::cout << "[ophelie][client-nc] explicit_turn_z=";
+            for (size_t k = 0; k < french.coil.explicit_turn_center_z_m.size(); ++k)
+                std::cout << (k ? "," : "") << french.coil.explicit_turn_center_z_m[k];
+            std::cout << "\n";
+        }
+        if (!local_cli.client_nc_export_coil_excitation.empty())
+        {
+            const std::string path = local_cli.client_nc_export_coil_excitation;
+            try
+            {
+                const auto parent = fs::path(path).parent_path();
+                if (!parent.empty())
+                    fs::create_directories(parent);
+            }
+            catch (...)
+            {
+            }
+            std::ofstream ofs(path);
+            if (!ofs)
+            {
+                std::cerr << "[ophelie][client-nc] FATAL: cannot write coil excitation CSV: " << path << "\n";
+                return 2;
+            }
+            ofs << std::setprecision(16);
+            ofs << "filament_index,ring_index,z_m,r_m,current_weight,I_peak_per_filament,I_ref_note,coil_mode,"
+                   "section_model,axial_samples\n";
+            const size_t n = french.coil.explicit_turn_center_z_m.empty()
+                                 ? french.coil.num_loops
+                                 : french.coil.explicit_turn_center_z_m.size();
+            for (size_t k = 0; k < n; ++k)
+            {
+                const Real z =
+                    french.coil.explicit_turn_center_z_m.empty()
+                        ? multiloopZPosition(k, french.coil)
+                        : french.coil.explicit_turn_center_z_m[k];
+                int ring = static_cast<int>(k + 1);
+                Real w = Real(1);
+                if (k < melt.coil_excitation_ring_index.size())
+                    ring = melt.coil_excitation_ring_index[k];
+                if (k < melt.coil_excitation_current_weight.size())
+                    w = melt.coil_excitation_current_weight[k];
+                ofs << k << "," << ring << "," << z << "," << french.coil.loop_radius << "," << w << ","
+                    << french.coil.current_per_loop << ",numerical_excitation_not_client_measured,"
+                    << local_cli.client_nc_coil_mode << "," << local_cli.client_nc_coil_section_model << ","
+                    << local_cli.client_nc_coil_axial_samples << "\n";
+            }
+            std::cout << "[ophelie][client-nc] wrote coil excitation CSV: " << path << " n=" << n << "\n";
+        }
     }
     if (local_cli.client_nc_material)
     {
-        const OphelieClientCaseParams preset = makeClientNaturalConvectionDevelopmentParams();
+        OphelieClientCaseParams preset = makeClientNaturalConvectionDevelopmentParams();
+        if (local_cli.client_nc_mu_mode == "formula")
+        {
+            preset.mu_preset = OphelieClientMuPreset::ClientFormula;
+            preset.case_id = "client_nc_dev_muT_sigma16";
+            preset.material_id = "client_nc_muT_formula_sigma16_borrowed";
+        }
+        else if (local_cli.client_nc_mu_mode != "frozen")
+        {
+            std::cerr << "[ophelie][client-nc] FATAL: --client-nc-mu-mode= must be frozen|formula, got "
+                      << local_cli.client_nc_mu_mode << "\n";
+            return 2;
+        }
         // applyClientNcDevelopmentToLiterature zeroes absorbed target (unknown). Preserve any
         // explicit --target-absorbed-power= / --target-power= so client NC never falls back to
         // the French literature default 50 kW coil calibration (Doc248 C0 bug).
         const bool keep_cli_absorbed = local_cli.target_power_flag_seen;
         const Real cli_absorbed_w = local_cli.target_power_w;
         applyClientNcDevelopmentToLiterature(local_cli.literature, preset);
+        if (preset.mu_preset == OphelieClientMuPreset::ClientFormula)
+        {
+            // Live mu(T) table is installed; particle viscosity path must refresh from T.
+            local_cli.literature.constant_thermal_rheology = false;
+            std::cout << "[ophelie][client-nc] mu_mode=formula (Doc229 exp(-4+8500/T)); "
+                         "prefer --doc226-local-particle-viscosity --doc226-mu-T-only\n";
+        }
         local_cli.beta = preset.beta;
         french.sigma_glass = local_cli.literature.material.sigma.evaluate(preset.t_initial_k);
         french.frequency_hz = preset.frequency_hz;
@@ -6532,6 +6919,7 @@ int main(int ac, char *av[])
             }
         }
         std::cout << "[ophelie][client-nc] material: id=" << preset.material_id
+                  << " mu_mode=" << local_cli.client_nc_mu_mode
                   << " T0_K=" << preset.t_initial_k
                   << " mu=" << local_cli.literature.material.mu.evaluate(preset.t_initial_k)
                   << " sigma=" << french.sigma_glass
@@ -7378,7 +7766,11 @@ int main(int ac, char *av[])
                                    Vecd(gc[0] + flow_r, gc[1] + flow_r, gc[2] + flow_up));
     SPHSystem sph_system(flow_bounds, french.dp);
     sph_system.setReloadParticles(true);
+    if (restarting)
+        sph_system.setRestartStep(static_cast<size_t>(local_cli.restart_step));
     IO::getEnvironment().resetReloadFolder(local_cli.reload_dir, true);
+    fs::create_directories(local_cli.restart_dir);
+    IO::getEnvironment().resetRestartFolder(local_cli.restart_dir, restarting);
 
     const OphelieFrenchGlassMaterialLaws laws = local_cli.literature.material;
     const Real t0 = local_cli.literature.t_initial_k;
@@ -7403,6 +7795,31 @@ int main(int ac, char *av[])
     Viscosity &glass_viscosity = glass.getMaterialProperty<Viscosity>();
     ParticleViscosity *glass_particle_viscosity =
         use_particle_mu ? &glass.getMaterialProperty<ParticleViscosity>() : nullptr;
+    // Doc249: Reload fill must match --melt-height (historical H=180 mm packs leave free face empty).
+    if (local_cli.client_nc_geometry)
+    {
+        BaseParticles &gp_fill = glass.getBaseParticles();
+        const Real z_bot_fill = french.glass_center[2] - french.glass_half_height;
+        const Real z_top_fill = french.glass_center[2] + french.glass_half_height;
+        const Real melt_h_fill = Real(2) * french.glass_half_height;
+        const GlassEscapeCensus fill = hostCountEscapedGlassParticles(
+            gp_fill, french.glass_center, french.glass_radius, z_bot_fill, z_top_fill, french.dp);
+        const Real fill_h = fill.z_max - z_bot_fill;
+        const Real fill_frac = fill_h / (melt_h_fill + TinyReal);
+        std::cout << "[ophelie][client-nc][reload-fill] N=" << fill.total << " z=[" << fill.z_min << ","
+                  << fill.z_max << "] fill_h=" << fill_h << " melt_h=" << melt_h_fill
+                  << " fill_frac=" << fill_frac << " reload=" << local_cli.reload_dir << "\n";
+        if (fill_frac < Real(0.95))
+        {
+            std::cerr << "[ophelie][client-nc] FATAL: Reload fill_frac=" << fill_frac
+                      << " < 0.95 vs melt_height=" << melt_h_fill
+                      << " m (z_max=" << fill.z_max << "). Regenerate with "
+                         "--melt-height=" << melt_h_fill
+                      << " (01b_generate_particles_nc_only.sh). Old H≈0.180 packs give N~11k and "
+                         "zero free-surface BC.\n";
+            return 2;
+        }
+    }
 
     // SPHinXsys cylinder wall path: TriangleMeshShapeCylinder + LevelSet + NormalFromBodyShapeCK
     // (same pattern as taylor_bar_sycl / french_natural_glass_relax).
@@ -7544,6 +7961,7 @@ int main(int ac, char *av[])
         }
     }
     glass_particles.registerStateVariable<Real>("JouleHeat", Real(0));
+    glass_particles.addEvolvingVariable<Real>("JouleHeat");
     // Doc246 Q1: raw EM deposit kept separately when upper-kappa weighting is enabled.
     if (local_cli.doc246_q_upper_kappa > TinyReal)
         glass_particles.registerStateVariable<Real>("JouleHeatEM", Real(0));
@@ -7627,6 +8045,14 @@ int main(int ac, char *av[])
                                             local_cli.target_power_w);
             }
             recordFrenchFluidHeatPower(coupling_state, glass_particles);
+            if (!local_cli.client_nc_export_q_layers.empty())
+            {
+                const Real melt_h = Real(2) * french.glass_half_height;
+                const Real z_bot = french.glass_center[2] - french.glass_half_height;
+                // Use hydro-body JouleHeat (post-deposit / post-kappa), not EM-only edge-recon names.
+                (void)writeClientNcQLayerPowerCsv(glass_particles, std::string("JouleHeat"), z_bot, melt_h,
+                                                  Real(0.010), local_cli.client_nc_export_q_layers);
+            }
             if (periodic_coupling)
             {
                 writeThermoEMCouplingCsvHeader("output/french_thermo_em_coupling.csv");
@@ -7644,6 +8070,13 @@ int main(int ac, char *av[])
                                             local_cli.target_power_w);
             }
             recordFrenchFluidHeatPower(coupling_state, glass_particles);
+            if (!local_cli.client_nc_export_q_layers.empty())
+            {
+                const Real melt_h = Real(2) * french.glass_half_height;
+                const Real z_bot = french.glass_center[2] - french.glass_half_height;
+                (void)writeClientNcQLayerPowerCsv(glass_particles, std::string("JouleHeat"), z_bot, melt_h,
+                                                  Real(0.010), local_cli.client_nc_export_q_layers);
+            }
         }
     }
 
@@ -7790,6 +8223,17 @@ int main(int ac, char *av[])
             hostOphelieThermalFrenchNaturalBoundaryAreaAudit(glass_particles, thermal_bc, french,
                                                              thermal_bc.boundary_shell_thickness);
         logOphelieFrenchBoundaryAreaAudit(audit, "natural_vs_CAD");
+        // Doc249 §6.2: free-face area must exist before power calibration (P_loss incomplete otherwise).
+        if (local_cli.client_nc_geometry && local_cli.client_nc_min_free_area_ratio > TinyReal &&
+            audit.area_free_ratio + TinyReal < local_cli.client_nc_min_free_area_ratio)
+        {
+            std::cerr << "[ophelie][client-nc] FATAL: free-surface A_disc/A_geom=" << audit.area_free_ratio
+                      << " < " << local_cli.client_nc_min_free_area_ratio
+                      << " (n_free=" << audit.n_free << "). Top conv/rad is missing from P_loss. "
+                         "Regenerate H=melt_height Reload or pass "
+                         "--client-nc-min-free-area-ratio=0 only for diagnosis.\n";
+            return 2;
+        }
     }
 
     // Level-2: register wall temperature / conductivity for Contact conduction.
@@ -7841,6 +8285,28 @@ int main(int ac, char *av[])
     auto &constant_gravity = main_methods.addStateDynamics<GravityForceCK<Gravity>>(glass, gravity);
     auto &boussinesq_force =
         main_methods.addStateDynamics<BoussinesqBuoyancyForceCK>(glass, gravity, beta, t0, kOphelieTemperatureField);
+    auto &user_buoyancy_force =
+        main_methods.addStateDynamics<UserBuoyancyForceCK>(glass, gravity, beta, t0, kOphelieTemperatureField);
+    const OphelieBuoyancyModelId buoyancy_id = local_cli.buoyancy_model;
+    auto exec_buoyancy_force = [&]() {
+        if (buoyancy_id == OphelieBuoyancyModelId::Boussinesq)
+            exec_buoyancy_force();
+        else if (buoyancy_id == OphelieBuoyancyModelId::Custom)
+            user_buoyancy_force.exec();
+    };
+    auto set_buoyancy_tref = [&](Real t_ref) {
+        if (buoyancy_id == OphelieBuoyancyModelId::Custom)
+            user_buoyancy_force.setForceReferenceTemperature(t_ref);
+        else
+            set_buoyancy_tref(t_ref);
+    };
+    auto get_buoyancy_tref = [&]() -> Real {
+        if (buoyancy_id == OphelieBuoyancyModelId::Custom)
+            return user_buoyancy_force.getForceReferenceTemperature();
+        return get_buoyancy_tref();
+    };
+    std::cout << "[ophelie][buoyancy] model=" << ophelieBuoyancyModelName(buoyancy_id)
+              << " beta=" << beta << " (custom edits: electromagnetic_ophelie_user_buoyancy.h)\n";
     auto &fluid_advection_step_setup = main_methods.addStateDynamics<fluid_dynamics::AdvectionStepSetup>(glass);
     auto &fluid_update_particle_position = main_methods.addStateDynamics<fluid_dynamics::UpdateParticlePosition>(glass);
 
@@ -8151,6 +8617,16 @@ int main(int ac, char *av[])
     glass_state_recorder.addToWrite<Real>(glass, kOphelieTemperatureField);
     glass_state_recorder.addToWrite<Real>(glass, "JouleHeat");
     const bool write_vtp = local_cli.state_record_interval > TinyReal;
+
+    // RestartIOCK mid-run checkpoint (Reload ≠ Restart). Construct after setRestartStep.
+    auto &restart_io = main_methods.addIODynamics<RestartIOCK>(sph_system);
+    const fs::path nc_ckpt_sidecar_dir = fs::path(local_cli.restart_dir) / "sidecars";
+    if (local_cli.write_checkpoints || restarting)
+        fs::create_directories(nc_ckpt_sidecar_dir);
+    Real next_checkpoint_time =
+        (local_cli.write_checkpoints && local_cli.checkpoint_interval > TinyReal)
+            ? local_cli.checkpoint_interval
+            : Real(1.0e300);
 
     const FrenchCylindricalFrame cyl_frame = makeFrenchCylinderFrameFromGlass(
         french.glass_center, french.glass_radius, french.glass_half_height, local_cli.literature.vertical_axis);
@@ -8492,7 +8968,7 @@ int main(int ac, char *av[])
         hostDoc223ZeroAllForcePriorChannels(glass_particles);
         apply_gravity_force_prior();
         if (local_cli.literature.enable_boussinesq)
-            boussinesq_force.exec();
+            exec_buoyancy_force();
         exec_viscous();
     };
 
@@ -10388,7 +10864,7 @@ int main(int ac, char *av[])
 
     if (local_cli.literature.enable_boussinesq)
     {
-        boussinesq_force.exec();
+        exec_buoyancy_force();
     }
     Doc224RzTemperatureGrid doc224_T_rz_grid;
     if (!local_cli.init_T_rz_csv.empty())
@@ -10446,7 +10922,8 @@ int main(int ac, char *av[])
                                   local_cli.prescribe_t_radial_dT > TinyReal ||
                                   local_cli.prescribe_t_hot_bottom_dT > TinyReal ||
                                   local_cli.doc234_fixed_t_radial_dT > TinyReal;
-    if (has_prescribed_t)
+    // Restart: Temperature/ΔT come from RestartIO — do not re-prescribe Fig.8a/CSV T.
+    if (has_prescribed_t && !restarting)
     {
         apply_prescribed_temperature(/*quiet=*/false);
         const char *init_t_id = "prescribed_other";
@@ -10503,9 +10980,9 @@ int main(int ac, char *av[])
         }
         if (local_cli.literature.enable_boussinesq)
         {
-            boussinesq_force.setForceReferenceTemperature(t_force_ref);
-            boussinesq_force.exec();
-            const Real t_force_used = boussinesq_force.getForceReferenceTemperature();
+            set_buoyancy_tref(t_force_ref);
+            exec_buoyancy_force();
+            const Real t_force_used = get_buoyancy_tref();
             const OphelieBoussinesqForceAudit audit = hostAuditBoussinesqForcePrior(
                 glass_particles, beta, t_force_used, -local_cli.gravity_g, kOphelieTemperatureField);
             const OphelieBuoyancyFieldGate gate =
@@ -10576,7 +11053,7 @@ int main(int ac, char *av[])
                 std::cout << "[ophelie][doc233][C] manufactured radial ΔT=30K for force-chain (was isothermal)\n";
             }
             const Real t_ref_fc = hostMassWeightedMeanTemperature(glass_particles, kOphelieTemperatureField);
-            boussinesq_force.setForceReferenceTemperature(t_ref_fc);
+            set_buoyancy_tref(t_ref_fc);
             // Pre-buoyancy ForcePrior (viscous + gravity only).
             hostZeroVecFieldFrench(glass_particles, "BoussinesqBuoyancyForceCK");
             hostZeroVecFieldFrench(glass_particles, "PreviousBoussinesqBuoyancyForceCK");
@@ -10593,7 +11070,7 @@ int main(int ac, char *av[])
             StdVec<Vecd> fp_pre(n_fc);
             for (size_t i = 0; i < n_fc; ++i)
                 fp_pre[i] = fp_pre_ptr[i];
-            boussinesq_force.exec();
+            exec_buoyancy_force();
             const OphelieBuoyancyFieldGate gate_on =
                 hostAuditBuoyancyFieldGate(glass_particles, beta, t_ref_fc, local_cli.gravity_g,
                                            kOphelieTemperatureField);
@@ -10727,13 +11204,13 @@ int main(int ac, char *av[])
             syncVariableToDevice<Vecd>(glass_particles, "ForcePrior");
             syncVariableToDevice<Vecd>(glass_particles, "BoussinesqBuoyancyForceCK");
             hostZeroVecFieldFrench(glass_particles, "PreviousBoussinesqBuoyancyForceCK");
-            boussinesq_force.exec();
+            exec_buoyancy_force();
             syncVariableToHost<Vecd>(glass_particles, "ForcePrior");
             const Vecd *fp1 = glass_particles.getVariableDataByName<Vecd>("ForcePrior");
             StdVec<Vecd> fp_after1(n_fc);
             for (size_t i = 0; i < n_fc; ++i)
                 fp_after1[i] = fp1[i];
-            boussinesq_force.exec();
+            exec_buoyancy_force();
             syncVariableToHost<Vecd>(glass_particles, "ForcePrior");
             const Vecd *fp2 = glass_particles.getVariableDataByName<Vecd>("ForcePrior");
             double sum_d2 = 0.0, sum_f2 = 0.0;
@@ -10916,13 +11393,127 @@ int main(int ac, char *av[])
                   << " inertial=" << dt_in_post << " viscous=" << dt_vis_post
                   << " mu_ref=" << mu_ref_post << std::endl;
     }
+    auto write_nc_sidecar = [&](size_t step_tag) {
+        const fs::path step_path =
+            nc_ckpt_sidecar_dir / ("client_nc_state_step_" + std::to_string(step_tag) + ".json");
+        const fs::path tip_path = nc_ckpt_sidecar_dir / "client_nc_state.json";
+        auto dump = [&](std::ostream &out) {
+            out << std::setprecision(17);
+            out << "{\n";
+            out << "  \"schema\": \"client_nc_restart_sidecar_v1\",\n";
+            out << "  \"restart_step\": " << step_tag << ",\n";
+            out << "  \"physical_time_s\": " << time_stepper.getPhysicalTime() << ",\n";
+            out << "  \"coupling_next_due_s\": " << coupling_state.next_due_time << ",\n";
+            out << "  \"coupling_last_update_s\": " << coupling_state.last_update_time << ",\n";
+            out << "  \"coupling_update_count\": " << coupling_state.update_count << ",\n";
+            out << "  \"coupling_periodic_refresh_count\": " << coupling_state.periodic_refresh_count << ",\n";
+            out << "  \"coupling_coil_current\": " << coupling_state.coil_current_per_loop << ",\n";
+            out << "  \"ledger_e_source_J\": " << coupling_state.ledger.e_source << ",\n";
+            out << "  \"ledger_e_boundary_J\": " << coupling_state.ledger.e_boundary << ",\n";
+            out << "  \"ledger_t_thermal_s\": " << coupling_state.ledger.t_thermal << ",\n";
+            out << "  \"ledger_n_steps\": " << coupling_state.ledger.n_steps << "\n";
+            out << "}\n";
+        };
+        {
+            std::ofstream out(step_path);
+            dump(out);
+        }
+        {
+            std::ofstream out(tip_path);
+            dump(out);
+        }
+        std::cout << "[ophelie][restart][checkpoint] wrote Restart step=" << step_tag
+                  << " t=" << time_stepper.getPhysicalTime() << " sidecar=" << step_path.string() << "\n";
+    };
+    auto write_nc_checkpoint_now = [&](size_t step_tag) {
+        restart_io.writeToFile(step_tag);
+        write_nc_sidecar(step_tag);
+    };
+    auto load_nc_sidecar = [&]() -> bool {
+        const fs::path step_bound =
+            nc_ckpt_sidecar_dir / ("client_nc_state_step_" + std::to_string(local_cli.restart_step) + ".json");
+        const fs::path tip_path = nc_ckpt_sidecar_dir / "client_nc_state.json";
+        fs::path load_path = tip_path;
+        if (fs::exists(step_bound))
+            load_path = step_bound;
+        std::ifstream in(load_path);
+        if (!in)
+        {
+            std::cerr << "[ophelie][restart] missing sidecar " << load_path
+                      << " (particle RestartIO still applied)\n";
+            return false;
+        }
+        std::string txt((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        auto find_num = [&](const char *key, Real &dst) -> bool {
+            const std::string k = std::string("\"") + key + "\"";
+            const auto p = txt.find(k);
+            if (p == std::string::npos)
+                return false;
+            const auto colon = txt.find(':', p + k.size());
+            if (colon == std::string::npos)
+                return false;
+            dst = static_cast<Real>(std::atof(txt.c_str() + colon + 1));
+            return true;
+        };
+        Real v = 0;
+        if (find_num("coupling_next_due_s", v))
+            coupling_state.next_due_time = v;
+        if (find_num("coupling_last_update_s", v))
+            coupling_state.last_update_time = v;
+        if (find_num("coupling_update_count", v))
+            coupling_state.update_count = static_cast<size_t>(v + Real(0.5));
+        if (find_num("coupling_periodic_refresh_count", v))
+            coupling_state.periodic_refresh_count = static_cast<size_t>(v + Real(0.5));
+        if (find_num("coupling_coil_current", v))
+            coupling_state.coil_current_per_loop = v;
+        if (find_num("ledger_e_source_J", v))
+            coupling_state.ledger.e_source = v;
+        if (find_num("ledger_e_boundary_J", v))
+            coupling_state.ledger.e_boundary = v;
+        if (find_num("ledger_t_thermal_s", v))
+            coupling_state.ledger.t_thermal = v;
+        if (find_num("ledger_n_steps", v))
+            coupling_state.ledger.n_steps = static_cast<size_t>(v + Real(0.5));
+        std::cout << "[ophelie][restart] loaded sidecar " << load_path
+                  << " next_due=" << coupling_state.next_due_time
+                  << " em_updates=" << coupling_state.update_count << "\n";
+        return true;
+    };
+
+    if (restarting)
+    {
+        const Real t_res = restart_io.readRestartFiles(static_cast<size_t>(local_cli.restart_step));
+        time_stepper.setPhysicalTime(t_res);
+        advection_steps = static_cast<size_t>(local_cli.restart_step);
+        (void)load_nc_sidecar();
+        update_glass_cell_linked_list.exec();
+        update_wall_cell_linked_list.exec();
+        update_glass_relations.exec();
+        update_wall_relations.exec();
+        density_regularization.exec();
+        fluid_advection_step_setup.exec();
+        exec_viscous();
+        apply_gravity_force_prior();
+        if (local_cli.literature.enable_boussinesq)
+            exec_buoyancy_force();
+        if (local_cli.write_checkpoints && local_cli.checkpoint_interval > TinyReal)
+        {
+            next_checkpoint_time = local_cli.checkpoint_interval;
+            while (next_checkpoint_time <= t_res + Real(1.0e-12))
+                next_checkpoint_time += local_cli.checkpoint_interval;
+        }
+        std::cout << "[ophelie][restart] active t=" << t_res << " step=" << local_cli.restart_step
+                  << " next_ckpt_t=" << next_checkpoint_time << " dir=" << local_cli.restart_dir << "\n";
+    }
+
     std::cout << "[ophelie][stage4.1] flow start: end_time=" << local_cli.end_time
               << " n_glass=" << glass_particles.TotalRealParticles()
               << " n_wall=" << wall.getBaseParticles().TotalRealParticles() << " beta=" << beta << " mu=" << mu
               << " k=" << k_th << " c0=" << local_cli.c0 << " T0=" << t0
               << " boussinesq=" << (local_cli.literature.enable_boussinesq ? 1 : 0)
               << " meridional_avg_start=" << local_cli.meridional_average_start
-              << " thermal_diffusion=" << (thermal_bc.enable_diffusion ? 1 : 0) << std::endl;
+              << " thermal_diffusion=" << (thermal_bc.enable_diffusion ? 1 : 0)
+              << " restarting=" << (restarting ? 1 : 0) << std::endl;
 
     // Doc232 B: production fixed-space probes (client NC).
     StdVec<OphelieFixedSpaceProbeDef> doc232_probes;
@@ -11140,7 +11731,7 @@ int main(int ac, char *av[])
         exec_viscous();
         apply_gravity_force_prior();
         if (local_cli.literature.enable_boussinesq)
-            boussinesq_force.exec();
+            exec_buoyancy_force();
         doc227_viscous_force_last_t = t_now;
         ++doc227_viscous_updates;
     };
@@ -11460,7 +12051,7 @@ int main(int ac, char *av[])
 
         // Refresh buoyancy each acoustic substep (cavity-validated).
         if (local_cli.literature.enable_boussinesq)
-            boussinesq_force.exec();
+            exec_buoyancy_force();
         if (local_cli.diag_tip_soft_force)
         {
             // Doc221 N4 / Doc222 B: tip soft force channel into ForcePrior (no host Uz edit).
@@ -11526,6 +12117,12 @@ int main(int ac, char *av[])
         if (do_outer_adv)
         {
             ++advection_steps;
+            if (local_cli.write_checkpoints && local_cli.checkpoint_interval > TinyReal &&
+                time_stepper.getPhysicalTime() + TinyReal >= next_checkpoint_time)
+            {
+                write_nc_checkpoint_now(advection_steps);
+                next_checkpoint_time += local_cli.checkpoint_interval;
+            }
             if (local_cli.doc227_actual_timestep)
             {
                 ++doc227_position_updates;
@@ -11736,7 +12333,7 @@ int main(int ac, char *av[])
             }
             if (local_cli.literature.enable_boussinesq)
             {
-                boussinesq_force.exec();
+                exec_buoyancy_force();
             }
             if (local_cli.diag_tip_soft_force)
             {
@@ -11775,7 +12372,7 @@ int main(int ac, char *av[])
                 const auto st_omit = hostDoc221ForceLedgerStats(glass_particles);
                 logDoc221ForceLedger("selftest_after_omit_helper", st_omit);
                 if (local_cli.literature.enable_boussinesq)
-                    boussinesq_force.exec();
+                    exec_buoyancy_force();
                 const auto st_rep = hostDoc221ForceLedgerStats(glass_particles);
                 logDoc221ForceLedger("selftest_after_repeat_boussinesq", st_rep);
                 const bool ledger_ok = st0.residual_rel_rms <= Real(1.0e-5) && st0.residual_max <= Real(1.0e-4);
@@ -12081,6 +12678,9 @@ int main(int ac, char *av[])
             }
         }
     }
+
+    if (local_cli.write_checkpoints && advection_steps > 0 && !numerical_abort)
+        write_nc_checkpoint_now(advection_steps);
 
     if (numerical_abort)
     {

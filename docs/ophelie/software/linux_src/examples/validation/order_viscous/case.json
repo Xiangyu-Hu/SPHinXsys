@@ -1,0 +1,26 @@
+{
+  "schema_version": "ophelie-validation-2026-12-03",
+  "case_kind": "validation",
+  "case_id": "verify_interior_viscous_order",
+  "project_name": "内域粘性二阶",
+  "title": "Interior viscous spatial order (no-wall, t=0 operator)",
+  "binary_key": "val_order_viscous",
+  "skip_prepare": true,
+  "argv": [
+    "--levels=20,40,80",
+    "--out-dir=.",
+    "--write-particles"
+  ],
+  "metric": {
+    "primary": "fit_slope_logE_vs_logdp",
+    "gates": "fit_slope ∈ [1.8, 2.2]; error decreases with refinement",
+    "literature_note": "MMS / analytic a_visc; not % vs experiment"
+  },
+  "run": {
+    "backend": "nvidia_sycl_gpu"
+  },
+  "docs": [
+    "docs/ophelie/tests/second-order/CASE_GUIDE_zh.md",
+    "docs/ophelie/tests/second-order/verify_interior_viscous_order/"
+  ]
+}

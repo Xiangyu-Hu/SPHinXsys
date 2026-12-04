@@ -38,6 +38,7 @@ public:
 
 private slots:
   void onCaseChanged(int index);
+  void onValidationChanged(int index);
   void openCustomProject();
   void saveConfig();
   void validateProject();
@@ -99,7 +100,9 @@ private:
   void buildParamPanel(QWidget *host);
 
   void loadExample(bool stirring);
+  void loadValidationExample(const QString &relDir);
   void loadProjectPath(const QString &path);
+  bool isValidationProject() const;
   void refreshUiFromProject();
   void reloadAssemblyView();
   void applyParamsToProject();
@@ -124,6 +127,8 @@ private:
   void applyHeatingModeUi();
   void applyPaddleModeUi();
   void applyCoolingBoundaryPreset(bool fill_defaults);
+  void setValidationParamsLocked(bool locked);
+  void showValidationReportSummary(const QString &runDir);
   void refreshGeometryOffsetSpinsFromProject();
   void applyGeometryOffsetsToView();
   void loadPostCurvesFromRunDir(const QString &runDir);
@@ -173,6 +178,8 @@ private:
 
   // Top
   QComboBox *case_box_ = nullptr;
+  QComboBox *validation_box_ = nullptr;  // 专项算例下拉
+  QLabel *validation_label_ = nullptr;
   QComboBox *top_backend_box_ = nullptr;
   QTabWidget *main_tabs_ = nullptr;
 
@@ -191,6 +198,8 @@ private:
   QCheckBox *stir_box_ = nullptr;
   QComboBox *paddle_mode_box_ = nullptr;  // Doc248: 刚体(默认) / 弹性
   QLabel *paddle_mode_label_ = nullptr;
+  QComboBox *paddle_constitutive_box_ = nullptr;  // neo_hookean | custom (elastic only)
+  QLabel *paddle_constitutive_label_ = nullptr;
   QTextEdit *prep_hint_ = nullptr;
   QTreeWidget *body_gen_tree_ = nullptr;
   QLabel *particle_info_ = nullptr;
@@ -227,6 +236,7 @@ private:
   QDoubleSpinBox *cp_spin_ = nullptr;
   QDoubleSpinBox *k_spin_ = nullptr;
   QDoubleSpinBox *beta_spin_ = nullptr;
+  QComboBox *buoyancy_model_box_ = nullptr;  // boussinesq | none | custom (NC)
   QDoubleSpinBox *freq_spin_ = nullptr;
   QDoubleSpinBox *current_spin_ = nullptr;
   QDoubleSpinBox *paddle_h_mm_ = nullptr;

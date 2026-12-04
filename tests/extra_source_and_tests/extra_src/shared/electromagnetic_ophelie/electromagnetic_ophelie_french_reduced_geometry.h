@@ -11,8 +11,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <cerrno>
+#include <fstream>
 #include <iostream>
 #include <limits>
+#include <sstream>
+#include <string>
+#include <vector>
 
 namespace SPH
 {
@@ -144,13 +148,140 @@ inline void syncFrenchReducedCoilCurrentFromAmpereTurns(OphelieFrenchReducedCase
     french.ampere_turns = french.coil.current_per_loop * n;
 }
 
-/** Unified excitation identity (Biot endpoint centers). */
+/** Doc 66: reject silent defaults / trailing garbage / non-finite CLI values. */
+inline bool parseStrictFiniteDouble(const char *value, double &out);
+
+/**
+ * Resolve the turn centres actually consumed by French L0/L1 Biot excitation.
+ * Matches makeFrenchSharedCoilSpec: explicit list wins; else endpoint-uniform on z_min/z_max.
+ * cell_centered_loops is intentionally ignored on this path (Doc151 / Doc253).
+ */
+inline void frenchReducedResolveExcitationTurnCenters(const OphelieFrenchReducedCaseParams &french,
+                                                     StdVec<Real> &zc)
+{
+    zc.clear();
+    if (!french.coil.explicit_turn_center_z_m.empty())
+    {
+        if (french.coil.explicit_turn_center_z_m.size() != french.coil.num_loops)
+        {
+            std::cerr << "[ophelie][error] explicit_turn_center_z_m size="
+                      << french.coil.explicit_turn_center_z_m.size()
+                      << " != num_loops=" << french.coil.num_loops << "\n";
+            std::exit(2);
+        }
+        zc = french.coil.explicit_turn_center_z_m;
+        return;
+    }
+    ophelieCoilFillEndpointTurnCenters(french.coil.num_loops, french.coil.z_min, french.coil.z_max, zc);
+}
+
+inline bool frenchReducedParseCommaSeparatedReals(const char *value, StdVec<Real> &out, std::string &error)
+{
+    out.clear();
+    error.clear();
+    if (value == nullptr || *value == '\0')
+    {
+        error = "empty list";
+        return false;
+    }
+    std::stringstream ss(value);
+    std::string token;
+    while (std::getline(ss, token, ','))
+    {
+        double parsed = 0.0;
+        if (!parseStrictFiniteDouble(token.c_str(), parsed))
+        {
+            error = "bad token '" + token + "'";
+            return false;
+        }
+        out.push_back(static_cast<Real>(parsed));
+    }
+    if (out.empty())
+    {
+        error = "no values";
+        return false;
+    }
+    return true;
+}
+
+inline void frenchReducedApplyExplicitTurnCenters(OphelieFrenchReducedCaseParams &french, const StdVec<Real> &zc)
+{
+    if (zc.empty())
+    {
+        std::cerr << "[ophelie][error] explicit turn centres empty\n";
+        std::exit(2);
+    }
+    for (size_t k = 1; k < zc.size(); ++k)
+    {
+        if (!(zc[k] > zc[k - 1]))
+        {
+            std::cerr << "[ophelie][error] turn centres must be strictly increasing\n";
+            std::exit(2);
+        }
+    }
+    french.coil.explicit_turn_center_z_m = zc;
+    french.coil.num_loops = zc.size();
+    french.coil.z_min = zc.front();
+    french.coil.z_max = zc.back();
+    french.coil.use_cell_centered_loops = false;
+    french.coil_z_user_set = true;
+    french.auto_coil_z = false;
+}
+
+inline bool frenchReducedDumpActualCoilCentersCsv(const OphelieFrenchReducedCaseParams &french,
+                                                 const std::string &path, std::string &error)
+{
+    error.clear();
+    StdVec<Real> zc;
+    frenchReducedResolveExcitationTurnCenters(french, zc);
+    std::ofstream out(path);
+    if (!out)
+    {
+        error = "cannot open " + path;
+        return false;
+    }
+    out << "turn_index,z_center_m,R_centerline_m,I_peak_per_loop_A,source\n";
+    const char *source =
+        french.coil.explicit_turn_center_z_m.empty() ? "endpoint_from_zmin_zmax" : "explicit_turn_centers";
+    for (size_t k = 0; k < zc.size(); ++k)
+    {
+        out << k << "," << zc[k] << "," << french.coil.loop_radius << "," << french.coil.current_per_loop << ","
+            << source << "\n";
+    }
+    return static_cast<bool>(out);
+}
+
+inline bool frenchReducedAssertTurnCenters(const OphelieFrenchReducedCaseParams &french,
+                                          const StdVec<Real> &expected, Real tol_m, std::string &error)
+{
+    error.clear();
+    StdVec<Real> actual;
+    frenchReducedResolveExcitationTurnCenters(french, actual);
+    if (actual.size() != expected.size())
+    {
+        error = "size actual=" + std::to_string(actual.size()) + " expected=" + std::to_string(expected.size());
+        return false;
+    }
+    for (size_t k = 0; k < actual.size(); ++k)
+    {
+        if (std::abs(actual[k] - expected[k]) > tol_m)
+        {
+            std::ostringstream oss;
+            oss << "turn[" << k << "] actual=" << actual[k] << " expected=" << expected[k] << " tol=" << tol_m;
+            error = oss.str();
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Unified excitation identity (Biot endpoint centers, or explicit CAD centres when set). */
 inline void logFrenchReducedExcitationIdentity(const OphelieFrenchReducedCaseParams &french,
                                               const OphelieParameters &params, const std::string &case_tag,
                                               bool fixed_i_not_target_power)
 {
     StdVec<Real> zc;
-    ophelieCoilFillEndpointTurnCenters(french.coil.num_loops, french.coil.z_min, french.coil.z_max, zc);
+    frenchReducedResolveExcitationTurnCenters(french, zc);
     const Real i_peak = french.coil.current_per_loop;
     const Real i_rms = i_peak / std::sqrt(Real(2));
     std::cout << "[ophelie][doc219][excitation] case=" << case_tag
@@ -170,7 +301,6 @@ inline void logFrenchReducedExcitationIdentity(const OphelieFrenchReducedCasePar
     std::cout << std::endl;
 }
 
-/** Doc 66: reject silent defaults / trailing garbage / non-finite CLI values. */
 inline bool parseStrictFiniteDouble(const char *value, double &out)
 {
     if (value == nullptr || *value == '\0')
@@ -514,8 +644,8 @@ inline void applyFrenchReducedCoilExcitationBiotToGlass(BaseParticles &glass_par
                                                        const OphelieFrenchReducedCaseParams &french, Real mu0,
                                                        Real softening_length)
 {
-    // Doc151: French excitation always uses endpoint turn centres from coil.z_min/z_max
-    // (same list for L0 and L1). cell_centered_loops is ignored on this path.
+    // Doc151/Doc253: L0/L1 share frenchReducedResolveExcitationTurnCenters
+    // (explicit list, else endpoint-uniform on z_min/z_max). cell_centered_loops is ignored.
     applyFrenchCoilExcitationBiotToGlass(glass_particles, glass_names, french.coil, french.coil_excitation,
                                          french.coil_section_radial_width_m, french.coil_section_axial_height_m,
                                          french.coil_section_n_radial, french.coil_section_n_axial, mu0,
@@ -543,6 +673,7 @@ inline bool isFrenchReducedCommandLineOption(const char *arg)
            std::strncmp(arg, "--coil-num-loops=", 17) == 0 || std::strncmp(arg, "--coil-current-imag=", 20) == 0 ||
            std::strncmp(arg, "--coil-current=", 15) == 0 || std::strncmp(arg, "--coil-z-min=", 13) == 0 ||
            std::strncmp(arg, "--coil-z-max=", 13) == 0 ||
+           std::strncmp(arg, "--coil-turn-centers=", 20) == 0 ||
            std::strncmp(arg, "--coil-segments-per-loop=", 25) == 0 || std::strncmp(arg, "--ampere-turns=", 15) == 0 ||
            std::strncmp(arg, "--coil-excitation=", 18) == 0 ||
            std::strncmp(arg, "--coil-section-radial=", 22) == 0 ||
@@ -631,6 +762,16 @@ inline void applyFrenchReducedCommandLineOption(const char *arg, OphelieFrenchRe
     {
         french.coil.z_max = frenchReducedStrictFiniteReal("--coil-z-max", arg + 13);
         french.coil_z_user_set = true;
+    }
+    else if (std::strncmp(arg, "--coil-turn-centers=", 20) == 0)
+    {
+        StdVec<Real> zc;
+        std::string parse_error;
+        if (!frenchReducedParseCommaSeparatedReals(arg + 20, zc, parse_error))
+        {
+            frenchReducedFatalCli("--coil-turn-centers", arg + 20, parse_error.c_str());
+        }
+        frenchReducedApplyExplicitTurnCenters(french, zc);
     }
     else if (std::strncmp(arg, "--coil-segments-per-loop=", 25) == 0)
     {
