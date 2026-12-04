@@ -1253,6 +1253,14 @@ tests/extra_source_and_tests/2d_examples/test_2d_ophelie_conjugate_cavity/output
 docs/ophelie/tests/FSI-thermal/**
 !docs/ophelie/tests/FSI-thermal/README.md
 
+##### Mechanical stirring — literature and case sources only; no run products
+docs/ophelie/tests/Mechanical stirring/**/output/
+docs/ophelie/tests/Mechanical stirring/**/reload/
+docs/ophelie/tests/Mechanical stirring/**/run/
+docs/ophelie/tests/Mechanical stirring/**/*.xml
+docs/ophelie/tests/Mechanical stirring/**/*probe_samples.csv
+build-bohl/
+
 ##### TEAM7 A-phi CK isolated kit — large reload / run artifacts
 tests/extra_source_and_tests/team7_aphi_ck/frozen_assets/
 tests/extra_source_and_tests/team7_aphi_ck/**/reload_cases/
