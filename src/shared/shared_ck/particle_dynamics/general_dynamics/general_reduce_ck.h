@@ -246,6 +246,10 @@ class UpperFrontInAxisDirectionCK : public BaseLocalDynamicsReduce<ReduceMax<Rea
   public:
     UpperFrontInAxisDirectionCK(DynamicsIdentifier &identifier, const std::string &name, int axis = lastAxis);
     virtual ~UpperFrontInAxisDirectionCK(){};
+    bool isValidReducedValue(const Real &reduced_value) const override
+    {
+        return reduced_value != this->reference_;
+    };
 
     class ReduceKernel
     {

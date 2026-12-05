@@ -151,7 +151,10 @@ class ReducedQuantityRecording<ExecutionPolicy, LocalReduceMethodType> : public 
 
     virtual void writeToFile(size_t iteration_step = 0) override
     {
-        reduced_quantity_ = reduce_method_.exec();
+        const VariableType reduced_value = reduce_method_.exec();
+        if (!reduce_method_.isValidReducedValue(reduce_method_.ReducedValue()))
+            return;
+        reduced_quantity_ = reduced_value;
         VariableType physical_quantity = reduced_quantity_;
         if constexpr (std::is_arithmetic_v<VariableType> || std::is_same_v<VariableType, Vecd>)
         {

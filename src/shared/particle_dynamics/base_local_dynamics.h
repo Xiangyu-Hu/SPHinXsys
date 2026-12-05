@@ -107,6 +107,7 @@ class BaseLocalDynamicsReduce : public BaseLocalDynamics<DynamicsIdentifier>
     std::string QuantityName() { return quantity_name_; };
     Operation &getOperation() { return operation_; };
     virtual ReturnType outputResult(ReturnType reduced_value) { return reduced_value; }
+    virtual bool isValidReducedValue(const ReturnType &) const { return true; }
 
     class FinishDynamics
     {
