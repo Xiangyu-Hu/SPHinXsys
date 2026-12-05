@@ -1,87 +1,126 @@
 {
-  "schema_version": "ophelie-case-2026-11-21",
-  "case_id": "doc248_C2r_client_stir_rigid",
-  "project_name": "机械搅拌",
-  "purpose": "Doc248 C2r: prescribed rigid paddle + Fig8a T IC + Fig10 Q shape + 15 kW ASSUMED heat (not literature PASS)",
-  "doc248_profile": "C2r",
-  "software_default": true,
-  "stirring": {
-    "enabled": true,
-    "mechanics_mode": "prescribed_rigid_rotation",
-    "paddle_mode": "rigid",
-    "paddle_constitutive": "neo_hookean",
-    "paddle_constitutive_note": "elastic path only: neo_hookean|custom — custom edits electromagnetic_ophelie_user_solid.h then rebuild stir_f0/f1",
-    "rpm": 10,
-    "rpm_status": "confirmed",
-    "omega_ramp_s": 0.5,
-    "paddle_lowest_height_m": 0.18
-  },
-  "assembly": {
-    "stl_unit": "mm",
-    "roles": {
-      "coil": "assets/coil.STL",
-      "cooling_pipes": "assets/cooling-pipes-1.STL",
-      "crucible": "assets/glass.STL",
-      "paddle": "assets/stirring paddle.STL",
-      "paddle_solver": "assets/client_stir_paddle_solver_m.stl",
-      "thermocouple": "assets/thermal-couple-1.STL"
+    "acceptance_scope": {
+        "claims_forbidden": [
+            "Do not label as literature PASS",
+            "Do not claim stainless elastic paddle as default",
+            "Do not label volumetric heat-power as solved EM",
+            "30 kW is generator input only"
+        ]
+    },
+    "assembly": {
+        "roles": {
+            "coil": "assets/coil.STL",
+            "cooling_pipes": "assets/cooling-pipes-1.STL",
+            "crucible": "assets/glass.STL",
+            "paddle": "assets/stirring paddle.STL",
+            "paddle_solver": "assets/client_stir_paddle_solver_m.stl",
+            "thermocouple": "assets/thermal-couple-1.STL"
+        },
+        "stl_unit": "mm"
+    },
+    "case_id": "doc248_C2r_client_stir_rigid",
+    "doc248_profile": "C2r",
+    "geometry": {
+        "auto_place_thermocouple": true,
+        "crucible_inner_diameter_m": 0.283,
+        "crucible_mode": "import_stl",
+        "melt_height_m": 0.23,
+        "paddle_offset_m": {
+            "x": -0.067,
+            "y": 0,
+            "z": 0
+        },
+        "thermocouple_immersion_m": 0.12,
+        "thermocouple_offset_m": {
+            "x": 0.0708,
+            "y": 0,
+            "z": 0.11
+        }
+    },
+    "heating": {
+        "coil_current_A": 0,
+        "frequency_Hz": 100000,
+        "generator_input_power_W": 30000,
+        "heat_power_W": 15000,
+        "melt_absorbed_power_W": 15000,
+        "mode": "assumed_volumetric",
+        "note": "UI 目标焦耳热 ↔ heat-power; Q CSV shapes only; NOT Biot–Savart EM yet",
+        "power_status": "ASSUMED",
+        "target_absorbed_power_W": 15000
+    },
+    "material": {
+        "beta_1_K": 1e-05,
+        "buoyancy_model": "boussinesq",
+        "cp_J_kgK": 1150,
+        "k_W_mK": 4,
+        "material_id": "french_table1_sigma16_borrowed",
+        "mu_Pa_s_at_ref": 14.532,
+        "mu_csv": "",
+        "mu_model": "constant",
+        "mu_preset": "constant",
+        "notes": "Doc248 default is rigid paddle; elastic soft-E is advanced option only",
+        "paddle_youngs_modulus_Pa": 200000000,
+        "paddle_youngs_modulus_note": "Used only when stirring.mechanics_mode=elastic_driven; default UI soft E for demo.",
+        "paddle_youngs_modulus_status": "ASSUMED_soft_E_NOT_stainless_certificate",
+        "rho_kg_m3": 2700,
+        "sigma_S_per_m_at_ref": 16,
+        "sigma_csv": "",
+        "sigma_model": "constant"
+    },
+    "numerics": {
+        "display_dp_coil_m": 0.0003,
+        "display_dp_cooling_m": 0.0003,
+        "dp_m": 0.003,
+        "prepare_bodies": [
+            "glass",
+            "rotor",
+            "wall",
+            "coil",
+            "cooling_pipes"
+        ],
+        "relax_steps": 500,
+        "relax_vtp_every": 100
+    },
+    "project_name": "机械搅拌",
+    "purpose": "Doc248 C2r: prescribed rigid paddle + Fig8a T IC + Fig10 Q shape + 15 kW ASSUMED heat (not literature PASS)",
+    "run": {
+        "backend": "nvidia_sycl_gpu",
+        "checkpoint_interval_s": 2,
+        "end_time_s": 10,
+        "hydro_settle_min_time": 0.01,
+        "hydro_settle_quiet_steps": 20,
+        "hydro_settle_s": 0.05,
+        "hydro_settle_u_quiet": 0.005,
+        "max_wall_hours": 48,
+        "output_interval_s": 1,
+        "profile": "c2r_rigid_heated",
+        "restart_step": 0,
+        "write_checkpoints": true
+    },
+    "schema_version": "ophelie-case-2026-11-21",
+    "software_default": true,
+    "stirring": {
+        "clamp_top_band_m": 0.05,
+        "enabled": true,
+        "mechanics_mode": "prescribed_rigid_rotation",
+        "omega_ramp_s": 0.5,
+        "paddle_constitutive": "neo_hookean",
+        "paddle_constitutive_note": "elastic path only: neo_hookean|custom — custom edits electromagnetic_ophelie_user_solid.h then rebuild stir_f0/f1",
+        "paddle_lowest_height_m": 0.18,
+        "paddle_mode": "rigid",
+        "rpm": 10,
+        "rpm_status": "confirmed"
+    },
+    "thermal": {
+        "boundary_mode": "french_natural",
+        "emissivity": 0.8,
+        "h_bottom_W_m2K": 35,
+        "h_free_W_m2K": 20,
+        "h_side_W_m2K": 300,
+        "init_Q_rz_csv": "docs/ophelie/reference/standard_data/doc248_seeds/SEED_CLIENT_STIR_Fig10_Q_rz.csv",
+        "init_T_rz_csv": "docs/ophelie/reference/standard_data/doc248_seeds/SEED_CLIENT_STIR_Fig8a_T_rz.csv",
+        "t_cool_K": 300,
+        "t_initial_k": 1273.2,
+        "target_t_k": 1400
     }
-  },
-  "geometry": {
-    "crucible_mode": "import_stl",
-    "crucible_inner_diameter_m": 0.283,
-    "melt_height_m": 0.23,
-    "auto_place_thermocouple": true,
-    "paddle_offset_m": { "x": -0.067, "y": 0, "z": 0 },
-    "thermocouple_immersion_m": 0.12,
-    "thermocouple_offset_m": { "x": 0.0708, "y": 0, "z": 0.11 }
-  },
-  "material": {
-    "material_id": "french_table1_sigma16_borrowed",
-    "notes": "Doc248 default is rigid paddle; elastic soft-E is advanced option only"
-  },
-  "heating": {
-    "mode": "assumed_volumetric",
-    "heat_power_W": 15000,
-    "target_absorbed_power_W": 15000,
-    "generator_input_power_W": 30000,
-    "power_status": "ASSUMED",
-    "note": "UI 目标焦耳热 ↔ heat-power; Q CSV shapes only; NOT Biot–Savart EM yet"
-  },
-  "thermal": {
-    "t_initial_k": 1273.15,
-    "target_t_k": 1400.0,
-    "init_T_rz_csv": "docs/ophelie/reference/standard_data/doc248_seeds/SEED_CLIENT_STIR_Fig8a_T_rz.csv",
-    "init_Q_rz_csv": "docs/ophelie/reference/standard_data/doc248_seeds/SEED_CLIENT_STIR_Fig10_Q_rz.csv",
-    "boundary_mode": "adiabatic",
-    "emissivity": 0,
-    "h_bottom_W_m2K": 0,
-    "h_free_W_m2K": 0,
-    "h_side_W_m2K": 0,
-    "t_cool_K": 300
-  },
-  "numerics": {
-    "dp_m": 0.005,
-    "display_dp_coil_m": 0.0003,
-    "display_dp_cooling_m": 0.0003,
-    "prepare_bodies": ["glass", "rotor", "wall", "coil", "cooling_pipes"],
-    "relax_steps": 500,
-    "relax_vtp_every": 100
-  },
-  "run": {
-    "backend": "nvidia_sycl_gpu",
-    "end_time_s": 10.0,
-    "output_interval_s": 5.0,
-    "max_wall_hours": 48,
-    "hydro_settle_s": 0,
-    "profile": "c2r_rigid_heated"
-  },
-  "acceptance_scope": {
-    "claims_forbidden": [
-      "Do not label as literature PASS",
-      "Do not claim stainless elastic paddle as default",
-      "Do not label volumetric heat-power as solved EM",
-      "30 kW is generator input only"
-    ]
-  }
 }

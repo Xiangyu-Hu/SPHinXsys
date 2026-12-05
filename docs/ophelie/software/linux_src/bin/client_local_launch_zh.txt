@@ -1,0 +1,22 @@
+OPHELIE — 甲方本机直接运行（本台 Ubuntu + NVIDIA GPU）
+
+一、启动桌面
+  在本机图形桌面打开终端，执行：
+
+    cd /home/ubuntu/worktree/SPHinXsys-Ophelie-software
+    ./docs/ophelie/software/linux_src/bin/launch_desktop.sh
+
+  或双击应用菜单里的「OPHELIE」图标（若已安装）。
+
+二、后端
+  界面请保持「NVIDIA GPU / nvidia_sycl_gpu」，不要改成 CPU。
+  启动脚本已默认 ONEAPI_DEVICE_SELECTOR=cuda:gpu。
+
+三、验证算例
+  顶栏「算例」可选：二阶粘性/导热、DVD、方腔加热、圆柱、Zheng、TEAM7、FZG、冷坩埚搅拌 EM 等。
+  本机已用 GPU 验收通过（法国搅拌长跑与买方测温除外）。
+
+四、注意
+  - 若 GPU 上仍有法国搅拌 Ex030 矩阵在跑，先等其结束或协调停掉，再开大算例。
+  - 结果目录请选可写路径，勿写回只读安装目录。
+  - SSH / Cursor 远程终端没有图形显示时，请在本机桌面会话里启动。

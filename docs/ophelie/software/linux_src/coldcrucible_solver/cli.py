@@ -23,6 +23,7 @@ from .paths import (
 )
 from .prepare import prepare
 from .run import run
+from .secondary_dev import export_templates, import_and_apply, rebuild, status as secondary_dev_status
 from .validate import validate_case
 from .validation import list_validation_examples
 
@@ -102,6 +103,28 @@ def cmd_import_history(ns: argparse.Namespace) -> int:
     idx = import_history(Path(ns.summary), Path(ns.output), ns.label)
     print(json.dumps(idx, indent=2, ensure_ascii=False))
     return 0
+
+
+def cmd_secondary_dev(ns: argparse.Namespace) -> int:
+    """Export / import slot templates and rebuild solver binaries for 甲方二次开发."""
+    action = ns.action
+    if action == "status":
+        print(json.dumps(secondary_dev_status(), indent=2, ensure_ascii=False))
+        return 0
+    if action == "export":
+        report = export_templates(Path(ns.output))
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return 0 if report.get("ok") else 2
+    if action == "import":
+        report = import_and_apply(ns.kind, Path(ns.file), backup=not ns.no_backup)
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return 0 if report.get("ok") else 2
+    if action == "rebuild":
+        report = rebuild(ns.kind, jobs=ns.jobs)
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return 0 if report.get("ok") else 1
+    print(json.dumps({"ok": False, "error": f"unknown action {action}"}, ensure_ascii=False))
+    return 2
 
 
 def cmd_selfcheck(_: argparse.Namespace) -> int:
@@ -246,6 +269,26 @@ def main(argv: list[str] | None = None) -> int:
 
     p_sc = sub.add_parser("selfcheck", help="headless acceptance probes (no GUI)")
     p_sc.set_defaults(func=cmd_selfcheck)
+
+    p_sd = sub.add_parser(
+        "secondary-dev",
+        help="甲方二次开发：导出/导入浮力与桨本构模板，并重编 nc_run / stir 求解器",
+    )
+    sd_sub = p_sd.add_subparsers(dest="action", required=True)
+    sd_st = sd_sub.add_parser("status", help="show slot paths and rebuild targets")
+    sd_st.set_defaults(func=cmd_secondary_dev)
+    sd_ex = sd_sub.add_parser("export", help="copy official templates to a folder")
+    sd_ex.add_argument("--output", required=True, help="destination directory")
+    sd_ex.set_defaults(func=cmd_secondary_dev)
+    sd_im = sd_sub.add_parser("import", help="validate and install a client .h into the slot")
+    sd_im.add_argument("--kind", required=True, choices=("buoyancy", "constitutive"))
+    sd_im.add_argument("--file", required=True, help="path to client-edited header")
+    sd_im.add_argument("--no-backup", action="store_true", help="do not keep .bak of previous slot")
+    sd_im.set_defaults(func=cmd_secondary_dev)
+    sd_rb = sd_sub.add_parser("rebuild", help="cmake --build slot targets after import")
+    sd_rb.add_argument("--kind", required=True, choices=("buoyancy", "constitutive"))
+    sd_rb.add_argument("--jobs", type=int, default=None, help="parallel build jobs")
+    sd_rb.set_defaults(func=cmd_secondary_dev)
 
     ns = parser.parse_args(argv)
     try:

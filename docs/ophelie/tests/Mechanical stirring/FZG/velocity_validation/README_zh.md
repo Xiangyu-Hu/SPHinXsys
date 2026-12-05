@@ -24,3 +24,7 @@
 | `result/pinion_vs_ji2018_fig9b.png` | 左：文献 Fig. 9(b)；右：本档小轮 |
 
 小轮相对 L2 **9.33%**（48/48，过 10%）。低速段略快，约 38 mm 之后的齿顶上升段与实验重合。
+
+## 软件菜单
+
+桌面顶栏「算例」→ **FZG 机械搅拌速度**（`examples/validation/fzg_typec_piv/`）。跑后写小轮对比曲线与文献点到 `metrics/` 与 run 根目录，后处理曲线页可读。

@@ -48,6 +48,12 @@ public:
   QStringList loadParticles(const QString &path, const QString &name);
 
   /**
+   * Load ImageData VTI (Eulerian EM / Q background grid) as a coloured point cloud
+   * so the same field combo / legend pipeline can show CurrentDensityRms / LorentzForceMag.
+   */
+  QStringList loadBackgroundGrid(const QString &path, const QString &name);
+
+  /**
    * Estimate median nearest-neighbour spacing (metres).
    * By default skips display-only coil/cooling layers; prefers melt/paddle bodies when present.
    */

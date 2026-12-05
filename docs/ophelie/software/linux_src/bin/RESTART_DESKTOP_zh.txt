@@ -1,7 +1,8 @@
 请先关掉旧的 OPHELIE 窗口，再在本机图形桌面终端运行：
 
-  cd /home/ubuntu/worktrees/Ophelie-software
+  cd /home/ubuntu/worktree/SPHinXsys-Ophelie-software
   ./docs/ophelie/software/linux_src/bin/launch_desktop.sh
 
-验证：基本页 → 加热模式改成「无加热 / 等温」后，其下方
-「熔体吸收功率 / 线圈频率 / 线圈电流」应变灰；材料页「电导率 σ」也应变灰。
+后端保持 NVIDIA GPU（不要改 CPU）。
+
+更完整说明见同目录：client_local_launch_zh.txt

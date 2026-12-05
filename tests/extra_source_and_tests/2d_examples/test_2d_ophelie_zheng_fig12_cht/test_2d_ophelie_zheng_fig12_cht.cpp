@@ -412,6 +412,17 @@ int main(int argc, char *argv[])
     setEndWallThermal(wp, y_hot, y_cold, Th, Tc, Real(1.0e6) * kf);
     fp.registerStateVariable<Real>("DensSumSigma0");
     fp.addEvolvingVariable<Real>("DensSumSigma0");
+    // Client post-process VTP: Temperature (+ conductivity); Velocity comes from fluid defaults.
+    fp.addVariableToWrite<Real>(kT);
+    fp.addVariableToWrite<Real>(kCond);
+    sp_lo.addVariableToWrite<Real>(kT);
+    sp_lo.addVariableToWrite<Real>(kCond);
+    if (sp_hi)
+    {
+        sp_hi->addVariableToWrite<Real>(kT);
+        sp_hi->addVariableToWrite<Real>(kCond);
+    }
+    wp.addVariableToWrite<Real>(kT);
 
     PeriodicX per_f{fp, Lx, Real(0), n_real_f, n_real_f, fp.ParticlesBound() - n_real_f};
     per_f.copy_velocity = true;
@@ -682,6 +693,8 @@ int main(int argc, char *argv[])
     int steps = 0;
     bool diverged = false;
     Real rho_max_dev = 0;
+    BodyStatesRecordingToVtp write_states(sph_system);
+    write_states.writeToFile(0);
     std::cout << "[zheng-fig12] layers=" << layers << " mode=" << mode << " n=" << n_div << " dp=" << dp
               << " Lx=" << Lx << " n_fluid=" << n_real_f << " n_solid_lo=" << n_real_lo
               << " n_solid_hi=" << n_real_hi << " end=" << end_time
@@ -705,6 +718,7 @@ int main(int argc, char *argv[])
             while (snap_i < 4 && sv_t->getValue() + Real(1.0e-10) >= snap[snap_i] && snap[snap_i] <= end_time)
             {
                 dump_profiles(snap[snap_i]);
+                write_states.writeToFile(steps); // client post-process: sparse frames at profile snaps
                 ++snap_i;
             }
             if (steps % 500 == 0)
@@ -774,6 +788,7 @@ int main(int argc, char *argv[])
             while (snap_i < 4 && sv_t->getValue() + Real(1.0e-10) >= snap[snap_i] && snap[snap_i] <= end_time)
             {
                 dump_profiles(snap[snap_i]);
+                write_states.writeToFile(steps); // sparse VTP at literature profile times (not every 200 steps)
                 ++snap_i;
             }
             if (steps % 200 == 0)
@@ -814,7 +829,8 @@ int main(int argc, char *argv[])
        << "  \"rho_max_rel_dev\": " << rho_max_dev << ",\n"
        << "  \"profile_csv\": \"" << profile_csv << "\"\n"
        << "}\n";
+    write_states.writeToFile(std::max(steps, 1));
     std::cout << "[zheng-fig12] done diverged=" << diverged << " t=" << sv_t->getValue() << " Umax=" << umax
-              << " -> " << out_json << std::endl;
+              << " -> " << out_json << " (particle VTP under ./output/)" << std::endl;
     return diverged ? 1 : 0;
 }

@@ -149,6 +149,11 @@ def _resolve_prepared(prepared_dir: Path) -> Path:
 
 def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_override: str | None = None) -> int:
     if is_validation_case(case):
+        # Optional instant kit replay only (OPHELIE_FZG_FROZEN_ONLY=1); default is live solve.
+        from .validation import _fzg_use_frozen_baseline
+
+        if _fzg_use_frozen_baseline(case):
+            return run_validation(case, Path(prepared_dir), run_dir, backend_override=backend_override)
         # Allow first-time validation run without a prior prepare click.
         try:
             prepared = _resolve_prepared(prepared_dir)
@@ -371,6 +376,25 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
             effective["top_surface_identity"] = "CLIENT_NC_FLAT_SLIP_ENGINEERING"
             effective["target_absorbed_power_W"] = target_power
             effective["power_status"] = heat.get("power_status") or "ASSUMED"
+            try:
+                ckpt_iv = float(run_cfg.get("checkpoint_interval_s", 0) or 0)
+            except (TypeError, ValueError):
+                ckpt_iv = 0.0
+            write_ckpt = bool(run_cfg.get("write_checkpoints", False)) or ckpt_iv > 0
+            if write_ckpt:
+                cmd.append("--write-checkpoints")
+                if ckpt_iv <= 0:
+                    ckpt_iv = max(state_iv, 2.0)
+                cmd.append(f"--checkpoint-interval={ckpt_iv}")
+                effective["checkpoint_interval_s"] = ckpt_iv
+                effective["write_checkpoints"] = True
+            try:
+                restart_step = int(run_cfg.get("restart_step", 0) or 0)
+            except (TypeError, ValueError):
+                restart_step = 0
+            if restart_step > 0:
+                cmd.append(f"--restart-step={restart_step}")
+                effective["restart_step"] = restart_step
             effective_path.write_text(json.dumps(effective, indent=2) + "\n", encoding="utf-8")
             approx_frames = int(end_time / state_iv) + 2 if state_iv > 0 else 0
             bc = (effective.get("thermal_boundary") or {}).get("boundary_mode", "french-natural")
@@ -470,13 +494,39 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
             f"--summary-json={summary_path}",
         ]
         if not use_rigid:
-            cmd.append("--clamp-top-band=0.05")
+            try:
+                clamp_band = float(stirring.get("clamp_top_band_m", 0.05))
+            except (TypeError, ValueError):
+                clamp_band = 0.05
+            if clamp_band <= 0:
+                clamp_band = 0.05
+            cmd.append(f"--clamp-top-band={clamp_band}")
             paddle_const = str(stirring.get("paddle_constitutive") or "neo_hookean").strip().lower()
             if paddle_const in ("custom", "user", "secondary"):
                 cmd.append("--paddle-constitutive=custom")
             else:
                 cmd.append("--paddle-constitutive=neo_hookean")
             effective["paddle_constitutive"] = paddle_const if paddle_const else "neo_hookean"
+            # Soft Young modulus for elastic demo (Doc248 C2 ASSUMED soft E). Default 2e8 Pa.
+            mat = case.get("material") or {}
+            young = None
+            for key in ("paddle_youngs_modulus_Pa", "paddle_youngs_modulus_pa", "youngs_modulus_Pa"):
+                if key in mat and mat[key] is not None:
+                    try:
+                        young = float(mat[key])
+                    except (TypeError, ValueError):
+                        young = None
+                    break
+            if young is None or young <= 0:
+                young = 2.0e8
+            cmd.append(f"--youngs-modulus={young}")
+            effective["paddle_youngs_modulus_Pa"] = young
+            effective["paddle_youngs_modulus_status"] = "ASSUMED_soft_E_NOT_stainless_certificate"
+            emit(
+                "info",
+                stage="run",
+                message=f"弹性桨杨氏模量 E={young:g} Pa（演示用软模量；勿标不锈钢证书）",
+            )
         # Target joule/heat power (UI: 目标焦耳热). Rigid/elastic use --heat-power=.
         try:
             heat_w = float(
@@ -523,6 +573,26 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
                 "--screen-every=20",
                 "--csv-every=20",
             ]
+        # Mid-run RestartIO (≠ Reload). Client resume: set run.restart_step from log.
+        try:
+            ckpt_iv = float(run_cfg.get("checkpoint_interval_s", 0) or 0)
+        except (TypeError, ValueError):
+            ckpt_iv = 0.0
+        write_ckpt = bool(run_cfg.get("write_checkpoints", False)) or ckpt_iv > 0
+        if write_ckpt and use_rigid:
+            cmd.append("--write-checkpoints")
+            if ckpt_iv <= 0:
+                ckpt_iv = max(out_interval, 2.0)
+            cmd.append(f"--checkpoint-interval={ckpt_iv}")
+            effective["checkpoint_interval_s"] = ckpt_iv
+            effective["write_checkpoints"] = True
+        try:
+            restart_step = int(run_cfg.get("restart_step", 0) or 0)
+        except (TypeError, ValueError):
+            restart_step = 0
+        if restart_step > 0 and use_rigid:
+            cmd.append(f"--restart-step={restart_step}")
+            effective["restart_step"] = restart_step
         effective_path.write_text(json.dumps(effective, indent=2) + "\n", encoding="utf-8")
         work = binary.parent
 

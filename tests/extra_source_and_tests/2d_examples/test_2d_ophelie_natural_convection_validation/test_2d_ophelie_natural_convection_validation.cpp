@@ -448,6 +448,9 @@ int main(int argc, char **argv)
     }
     fp.registerStateVariable<Real>("DensSumSigma0");
     fp.addEvolvingVariable<Real>("DensSumSigma0");
+    // Expose thermal field in client post-process VTP (Velocity already recorded by fluid defaults).
+    fp.addVariableToWrite<Real>(kT);
+    wp.addVariableToWrite<Real>(kT);
 
     UpdateCellLinkedList<MainExecutionPolicy, RealBody> fluid_cells(fluid);
     UpdateCellLinkedList<MainExecutionPolicy, RealBody> wall_cells(wall);
@@ -605,6 +608,9 @@ int main(int argc, char **argv)
     };
 
     SingleVariable<Real> *sv_t = sph_system.getSystemVariableByName<Real>("PhysicalTime");
+    // Client post-process: particle VTP with Temperature/Velocity (and other registered fields).
+    BodyStatesRecordingToVtp write_states(sph_system);
+    write_states.writeToFile(0);
     std::cout << std::scientific << std::setprecision(4)
               << "[" << case_id << "] scheme=" << scheme << " dens_sum=" << enable_dens_sum
               << " dens_reg=" << enable_dens_reg << " dens_norm=" << enable_dens_norm
@@ -666,6 +672,7 @@ int main(int argc, char **argv)
             {
                 const Real tstar = sv_t->getValue() * alpha / (L * L);
                 std::cout << "  step~" << steps << " t*=" << double(tstar) << " (thermal-1d frozen flow)\n";
+                write_states.writeToFile(steps);
             }
         }
         // Doc209 §5.1: volume-weighted L2 — √[Σ Vi(Ti−Tref)² / (ΔT² Σ Vi)]. Never divide by N twice.
@@ -878,6 +885,7 @@ int main(int argc, char **argv)
             const Real tstar = sv_t->getValue() * alpha / (L * L);
             std::cout << "  step~" << steps << " t*=" << double(tstar) << " Umax*=" << double(um_star)
                       << " rho=[" << double(rho_min) << "," << double(rho_max) << "]\n";
+            write_states.writeToFile(steps);
         }
         Umax_end = um;
     }
@@ -1193,5 +1201,7 @@ int main(int argc, char **argv)
         << ", \"energy_balance_pass\": " << (energy_balance_pass ? "true" : "false")
         << ", \"reference_match\": " << (reference_match ? "true" : "false")
         << ", \"quantitative_pass\": " << (quantitative_pass ? "true" : "false") << "\n}\n";
+    write_states.writeToFile(std::max(steps, 1));
+    std::cout << "[" << case_id << "] wrote particle VTP under ./output/ (*_ite_*.vtp)\n";
     return pass_smoke ? 0 : 1;
 }

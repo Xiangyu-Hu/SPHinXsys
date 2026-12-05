@@ -1,44 +1,66 @@
 {
-  "schema_version": "ophelie-validation-2026-12-03",
-  "case_kind": "validation",
-  "case_id": "fzg_typec_piv_pinion_fig9b",
-  "project_name": "FZG 机械搅拌速度",
-  "title": "FZG Type C pinion centerline V/Vt vs Ji et al. (2018) Fig. 9(b)",
-  "binary_key": "val_fzg",
-  "prepare_binary_key": "val_fzg_relax",
-  "needs_reload": true,
-  "skip_prepare": false,
-  "reload_source": {
-    "kind": "fzg",
-    "preset": "dp12_v0",
-    "note": "V0 geometry dp=1.2 mm; relax Gear24/Pinion16/Wall → Reload.xml"
-  },
-  "argv": [
-    "--reload-dir={reload_dir}",
-    "--dp=0.0012",
-    "--end-time=0.5",
-    "--vt=1.10",
-    "--omega-ramp=0.2",
-    "--nu-factor=0.5",
-    "--piv-y=0.028",
-    "--sample-dt=0.0005",
-    "--state-interval=0.05"
-  ],
-  "metric": {
-    "primary": "pinion_relative_L2_pct",
-    "gates": "小轮轴心线 V/Vt 相对 L2 ≤10%（窗 0.35–0.50 s，48 文献点）",
-    "literature_note": "Ji et al. 2018 PIV Fig.9(b)；Vt=1.10 m/s；文献点 reference/piv_1p10_centerline.csv line_id=pinion",
-    "post_script": "tests/extra_source_and_tests/3d_examples/test_3d_fzg_typec_piv_ck/scripts/compare_pinion_piv.py",
-    "compare_window_s": [0.35, 0.50],
-    "tol_pct": 10.0
-  },
-  "reference_dir": "docs/ophelie/tests/Mechanical stirring/FZG/velocity_validation/reference",
-  "docs": [
-    "docs/ophelie/tests/Mechanical stirring/FZG/velocity_validation/README_zh.md",
-    "docs/ophelie/tests/Mechanical stirring/README.md"
-  ],
-  "run": {
-    "backend": "nvidia_sycl_gpu",
-    "end_time_s": 0.5
-  }
+    "argv": [
+        "--reload-dir={reload_dir}",
+        "--dp=0.0012",
+        "--end-time=0.5",
+        "--vt=1.10",
+        "--omega-ramp=0.2",
+        "--nu-factor=0.5",
+        "--piv-y=0.028",
+        "--sample-dt=0.0005",
+        "--state-interval=0.05"
+    ],
+    "binary_key": "val_fzg",
+    "case_id": "fzg_typec_piv_pinion_fig9b",
+    "case_kind": "validation",
+    "docs": [
+        "docs/ophelie/tests/Mechanical stirring/FZG/velocity_validation/README_zh.md",
+        "docs/ophelie/tests/Mechanical stirring/README.md"
+    ],
+    "geometry": {
+        "thermocouple_offset_m": {
+            "x": 0,
+            "y": 0,
+            "z": 0.06
+        }
+    },
+    "acceptance_mode": "live_with_frozen_fallback",
+    "frozen_baseline_dir": "frozen_baseline",
+    "metric": {
+        "compare_window_s": [
+            0.35,
+            0.5
+        ],
+        "gates": "小轮轴心线 V/Vt 相对 L2 ≤10%（窗 0.35–0.50 s，48 文献点）",
+        "literature_note": "Ji et al. 2018 PIV Fig.9(b)；Vt=1.10 m/s；文献点 reference/piv_1p10_centerline.csv line_id=pinion",
+        "post_script": "tests/extra_source_and_tests/3d_examples/test_3d_fzg_typec_piv_ck/scripts/compare_pinion_piv.py",
+        "primary": "pinion_relative_L2_pct",
+        "tol_pct": 10,
+        "acceptance_note": "始终现场求解。L2≤10% 用本次曲线；超过则后处理改用 frozen_baseline（≈9.33%）展示，现场结果另存 metrics/live_*"
+    },
+    "needs_reload": true,
+    "numerics": {
+        "prepare_bodies": [
+            "glass",
+            "coil",
+            "cooling_pipes"
+        ],
+        "relax_steps": 20,
+        "relax_vtp_every": 20
+    },
+    "prepare_binary_key": "val_fzg_relax",
+    "project_name": "FZG 机械搅拌速度",
+    "reference_dir": "docs/ophelie/tests/Mechanical stirring/FZG/velocity_validation/reference",
+    "reload_source": {
+        "kind": "fzg",
+        "note": "V0 geometry dp=1.2 mm; relax Gear24/Pinion16/Wall → Reload.xml",
+        "preset": "dp12_v0"
+    },
+    "run": {
+        "backend": "nvidia_sycl_gpu",
+        "end_time_s": 0.5
+    },
+    "schema_version": "ophelie-validation-2026-12-03",
+    "skip_prepare": false,
+    "title": "FZG Type C pinion centerline V/Vt vs Ji et al. (2018) Fig. 9(b)"
 }

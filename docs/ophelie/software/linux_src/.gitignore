@@ -25,6 +25,9 @@ bin/nc_run_client/
 !bin/*.sh
 !bin/*.txt
 !examples/**/case.json
+!examples/**/README.md
+!examples/validation/fzg_typec_piv/frozen_baseline/
+!examples/validation/fzg_typec_piv/frozen_baseline/**
 !physics_contract/
 !physics_contract/**
 !packaging/**/*.txt

@@ -230,6 +230,8 @@ struct F0Cli
     Real clamp_top_band_m = Real(0.05);
     /** Secondary-dev: neo_hookean | custom → OphelieUserPaddleSolid slot. */
     OpheliePaddleConstitutiveId paddle_constitutive = OpheliePaddleConstitutiveId::NeoHookean;
+    /** ≤0 → stainless 2e11; >0 → ASSUMED soft E (Doc248 C2 multi-s FSI). */
+    Real youngs_modulus_pa = Real(-1);
     Real state_record_interval = Real(0.01);
     int screen_every = 20;
     int csv_every = 20;
@@ -863,6 +865,8 @@ void applyCli(int ac, char *av[], F0Cli &cli, StdVec<char *> &sph_av)
             cli.omega_ramp_s = static_cast<Real>(std::atof(arg + 13));
         else if (std::strncmp(arg, "--clamp-top-band=", 17) == 0)
             cli.clamp_top_band_m = static_cast<Real>(std::atof(arg + 17));
+        else if (std::strncmp(arg, "--youngs-modulus=", 17) == 0)
+            cli.youngs_modulus_pa = static_cast<Real>(std::atof(arg + 17));
         else if (std::strncmp(arg, "--state-record-interval=", 24) == 0)
             cli.state_record_interval = static_cast<Real>(std::atof(arg + 24));
         else if (std::strncmp(arg, "--screen-every=", 15) == 0)
@@ -950,6 +954,7 @@ void applyCli(int ac, char *av[], F0Cli &cli, StdVec<char *> &sph_av)
             std::cout << "Doc242/243/244 F0 isothermal elastic FSI:\n"
                          "  --reload-dir= --rotor-stl= --end-time= --c0= --omega-ramp=\n"
                          "  --paddle-constitutive=neo_hookean|custom\n"
+                         "  --youngs-modulus= (ASSUMED soft E for demo FSI; ≤0 = stainless 2e11)\n"
                          "  --clamp-top-band= --out-dir= --summary-json= --max-wall-hours=\n"
                          "  --dp=  (optional; else inferred from Reload Vol^(1/3))\n"
                          "  --dp-match-tol=0.15  --allow-dp-mismatch\n"
@@ -1074,6 +1079,10 @@ int main(int ac, char *av[])
 
     writeClientStainless304Json(g_case.steel, (fs::path(cli.out_dir) / "stainless_304_dev_preset.json").string());
 
+    const bool soft_E_ASSUMED = cli.youngs_modulus_pa > TinyReal;
+    if (soft_E_ASSUMED)
+        g_case.steel.youngs_modulus_pa = cli.youngs_modulus_pa;
+
     const BoundingBoxd flow_bounds = clientStirringRelaxDomainBounds(g_case);
     SPHSystem sph_system(flow_bounds, dp);
     sph_system.setReloadParticles(true);
@@ -1086,6 +1095,9 @@ int main(int ac, char *av[])
                                                  g_case.steel.poisson);
     std::cout << "[ophelie][constitutive] paddle=" << opheliePaddleConstitutiveName(cli.paddle_constitutive)
               << " material=OphelieUserPaddleSolid (edit electromagnetic_ophelie_user_solid.h for custom)\n";
+    std::cout << "[ophelie][client-f0] E=" << g_case.steel.youngs_modulus_pa
+              << (soft_E_ASSUMED ? " Pa (ASSUMED soft E; not stainless certificate)\n"
+                                 : " Pa (stainless_304_dev preset)\n");
     rotor.generateParticles<BaseParticles, Reload>(rotor.Name());
     // User/NeoHookean solid: structure integration uses "Velocity"; Wall/FSI AverageVelocityVariable
     // registers "AverageVelocity". Both must exist before CK Wall / solid dynamics construct.

@@ -8289,21 +8289,23 @@ int main(int ac, char *av[])
         main_methods.addStateDynamics<UserBuoyancyForceCK>(glass, gravity, beta, t0, kOphelieTemperatureField);
     const OphelieBuoyancyModelId buoyancy_id = local_cli.buoyancy_model;
     auto exec_buoyancy_force = [&]() {
-        if (buoyancy_id == OphelieBuoyancyModelId::Boussinesq)
-            exec_buoyancy_force();
-        else if (buoyancy_id == OphelieBuoyancyModelId::Custom)
+        if (buoyancy_id == OphelieBuoyancyModelId::None)
+            return;
+        if (buoyancy_id == OphelieBuoyancyModelId::Custom)
             user_buoyancy_force.exec();
+        else
+            boussinesq_force.exec();
     };
     auto set_buoyancy_tref = [&](Real t_ref) {
         if (buoyancy_id == OphelieBuoyancyModelId::Custom)
             user_buoyancy_force.setForceReferenceTemperature(t_ref);
         else
-            set_buoyancy_tref(t_ref);
+            boussinesq_force.setForceReferenceTemperature(t_ref);
     };
     auto get_buoyancy_tref = [&]() -> Real {
         if (buoyancy_id == OphelieBuoyancyModelId::Custom)
             return user_buoyancy_force.getForceReferenceTemperature();
-        return get_buoyancy_tref();
+        return boussinesq_force.getForceReferenceTemperature();
     };
     std::cout << "[ophelie][buoyancy] model=" << ophelieBuoyancyModelName(buoyancy_id)
               << " beta=" << beta << " (custom edits: electromagnetic_ophelie_user_buoyancy.h)\n";
@@ -11408,10 +11410,8 @@ int main(int ac, char *av[])
             out << "  \"coupling_update_count\": " << coupling_state.update_count << ",\n";
             out << "  \"coupling_periodic_refresh_count\": " << coupling_state.periodic_refresh_count << ",\n";
             out << "  \"coupling_coil_current\": " << coupling_state.coil_current_per_loop << ",\n";
-            out << "  \"ledger_e_source_J\": " << coupling_state.ledger.e_source << ",\n";
-            out << "  \"ledger_e_boundary_J\": " << coupling_state.ledger.e_boundary << ",\n";
-            out << "  \"ledger_t_thermal_s\": " << coupling_state.ledger.t_thermal << ",\n";
-            out << "  \"ledger_n_steps\": " << coupling_state.ledger.n_steps << "\n";
+            out << "  \"ledger_e_q_applied_J\": " << coupling_state.ledger.e_q_applied << ",\n";
+            out << "  \"ledger_e_boundary_out_J\": " << coupling_state.ledger.e_boundary_out << "\n";
             out << "}\n";
         };
         {
@@ -11466,14 +11466,10 @@ int main(int ac, char *av[])
             coupling_state.periodic_refresh_count = static_cast<size_t>(v + Real(0.5));
         if (find_num("coupling_coil_current", v))
             coupling_state.coil_current_per_loop = v;
-        if (find_num("ledger_e_source_J", v))
-            coupling_state.ledger.e_source = v;
-        if (find_num("ledger_e_boundary_J", v))
-            coupling_state.ledger.e_boundary = v;
-        if (find_num("ledger_t_thermal_s", v))
-            coupling_state.ledger.t_thermal = v;
-        if (find_num("ledger_n_steps", v))
-            coupling_state.ledger.n_steps = static_cast<size_t>(v + Real(0.5));
+        if (find_num("ledger_e_q_applied_J", v) || find_num("ledger_e_source_J", v))
+            coupling_state.ledger.e_q_applied = v;
+        if (find_num("ledger_e_boundary_out_J", v) || find_num("ledger_e_boundary_J", v))
+            coupling_state.ledger.e_boundary_out = v;
         std::cout << "[ophelie][restart] loaded sidecar " << load_path
                   << " next_due=" << coupling_state.next_due_time
                   << " em_updates=" << coupling_state.update_count << "\n";

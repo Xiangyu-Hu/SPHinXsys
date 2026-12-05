@@ -1,54 +1,54 @@
 {
-  "argv": [
-    "--layers",
-    "two",
-    "--mode",
-    "coupled",
-    "--n",
-    "48",
-    "--end-time",
-    "80.1",
-    "--profile-csv",
-    "profiles.csv",
-    "--resolved-config",
-    "resolved_config.json",
-    "--out",
-    "solver_report.json"
-  ],
-  "binary_key": "val_zheng",
-  "case_id": "zheng_fig12_z2_n48",
-  "case_kind": "validation",
-  "docs": [
-    "tests/extra_source_and_tests/2d_examples/test_2d_ophelie_zheng_fig12_cht/README.md",
-    "docs/ophelie/tests/FSI-thermal/README.md"
-  ],
-  "geometry": {
-    "thermocouple_offset_m": {
-      "x": 0,
-      "y": 0,
-      "z": 0.06
-    }
-  },
-  "metric": {
-    "gates": "compare profiles.csv to formal reference/ via compare_profiles.py (no auto exit gate)",
-    "literature_note": "DOI 10.1016/j.ijheatmasstransfer.2014.11.052",
-    "primary": "offline_profile_compare"
-  },
-  "numerics": {
-    "prepare_bodies": [
-      "glass",
-      "coil",
-      "cooling_pipes"
+    "argv": [
+        "--layers",
+        "two",
+        "--mode",
+        "coupled",
+        "--n",
+        "48",
+        "--end-time",
+        "80.1",
+        "--profile-csv",
+        "profiles.csv",
+        "--resolved-config",
+        "resolved_config.json",
+        "--out",
+        "solver_report.json"
     ],
-    "relax_steps": 20,
-    "relax_vtp_every": 20
-  },
-  "project_name": "Zheng 共轭换热",
-  "reference_dir": "tests/extra_source_and_tests/2d_examples/test_2d_ophelie_zheng_fig12_cht/reference",
-  "run": {
-    "backend": "nvidia_sycl_gpu"
-  },
-  "schema_version": "ophelie-validation-2026-12-03",
-  "skip_prepare": true,
-  "title": "Zheng et al. (2015) Fig.12 two-layer conjugate heat transfer"
+    "binary_key": "val_zheng",
+    "case_id": "zheng_fig12_z2_n48",
+    "case_kind": "validation",
+    "docs": [
+        "tests/extra_source_and_tests/2d_examples/test_2d_ophelie_zheng_fig12_cht/README.md",
+        "docs/ophelie/tests/FSI-thermal/README.md"
+    ],
+    "geometry": {
+        "thermocouple_offset_m": {
+            "x": 0,
+            "y": 0,
+            "z": 0.06
+        }
+    },
+    "metric": {
+        "gates": "compare profiles.csv to formal reference/ via compare_profiles.py (no auto exit gate)",
+        "literature_note": "DOI 10.1016/j.ijheatmasstransfer.2014.11.052",
+        "primary": "offline_profile_compare"
+    },
+    "numerics": {
+        "prepare_bodies": [
+            "glass",
+            "coil",
+            "cooling_pipes"
+        ],
+        "relax_steps": 20,
+        "relax_vtp_every": 20
+    },
+    "project_name": "Zheng 共轭换热",
+    "reference_dir": "tests/extra_source_and_tests/2d_examples/test_2d_ophelie_zheng_fig12_cht/reference",
+    "run": {
+        "backend": "nvidia_sycl_gpu"
+    },
+    "schema_version": "ophelie-validation-2026-12-03",
+    "skip_prepare": true,
+    "title": "Zheng et al. (2015) Fig.12 two-layer conjugate heat transfer"
 }

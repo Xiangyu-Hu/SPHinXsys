@@ -49,6 +49,18 @@ if [[ -f /opt/intel/oneapi/setvars.sh && -z "${SETVARS_COMPLETED:-}" ]]; then
   source /opt/intel/oneapi/setvars.sh --force
 fi
 
+# NVIDIA kernel/userspace mismatch breaks GLX (QOpenGLWidget / VTK). Fall back to
+# Mesa software GL so login + main window still open until the machine is rebooted
+# (or the driver is repaired). Override with OPHELIE_FORCE_HW_GL=1 to skip.
+if [[ "${OPHELIE_FORCE_HW_GL:-0}" != "1" ]]; then
+  if ! command -v nvidia-smi >/dev/null 2>&1 || ! nvidia-smi >/dev/null 2>&1; then
+    export LIBGL_ALWAYS_SOFTWARE="${LIBGL_ALWAYS_SOFTWARE:-1}"
+    export __GLX_VENDOR_LIBRARY_NAME="${__GLX_VENDOR_LIBRARY_NAME:-mesa}"
+    export QT_XCB_FORCE_SOFTWARE_OPENGL="${QT_XCB_FORCE_SOFTWARE_OPENGL:-1}"
+    echo "WARN: NVIDIA GL unavailable (driver mismatch?). Using Mesa software OpenGL for desktop."
+  fi
+fi
+
 echo "starting $BIN"
 echo "  OPHELIE_BUILD=$OPHELIE_BUILD"
 echo "  DISPLAY=${DISPLAY:-} WAYLAND=${WAYLAND_DISPLAY:-}"

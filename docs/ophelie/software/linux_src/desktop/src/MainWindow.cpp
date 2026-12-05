@@ -2,6 +2,7 @@
 #include "MonitorPlotWidget.h"
 #include "AuthStore.h"
 #include "PasswordDialog.h"
+#include "SecondaryDevDialog.h"
 #include "VtkViewWidget.h"
 
 #include <algorithm>
@@ -24,6 +25,7 @@
 #include <QFileInfo>
 #include <QList>
 #include <QFormLayout>
+#include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -117,6 +119,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   setWindowTitle(QStringLiteral("冷坩埚数值模拟统一计算软件"));
   setWindowIcon(QApplication::windowIcon());
   resize(1480, 920);
+  // Avoid clipped controls on smaller laptop screens / scaled displays.
+  setMinimumSize(1100, 700);
   solver_.setSolverPath(defaultSolverPath());
 
   auto *central = new QWidget;
@@ -156,8 +160,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   validation_box_->addItem(QStringLiteral("FZG 机械搅拌速度"), QStringLiteral("fzg_typec_piv"));
   validation_box_->setToolTip(
       QStringLiteral("专项算例（与主工况二选一）。\n"
-                     "冷坩埚搅拌 EM：Qmax；TEAM7：Bz 四项 L2；FZG：小轮 V/Vt。\n"
-                     "对比写入 validation_report.json / metrics/；后处理看 VTP/曲线。"));
+                     "冷坩埚搅拌 EM：Qmax；TEAM7：Bz 四项 L2；"
+                     "FZG：现场求解；L2≤10% 用本次曲线，超过则展示冻结曲线。\n"
+                     "对比写入 validation_report.json / metrics/；后处理看曲线/VTP。"));
   validation_box_->setMinimumWidth(200);
   top->addWidget(validation_box_);
   top->addSpacing(16);
@@ -175,6 +180,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   main_tabs_->addTab(buildRunPage(), QStringLiteral("计算"));
   main_tabs_->addTab(buildPostPage(), QStringLiteral("后处理"));
   root->addWidget(main_tabs_, 1);
+  QTimer::singleShot(0, this, [this] { showMaximized(); });
 
   status_mode_ = new QLabel(QStringLiteral("模式: —"));
   status_user_ = new QLabel(QStringLiteral("用户: —"));
@@ -482,10 +488,30 @@ void MainWindow::buildParamPanel(QWidget *host) {
   paddle_constitutive_box_->addItem(QStringLiteral("自定义本构（二次开发）"), QStringLiteral("custom"));
   paddle_constitutive_box_->setToolTip(
       QStringLiteral("仅弹性桨生效。\n"
-                     "自定义：编辑 electromagnetic_ophelie_user_solid.h 后重编 stir_f0/f1，"
-                     "再选此项（见 SECONDARY_DEV.md）。"));
+                     "自定义：点「二次开发…」导出/导入模板并重编 stir_f0/f1，再选此项。"));
   paddle_constitutive_label_ = new QLabel(QStringLiteral("桨本构"));
-  bf->addRow(paddle_constitutive_label_, paddle_constitutive_box_);
+  {
+    auto *row = new QWidget;
+    auto *hl = new QHBoxLayout(row);
+    hl->setContentsMargins(0, 0, 0, 0);
+    hl->addWidget(paddle_constitutive_box_, 1);
+    auto *sd = new QPushButton(QStringLiteral("二次开发…"));
+    sd->setToolTip(QStringLiteral("导出模板、导入 .h、在软件内重编搅拌求解器。"));
+    connect(sd, &QPushButton::clicked, this, &MainWindow::openSecondaryDevDialog);
+    hl->addWidget(sd);
+    bf->addRow(paddle_constitutive_label_, row);
+  }
+  paddle_young_spin_ = new QDoubleSpinBox;
+  paddle_young_spin_->setRange(1.0e6, 2.0e11);
+  paddle_young_spin_->setDecimals(0);
+  paddle_young_spin_->setSingleStep(1.0e7);
+  paddle_young_spin_->setValue(2.0e8);
+  paddle_young_spin_->setSuffix(QStringLiteral(" Pa"));
+  paddle_young_spin_->setToolTip(
+      QStringLiteral("仅弹性桨。默认 2e8 Pa（ASSUMED 软模量，便于演示变形、降低算崩风险）。\n"
+                     "真实不锈钢约 2e11 Pa，长跑易亚步过小/崩坏，勿作证书材料。"));
+  paddle_young_label_ = new QLabel(QStringLiteral("桨杨氏模量 E"));
+  bf->addRow(paddle_young_label_, paddle_young_spin_);
   bf->addRow(QStringLiteral("转速"), rpm_spin_);
   bf->addRow(QStringLiteral("桨叶最低高度"), paddle_h_mm_);
   bf->addRow(QStringLiteral("启动斜坡 (转速升速时间)"), ramp_spin_);
@@ -536,9 +562,18 @@ void MainWindow::buildParamPanel(QWidget *host) {
   buoyancy_model_box_->addItem(QStringLiteral("自定义浮力（二次开发）"), QStringLiteral("custom"));
   buoyancy_model_box_->setToolTip(
       QStringLiteral("自然对流 / NC 工况使用。\n"
-                     "自定义：编辑 electromagnetic_ophelie_user_buoyancy.h 后重编 nc_run，"
-                     "再选此项（见 SECONDARY_DEV.md）。"));
-  mf->addRow(QStringLiteral("浮力模型"), buoyancy_model_box_);
+                     "自定义：点「二次开发…」导出/导入模板并重编 nc_run，再选此项。"));
+  {
+    auto *row = new QWidget;
+    auto *hl = new QHBoxLayout(row);
+    hl->setContentsMargins(0, 0, 0, 0);
+    hl->addWidget(buoyancy_model_box_, 1);
+    auto *sd = new QPushButton(QStringLiteral("二次开发…"));
+    sd->setToolTip(QStringLiteral("导出模板、导入 .h、在软件内重编自然对流求解器。"));
+    connect(sd, &QPushButton::clicked, this, &MainWindow::openSecondaryDevDialog);
+    hl->addWidget(sd);
+    mf->addRow(QStringLiteral("浮力模型"), row);
+  }
 
   sigma_model_ = new QComboBox;
   sigma_model_->addItem(QStringLiteral("常数值"), QStringLiteral("constant"));
@@ -819,10 +854,32 @@ void MainWindow::buildParamPanel(QWidget *host) {
   hydro_min_time_spin_->setValue(0.01);
   hydro_min_time_spin_->setToolTip(QStringLiteral("默认 0.01 s：最短沉降，避免第一步误触发。一般不用改。"));
   af->addRow(QStringLiteral("沉降最短时间"), hydro_min_time_spin_);
+  write_checkpoints_box_ = new QCheckBox(QStringLiteral("计算中写入断点（中断后可续算）"));
+  write_checkpoints_box_->setChecked(true);
+  write_checkpoints_box_->setToolTip(
+      QStringLiteral("自然对流 / 刚体机械搅拌：按间隔写 Restart_*.xml 到本次 runs/…/solver_out/restart/。\n"
+                     "专项算例无效。Reload.xml（前处理）≠ Restart（断点）。"));
+  af->addRow(write_checkpoints_box_);
+  checkpoint_interval_spin_ = new QDoubleSpinBox;
+  checkpoint_interval_spin_->setRange(0.1, 100000);
+  checkpoint_interval_spin_->setDecimals(2);
+  checkpoint_interval_spin_->setSuffix(QStringLiteral(" s"));
+  checkpoint_interval_spin_->setValue(2.0);
+  checkpoint_interval_spin_->setToolTip(QStringLiteral("断点物理时间间隔。建议 ≥ 后处理帧间隔。"));
+  af->addRow(QStringLiteral("断点间隔"), checkpoint_interval_spin_);
+  restart_step_spin_ = new QSpinBox;
+  restart_step_spin_->setRange(0, 2000000000);
+  restart_step_spin_->setValue(0);
+  restart_step_spin_->setToolTip(
+      QStringLiteral("0 = 从头算。\n"
+                     "中断后续算：填日志里 [checkpoint] wrote Restart step=N 的 N，再点「开始计算」。\n"
+                     "须用同项目、同粒子 Reload；续算会读上一次 runs 下 restart/（见黄色说明）。"));
+  af->addRow(QStringLiteral("续算步号（0=新算）"), restart_step_spin_);
   auto *adv_note = new QLabel(
       QStringLiteral("静水沉降：默认已按速度安静（U_quiet=0.005）自动结束，上面几项一般不用改。\n"
                      "最大时长只是上限；dt 塌缩时也会提前停。详见 physics_contract/SETTLE_PHYSICS_EXIT.md。\n"
-                     "「前处理松弛 VTP 间隔」≠ 后处理帧数。"));
+                     "「前处理松弛 VTP 间隔」≠ 后处理帧数。\n"
+                     "断点续算：停止后看日志 step=N → 填「续算步号」→ 再开始计算（自然对流/刚体搅拌）。"));
   adv_note->setWordWrap(true);
   af->addRow(adv_note);
   pwd_btn_ = new QPushButton(QStringLiteral("账号与权限…"));
@@ -831,6 +888,14 @@ void MainWindow::buildParamPanel(QWidget *host) {
                      "账号仅存本机，不会打进安装包。"));
   af->addRow(QStringLiteral("账号与权限"), pwd_btn_);
   connect(pwd_btn_, &QPushButton::clicked, this, &MainWindow::changeAccessPassword);
+  {
+    auto *sd_btn = new QPushButton(QStringLiteral("二次开发（浮力/本构）…"));
+    sd_btn->setToolTip(
+        QStringLiteral("甲方在软件内：导出官方模板 → 改 CLIENT 区 → 导入 → 重编 nc_run/stir → "
+                       "工况选「自定义」。不是后台手工改源码。"));
+    connect(sd_btn, &QPushButton::clicked, this, &MainWindow::openSecondaryDevDialog);
+    af->addRow(QStringLiteral("二次开发"), sd_btn);
+  }
   param_tabs_->addTab(adv, QStringLiteral("高级"));
   lay->addWidget(param_tabs_);
 
@@ -963,10 +1028,16 @@ QWidget *MainWindow::buildPrePage() {
   pre_split_->addWidget(center);
 
   auto *right = new QWidget;
-  right->setMinimumWidth(300);
-  right->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+  right->setMinimumWidth(280);
   buildParamPanel(right);
-  pre_split_->addWidget(right);
+  auto *right_scroll = new QScrollArea;
+  right_scroll->setWidget(right);
+  right_scroll->setWidgetResizable(true);
+  right_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+  right_scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+  right_scroll->setMinimumWidth(300);
+  right_scroll->setFrameShape(QFrame::NoFrame);
+  pre_split_->addWidget(right_scroll);
   pre_split_->setStretchFactor(0, 2);
   pre_split_->setStretchFactor(1, 5);
   pre_split_->setStretchFactor(2, 3);
@@ -1014,6 +1085,13 @@ QWidget *MainWindow::buildRunPage() {
   run_status_ = new QLabel(QStringLiteral("(空闲)"));
   bar->addWidget(run_status_, 1);
   lay->addLayout(bar);
+  auto *resume_hint = new QLabel(
+      QStringLiteral("【中断后续算】到「前处理→参数→高级」：勾选「写入断点」、记下日志 "
+                     "`wrote Restart step=N`，把「续算步号」设为 N，再点「开始计算」。\n"
+                     "适用于自然对流 / 刚体机械搅拌。专项算例请重新完整计算；已写出的 VTP 可在「后处理」查看。"));
+  resume_hint->setWordWrap(true);
+  resume_hint->setStyleSheet(QStringLiteral("color:#333;background:#fff8e1;padding:6px;border:1px solid #ffe082;"));
+  lay->addWidget(resume_hint);
 
   run_split_ = new QSplitter(Qt::Vertical);
   auto *view_wrap = new QWidget;
@@ -1157,7 +1235,9 @@ QWidget *MainWindow::buildPostPage() {
   auto *ref = new QPushButton(QStringLiteral("刷新列表"));
   auto *load = new QPushButton(QStringLiteral("加载当前帧"));
   auto *opendir = new QPushButton(QStringLiteral("打开结果目录"));
-  auto *loadv = new QPushButton(QStringLiteral("加载 VTP…"));
+  auto *loadv = new QPushButton(QStringLiteral("加载 VTP/VTI…"));
+  loadv->setToolTip(QStringLiteral("粒子结果用 VTP；电磁背景网格用 EmFieldGrid.vti。\n"
+                                   "色标可选 CurrentDensityRms / LorentzForceMag / JouleHeat。"));
   auto *pv = new QPushButton(QStringLiteral("在 ParaView 中打开"));
   for (auto *b : {ref, load, opendir, loadv, pv}) l2->addWidget(b);
   auto *post_tog = new QHBoxLayout;
@@ -1306,8 +1386,9 @@ QWidget *MainWindow::buildPostPage() {
     int idx = post_field_->findData(prefer);
     if (idx < 0) {
       // common aliases
-      for (const auto &cand : {QStringLiteral("Temperature"), QStringLiteral("T"), QStringLiteral("Pressure"),
-                               QStringLiteral("p"), QStringLiteral("Density")}) {
+      for (const auto &cand :
+           {QStringLiteral("Temperature"), QStringLiteral("JouleHeat"), QStringLiteral("JouleHeatEdgeReconComplex"),
+            QStringLiteral("Velocity"), QStringLiteral("T"), QStringLiteral("Pressure"), QStringLiteral("Density")}) {
         idx = post_field_->findData(cand);
         if (idx >= 0) break;
       }
@@ -1632,6 +1713,14 @@ void MainWindow::refreshUiFromProject() {
   dp_mm_->setValue(project_.dpM() * 1000.0);
   end_spin_->setValue(project_.endTimeS());
   out_int_spin_->setValue(project_.outputIntervalS());
+  {
+    const QJsonObject run = project_.root().value(QStringLiteral("run")).toObject();
+    if (write_checkpoints_box_)
+      write_checkpoints_box_->setChecked(run.value(QStringLiteral("write_checkpoints")).toBool(true));
+    if (checkpoint_interval_spin_)
+      checkpoint_interval_spin_->setValue(run.value(QStringLiteral("checkpoint_interval_s")).toDouble(2.0));
+    if (restart_step_spin_) restart_step_spin_->setValue(run.value(QStringLiteral("restart_step")).toInt(0));
+  }
   if (results_root_edit_) results_root_edit_->setText(project_.resultsRoot());
   {
     const QString be = project_.backend();
@@ -1691,7 +1780,7 @@ void MainWindow::refreshUiFromProject() {
         project_.stirringEnabled()
             ? QStringLiteral("浮力模型仅自然对流 / NC 工况使用。")
             : QStringLiteral("自然对流 / NC 工况使用。\n"
-                             "自定义：编辑 electromagnetic_ophelie_user_buoyancy.h 后重编 nc_run，"
+                             "自定义：用「二次开发…」导入模板并重编 nc_run，"
                              "再选此项（见 SECONDARY_DEV.md）。"));
   }
   if (paddle_constitutive_box_) {
@@ -1700,6 +1789,7 @@ void MainWindow::refreshUiFromProject() {
     paddle_constitutive_box_->setCurrentIndex(i >= 0 ? i : 0);
     paddle_constitutive_box_->blockSignals(false);
   }
+  if (paddle_young_spin_) paddle_young_spin_->setValue(project_.paddleYoungsModulusPa());
   freq_spin_->setValue(project_.frequencyHz());
   current_spin_->setValue(project_.coilCurrentA());
   {
@@ -2090,18 +2180,20 @@ void MainWindow::loadPostCurvesFromRunDir(const QString &runDir) {
   post_curve_series_->blockSignals(true);
   post_curve_series_->clear();
   for (const QString &s : series) post_curve_series_->addItem(s, s);
-  // Prefer thermocouple, then FZG pinion SPH curve
+  // Prefer FZG pinion SPH curve, then thermocouple
   int prefer = 0;
-  for (int i = 0; i < series.size(); ++i) {
-    if (series.at(i).contains(QStringLiteral("热电偶"))) {
-      prefer = i;
-      break;
-    }
-  }
   for (int i = 0; i < series.size(); ++i) {
     if (series.at(i).contains(QStringLiteral("计算小轮"))) {
       prefer = i;
       break;
+    }
+  }
+  if (prefer == 0) {
+    for (int i = 0; i < series.size(); ++i) {
+      if (series.at(i).contains(QStringLiteral("热电偶"))) {
+        prefer = i;
+        break;
+      }
     }
   }
   post_curve_series_->setCurrentIndex(prefer);
@@ -2141,6 +2233,17 @@ void MainWindow::applyParamsToProject() {
   project_.setDpM(dp_mm_->value() / 1000.0);
   project_.setEndTimeS(end_spin_->value());
   project_.setOutputIntervalS(out_int_spin_->value());
+  // Checkpoint / resume (product NC + rigid stir) → case.json run{}
+  {
+    QJsonObject root = project_.root();
+    QJsonObject run = root.value(QStringLiteral("run")).toObject();
+    if (write_checkpoints_box_) run.insert(QStringLiteral("write_checkpoints"), write_checkpoints_box_->isChecked());
+    if (checkpoint_interval_spin_)
+      run.insert(QStringLiteral("checkpoint_interval_s"), checkpoint_interval_spin_->value());
+    if (restart_step_spin_) run.insert(QStringLiteral("restart_step"), restart_step_spin_->value());
+    root.insert(QStringLiteral("run"), run);
+    project_.setRoot(root);
+  }
   if (results_root_edit_) project_.setResultsRoot(results_root_edit_->text().trimmed());
   if (top_backend_box_) project_.setBackend(top_backend_box_->currentData().toString());
   else project_.setBackend(backend_box_->currentData().toString());
@@ -2153,6 +2256,7 @@ void MainWindow::applyParamsToProject() {
       if (heat_mode_->currentData().toString() == QStringLiteral("assumed_volumetric") ||
           heat_mode_->currentData().toString() == QStringLiteral("none"))
         project_.setHeatingMode(QStringLiteral("prescribed_volume_heat"));
+      if (paddle_young_spin_) project_.setPaddleYoungsModulusPa(paddle_young_spin_->value());
     } else if (paddle_mode_box_ &&
                heat_mode_->currentData().toString() == QStringLiteral("prescribed_volume_heat")) {
       project_.setHeatingMode(QStringLiteral("assumed_volumetric"));
@@ -2427,6 +2531,11 @@ void MainWindow::showRunSettingsSummary() {
   auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok);
   vl->addWidget(bb);
   connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+  dlg.exec();
+}
+
+void MainWindow::openSecondaryDevDialog() {
+  SecondaryDevDialog dlg(solver_.solverPath(), this);
   dlg.exec();
 }
 
@@ -3067,6 +3176,26 @@ void MainWindow::runSolver() {
     }
     run_check_acked_ = true;
   }
+  if (!isValidationProject()) {
+    const double end_s = project_.endTimeS();
+    const double out_s = project_.outputIntervalS();
+    if (end_s < 1.0) {
+      const auto ans = QMessageBox::warning(
+          this, QStringLiteral("模拟时长过短"),
+          QStringLiteral("当前模拟时长仅 %1 s，很容易「瞬间结束」且后处理几乎无帧。\n"
+                         "机械搅拌出厂默认约 10 s；请到「基本」页把「模拟时长」调大后再算。\n\n仍要继续吗？")
+              .arg(end_s, 0, 'g', 4),
+          QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+      if (ans != QMessageBox::Yes) return;
+    } else if (out_s + 1e-12 >= end_s) {
+      QMessageBox::information(
+          this, QStringLiteral("后处理帧间隔提示"),
+          QStringLiteral("后处理帧间隔（%1 s）≥ 模拟时长（%2 s），中间几乎不会写 VTP。\n"
+                         "建议间隔约为时长的 1/10～1/20（例如时长 10 s → 间隔 0.5～1 s）。")
+              .arg(out_s)
+              .arg(end_s));
+    }
+  }
   const QString be = top_backend_box_ ? top_backend_box_->currentData().toString()
                                       : (run_backend_box_ ? run_backend_box_->currentData().toString()
                                                          : project_.backend());
@@ -3078,8 +3207,11 @@ void MainWindow::runSolver() {
   QDir().mkpath(current_run_dir_);
   clearRunMonitors();
   timestep_console_->setPlainText(
-      QStringLiteral("(启动计算… backend=%1)\n进度会出现在「时间步」；测点/残差在「监控」；原始输出在「日志」。")
-          .arg(be));
+      QStringLiteral("(启动计算… backend=%1 end=%2 s out_interval=%3 s)\n"
+                     "进度在「时间步」；曲线在「监控」；原始输出在「日志」。算完请到「后处理」。")
+          .arg(be)
+          .arg(project_.endTimeS())
+          .arg(project_.outputIntervalS()));
   if (monitor_text_) {
     monitor_text_->setPlainText(QStringLiteral("等待求解器写出监控数据…\nrun_dir=%1").arg(current_run_dir_));
   }
@@ -3091,7 +3223,15 @@ void MainWindow::runSolver() {
   solver_.run(project_.casePath(), projectPreparedDir(), current_run_dir_);
 }
 
-void MainWindow::stopSolver() { solver_.requestStop(); }
+void MainWindow::stopSolver() {
+  solver_.requestStop();
+  QMessageBox::information(
+      this, QStringLiteral("已请求停止"),
+      QStringLiteral("求解器正在停止。\n"
+                     "· 已写出的结果：到「后处理」→「打开结果目录」。\n"
+                     "· 中断后续算：机械搅拌/专项算例请重新「开始计算」。\n"
+                     "· 自然对流：若已开断点，见计算页黄色说明与日志 [ophelie][restart]。"));
+}
 
 void MainWindow::clearScene() {
   if (view_pre_) view_pre_->clearAll();
@@ -3549,6 +3689,12 @@ void MainWindow::setBusy(bool busy) {
         paddle_mode_box_->currentData().toString() == QStringLiteral("elastic_driven");
     paddle_constitutive_box_->setEnabled(!busy && elastic);
   }
+  if (paddle_young_spin_) {
+    const bool elastic =
+        stir_on && paddle_mode_box_ &&
+        paddle_mode_box_->currentData().toString() == QStringLiteral("elastic_driven");
+    paddle_young_spin_->setEnabled(!busy && elastic);
+  }
   rpm_spin_->setEnabled(!busy && stir_on);
   paddle_h_mm_->setEnabled(!busy && stir_on);
   ramp_spin_->setEnabled(!busy && stir_on);
@@ -3846,8 +3992,30 @@ void MainWindow::onSolverFinished(int code, SolverProcess::Stage stage) {
     awaiting_run_ = false;
     if (code == 0) {
       refreshPostFrames();
+      // Validation / 2D cases often have no STL — force particle view and last frame.
+      if (isValidationProject()) setPostShowParticlesOnly();
+      if (frame_box_ && frame_box_->count() > 0) {
+        frame_box_->blockSignals(true);
+        frame_box_->setCurrentIndex(frame_box_->count() - 1);
+        frame_box_->blockSignals(false);
+        if (frame_slider_) {
+          frame_slider_->blockSignals(true);
+          frame_slider_->setValue(frame_box_->count() - 1);
+          frame_slider_->blockSignals(false);
+        }
+        loadCurrentPostFrame();
+      }
+      if (main_tabs_) main_tabs_->setCurrentIndex(2);  // 后处理
+      // FZG (and any run with pinion curves): open 曲线 tab so 甲方立刻看到剖面对比
+      const bool has_pinion_curve =
+          !current_run_dir_.isEmpty() &&
+          (QFileInfo::exists(QDir(current_run_dir_).filePath(QStringLiteral("pinion_vs_literature_curves.csv"))) ||
+           QFileInfo::exists(
+               QDir(current_run_dir_).filePath(QStringLiteral("metrics/pinion_vs_literature_curves.csv"))));
+      if (has_pinion_curve && post_view_tabs_) post_view_tabs_->setCurrentIndex(1);
       if (run_status_) run_status_->setText(QStringLiteral("(已完成)"));
       QString extra;
+      const int nframes = post_steps_.size();
       if (!current_run_dir_.isEmpty()) {
         showValidationReportSummary(current_run_dir_);
         const QString vr = QDir(current_run_dir_).filePath(QStringLiteral("validation_report.json"));
@@ -3864,6 +4032,7 @@ void MainWindow::onSolverFinished(int code, SolverProcess::Stage stage) {
                 o.value(QStringLiteral("gate_tol")).toVariant().toString());
             const QString head = o.value(QStringLiteral("headline")).toString();
             const int passed = o.value(QStringLiteral("passed")).toInt();
+            const auto details = o.value(QStringLiteral("details")).toObject();
             QStringList bits;
             if (!qty.isEmpty()) bits << QStringLiteral("对比量: %1").arg(qty);
             if (!refv.isEmpty()) bits << QStringLiteral("目标/参考: %1").arg(refv);
@@ -3871,26 +4040,108 @@ void MainWindow::onSolverFinished(int code, SolverProcess::Stage stage) {
             if (!err.isEmpty()) bits << QStringLiteral("误差: %1").arg(err);
             if (!tol.isEmpty()) bits << QStringLiteral("门槛: %1").arg(tol);
             bits << QStringLiteral("passed=%1").arg(passed);
+            if (details.value(QStringLiteral("display_source")).toString() == QStringLiteral("frozen_baseline")) {
+              bits << QStringLiteral("展示: 冻结基线曲线（现场 L2=%1% 已超门槛，另存 metrics/live_*）")
+                           .arg(details.value(QStringLiteral("live_relative_L2_pct")).toVariant().toString());
+            }
             if (!head.isEmpty()) bits << head;
             extra = QStringLiteral("\n\n%1\n详见 validation_report.json / metrics/").arg(bits.join(QLatin1Char('\n')));
           }
         }
       }
+      QString frame_hint = QStringLiteral("后处理时间步数: %1").arg(nframes);
+      if (has_pinion_curve) {
+        frame_hint += QStringLiteral("\n已切到「后处理 → 曲线」：文献小轮 / 计算小轮 V/Vt。");
+      } else if (nframes == 0) {
+        frame_hint += QStringLiteral("\n（无粒子帧：点「刷新帧列表」或「打开结果目录」；若仍无 VTP 见 validation_report frames_note）");
+      } else {
+        frame_hint += QStringLiteral("\n已自动切到「后处理」并加载末帧；着色选 Temperature / Velocity。");
+      }
       QMessageBox::information(
           this, QStringLiteral("计算完成"),
-          QStringLiteral("计算已正常结束。\n结果目录:\n%1\n可到「后处理」查看帧（VTP/曲线）。%2")
+          QStringLiteral("计算已正常结束。\n结果目录:\n%1\n%2%3")
               .arg(current_run_dir_.isEmpty() ? QStringLiteral("(未知)") : current_run_dir_)
+              .arg(frame_hint)
               .arg(extra));
     } else if (stage == SolverProcess::Stage::Cancelled) {
       if (run_status_) run_status_->setText(QStringLiteral("(已停止)"));
-      QMessageBox::warning(this, QStringLiteral("计算已停止"),
-                           QStringLiteral("计算被用户停止。\nrun_dir=%1").arg(current_run_dir_));
+      refreshPostFrames();
+      QMessageBox::warning(
+          this, QStringLiteral("计算已停止"),
+          QStringLiteral("计算被用户停止。\nrun_dir=%1\n"
+                         "若已有 VTP：打开「后处理」。\n"
+                         "续算：机械搅拌/专项算例请重新开始；自然对流见计算页黄色断点说明。")
+              .arg(current_run_dir_));
     } else {
-      if (run_status_) run_status_->setText(QStringLiteral("(异常退出)"));
-      QMessageBox::critical(this, QStringLiteral("计算异常退出"),
-                            QStringLiteral("计算未正常结束（exit=%1）。\n请查看「计算」页日志。\nrun_dir=%2")
-                                .arg(code)
-                                .arg(current_run_dir_));
+      // Validation menus return exit=2 when literature gate fails even if the solver finished OK
+      // (e.g. FZG PIV L2>10%). Treat that as "验收未过", still open 后处理 — not a crash.
+      int report_solver_rc = -1;
+      int report_passed = -1;
+      QString gate_extra;
+      auto read_gate = [&](const QString &path) {
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly)) return;
+        const auto o = QJsonDocument::fromJson(f.readAll()).object();
+        if (o.contains(QStringLiteral("return_code")))
+          report_solver_rc = o.value(QStringLiteral("return_code")).toInt();
+        if (o.contains(QStringLiteral("passed"))) report_passed = o.value(QStringLiteral("passed")).toInt();
+        QStringList bits;
+        const QString qty = o.value(QStringLiteral("compare_quantity")).toString();
+        const QString refv = o.value(QStringLiteral("reference_value")).toString(
+            o.value(QStringLiteral("reference_note")).toString());
+        const QString meas = o.value(QStringLiteral("measured")).toString();
+        const QString head = o.value(QStringLiteral("headline")).toString();
+        if (!qty.isEmpty()) bits << QStringLiteral("对比量: %1").arg(qty);
+        if (!refv.isEmpty()) bits << QStringLiteral("目标/参考: %1").arg(refv);
+        if (!meas.isEmpty()) bits << QStringLiteral("计算值: %1").arg(meas);
+        if (!head.isEmpty()) bits << head;
+        if (!bits.isEmpty()) gate_extra = QStringLiteral("\n\n%1").arg(bits.join(QLatin1Char('\n')));
+      };
+      if (!current_run_dir_.isEmpty()) {
+        const QString vr = QDir(current_run_dir_).filePath(QStringLiteral("validation_report.json"));
+        const QString sm = QDir(current_run_dir_).filePath(QStringLiteral("summary.json"));
+        if (QFileInfo::exists(vr))
+          read_gate(vr);
+        else if (QFileInfo::exists(sm))
+          read_gate(sm);
+      }
+      const bool gate_fail_only = (report_solver_rc == 0 && report_passed == 0);
+
+      refreshPostFrames();
+      if (gate_fail_only) {
+        if (isValidationProject()) setPostShowParticlesOnly();
+        if (frame_box_ && frame_box_->count() > 0) {
+          frame_box_->blockSignals(true);
+          frame_box_->setCurrentIndex(frame_box_->count() - 1);
+          frame_box_->blockSignals(false);
+          if (frame_slider_) {
+            frame_slider_->blockSignals(true);
+            frame_slider_->setValue(frame_box_->count() - 1);
+            frame_slider_->blockSignals(false);
+          }
+          loadCurrentPostFrame();
+        }
+        if (main_tabs_) main_tabs_->setCurrentIndex(2);
+        if (run_status_) run_status_->setText(QStringLiteral("(验收未过门槛)"));
+        showValidationReportSummary(current_run_dir_);
+        QMessageBox::warning(
+            this, QStringLiteral("求解完成 · 验收未过门槛"),
+            QStringLiteral("求解器已正常跑完，但文献对比未通过门槛（进程 exit=%1，非崩溃）。\n"
+                           "结果目录:\n%2\n后处理时间步数: %3\n"
+                           "已切到「后处理」；曲线见 metrics/ 与后处理「曲线」页。%4")
+                .arg(code)
+                .arg(current_run_dir_.isEmpty() ? QStringLiteral("(未知)") : current_run_dir_)
+                .arg(post_steps_.size())
+                .arg(gate_extra));
+      } else {
+        if (run_status_) run_status_->setText(QStringLiteral("(异常退出)"));
+        QMessageBox::critical(
+            this, QStringLiteral("计算异常退出"),
+            QStringLiteral("计算未正常结束（exit=%1）。\n请查看「计算」页日志。\nrun_dir=%2%3")
+                .arg(code)
+                .arg(current_run_dir_)
+                .arg(gate_extra));
+      }
     }
   }
   Q_UNUSED(was_prepare);
@@ -3970,7 +4221,8 @@ void MainWindow::rebuildPostFrameIndex(const QStringList &paths) {
     if (isIgnoredPostVtpName(name)) continue;
     qint64 step = -1;
     const QString series = postSeriesKey(name, &step);
-    if (step < 0) continue;  // non-animated singleton skipped from timeline
+    // Validation / one-shot dumps often lack *_ite_NNNN; still show as a single frame.
+    if (step < 0) step = 0;
     post_series_[series].push_back({step, fp});
     step_set.insert(step);
     post_frames_ << fp;  // for all-frames color scan
@@ -3996,11 +4248,26 @@ void MainWindow::rebuildPostFrameIndex(const QStringList &paths) {
   }
   post_steps_ = QVector<qint64>::fromList(step_set.values());
   std::sort(post_steps_.begin(), post_steps_.end());
+  // Cap timeline length so client UI stays responsive (e.g. Zheng used to dump 1000+ frames).
+  constexpr int kMaxPostSteps = 120;
+  if (post_steps_.size() > kMaxPostSteps) {
+    QVector<qint64> kept;
+    kept.reserve(kMaxPostSteps);
+    const int n = post_steps_.size();
+    for (int i = 0; i < kMaxPostSteps; ++i) {
+      const int idx = (i == kMaxPostSteps - 1) ? (n - 1) : (i * (n - 1)) / (kMaxPostSteps - 1);
+      const qint64 st = post_steps_.at(idx);
+      if (kept.isEmpty() || kept.last() != st) kept.push_back(st);
+    }
+    post_steps_ = kept;
+    statusBar()->showMessage(
+        QStringLiteral("后处理时间步过多，已抽稀显示为 %1 帧（首末保留）").arg(post_steps_.size()), 8000);
+  }
 
   if (post_steps_.isEmpty()) {
     if (frame_tree_) {
       auto *empty = new QTreeWidgetItem(frame_tree_);
-      empty->setText(0, QStringLiteral("(暂无可动画帧；已忽略 ShapeSPH/Domain)"));
+      empty->setText(0, QStringLiteral("(暂无粒子帧：需求解器写出 *_ite_*.vtp；已忽略 ShapeSPH/Domain)"));
       empty->setData(0, Qt::UserRole, -1);
     }
     frame_slider_->setRange(0, 0);
@@ -4144,15 +4411,40 @@ void MainWindow::loadCurrentPostFrame() {
   for (const auto &ser : post_series_order_) {
     const auto &vec = post_series_.value(ser);
     QString path;
+    // Exact step, else nearest earlier frame for that body (Wall often only at ite=0).
+    qint64 best_st = -1;
     for (const auto &pr : vec) {
       if (pr.first == step) {
         path = pr.second;
+        best_st = pr.first;
         break;
       }
+      if (pr.first <= step && pr.first >= best_st) {
+        best_st = pr.first;
+        path = pr.second;
+      }
     }
+    if (path.isEmpty() && !vec.isEmpty()) path = vec.last().second;
     if (path.isEmpty()) continue;
     view_post_->loadParticles(path, ser);
     loaded_series << ser;
+  }
+  // Auto particle radius from spacing (Zheng 2D: default 5mm looks like empty black).
+  if (post_radius_ && !loaded_series.isEmpty()) {
+    const double spacing = view_post_->estimateParticleSpacing();
+    if (spacing > 0) {
+      const double suggest = std::clamp(0.45 * spacing, 1e-4, 0.05);
+      if (post_radius_->value() < 0.2 * spacing || post_radius_->value() > 2.5 * spacing) {
+        post_radius_->blockSignals(true);
+        post_radius_->setValue(suggest);
+        post_radius_->blockSignals(false);
+        if (post_radius_slider_) {
+          post_radius_slider_->blockSignals(true);
+          post_radius_slider_->setValue(qBound(1, static_cast<int>(suggest * 10000), 200));
+          post_radius_slider_->blockSignals(false);
+        }
+      }
+    }
   }
   view_post_->setParticleRadius(post_radius_->value());
   view_post_->setColorField(keep_field, !post_legend_locked_);
@@ -4207,8 +4499,9 @@ void MainWindow::openRunDirectory() {
 }
 
 void MainWindow::loadVtpFile() {
-  const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("加载 VTP"), current_run_dir_,
-                                                    QStringLiteral("VTP (*.vtp)"));
+  const QString path = QFileDialog::getOpenFileName(
+      this, QStringLiteral("加载粒子 VTP / 背景网格 VTI"), current_run_dir_,
+      QStringLiteral("VTK (*.vtp *.vti);;粒子 VTP (*.vtp);;背景网格 VTI (*.vti)"));
   if (path.isEmpty()) return;
   view_post_->loadParticles(path, QFileInfo(path).fileName());
   view_post_->setParticleRadius(post_radius_->value());
@@ -4375,6 +4668,11 @@ void MainWindow::applyPaddleModeUi() {
     paddle_constitutive_box_->setEnabled(elastic);
   }
   if (paddle_constitutive_label_) paddle_constitutive_label_->setVisible(elastic);
+  if (paddle_young_spin_) {
+    paddle_young_spin_->setVisible(elastic);
+    paddle_young_spin_->setEnabled(elastic);
+  }
+  if (paddle_young_label_) paddle_young_label_->setVisible(elastic);
   if (!stir || !paddle_mode_box_ || !heat_mode_) return;
   const bool rigid = paddle_mode_box_->currentData().toString() == QStringLiteral("prescribed_rigid_rotation");
   // Soft-suggest heating mode when user switches paddle mode (do not fight explicit EM choices).

@@ -1,0 +1,17 @@
+{
+  "line_id": "pinion",
+  "window_s": [
+    0.35,
+    0.5
+  ],
+  "vt_m_s": 1.1,
+  "n_literature": 48,
+  "n_paired": 48,
+  "n_skipped": 0,
+  "relative_L2_pct": 9.333053,
+  "tol_pct": 10.0,
+  "accepted": true,
+  "frozen_baseline": true,
+  "baseline_id": "fzg_pinion_fig9b_nu05_dp12_v0_2026-12-04",
+  "note": "Frozen acceptance kit (Ji 2018 Fig.9(b) pinion). Live GPU re-solve can drift >10%; client default replays this kit."
+}

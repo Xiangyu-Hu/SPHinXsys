@@ -226,7 +226,8 @@ void ProjectModel::setDpM(double v) {
 }
 
 double ProjectModel::endTimeS() const {
-  return ensureObject(QStringLiteral("run")).value(QStringLiteral("end_time_s")).toDouble(0.05);
+  // Product defaults: 10 s (not 0.05). Tiny defaults caused “瞬间算完、无输出” when case lacked end_time_s.
+  return ensureObject(QStringLiteral("run")).value(QStringLiteral("end_time_s")).toDouble(10.0);
 }
 void ProjectModel::setEndTimeS(double v) {
   auto r = ensureObject(QStringLiteral("run"));
@@ -235,7 +236,7 @@ void ProjectModel::setEndTimeS(double v) {
 }
 
 double ProjectModel::outputIntervalS() const {
-  return ensureObject(QStringLiteral("run")).value(QStringLiteral("output_interval_s")).toDouble(0.02);
+  return ensureObject(QStringLiteral("run")).value(QStringLiteral("output_interval_s")).toDouble(1.0);
 }
 void ProjectModel::setOutputIntervalS(double v) {
   auto r = ensureObject(QStringLiteral("run"));
@@ -392,6 +393,22 @@ void ProjectModel::setPaddleConstitutive(const QString &m) {
   auto s = ensureObject(QStringLiteral("stirring"));
   s.insert(QStringLiteral("paddle_constitutive"), m);
   putObject(QStringLiteral("stirring"), s);
+}
+
+double ProjectModel::paddleYoungsModulusPa() const {
+  const auto mat = ensureObject(QStringLiteral("material"));
+  if (mat.contains(QStringLiteral("paddle_youngs_modulus_Pa")))
+    return mat.value(QStringLiteral("paddle_youngs_modulus_Pa")).toDouble(2.0e8);
+  if (mat.contains(QStringLiteral("paddle_youngs_modulus_pa")))
+    return mat.value(QStringLiteral("paddle_youngs_modulus_pa")).toDouble(2.0e8);
+  return 2.0e8;  // Doc248 ASSUMED soft E default for elastic demo
+}
+void ProjectModel::setPaddleYoungsModulusPa(double v) {
+  auto mat = ensureObject(QStringLiteral("material"));
+  mat.insert(QStringLiteral("paddle_youngs_modulus_Pa"), v);
+  mat.insert(QStringLiteral("paddle_youngs_modulus_status"),
+             QStringLiteral("ASSUMED_soft_E_NOT_stainless_certificate"));
+  putObject(QStringLiteral("material"), mat);
 }
 
 double ProjectModel::frequencyHz() const {

@@ -110,8 +110,9 @@ Phase A 约需 3 分钟（EM self-induction Picard + 坩埚壁 level set）。Ph
 | `--c0=` | 8 | 人工声速，超过 9 会发散 |
 | `--acoustic-cfl=` | 0.55 | 声学步 CFL；**5 rpm** 启动建议 **0.35**（挡 t≈0.02 瞬爆） |
 | `--advection-cfl=` | 0.25 | 平流 CFL；平流步已改为 **粘性限制**（`AdvectionViscousTimeStepCK`），低转速不再只用过小的 `U_ref~ωR` |
+| `--init-T-rz-csv=` | — | 轴对称 T(r,z) 初温；**第一次 EM 前**采样并映射 σ（Doc250） |
 | `--init-Q-rz-csv=` | — | Fig.10（或 PLACEHOLDER）Q 形状种子；配合 `--fig10-q-correct` |
-| `--fig10-q-correct` | 关 | EM→Q 后按种子 blend 并 rescale 到 `target_absorbed_power`（ASSUMED） |
+| `--fig10-q-correct` | 关 | EM→Q 后按种子 blend 并 rescale 到 `target_absorbed_power`（ASSUMED；Doc250 S0 保持关） |
 | `--fig10-q-correct-blend=` | 0.8 | 形状权重 ∈[0,1] |
 | `--fig10-q-correct-every=` | 1 | 每 N 次 EM 更新校正一次 |
 | `--balance-heat-loss` | 关 | 缩放边界系数使 T₀ 热平衡 |

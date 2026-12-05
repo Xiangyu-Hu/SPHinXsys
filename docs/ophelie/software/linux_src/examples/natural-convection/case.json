@@ -1,77 +1,121 @@
 {
-  "schema_version": "ophelie-case-2026-11-21",
-  "case_id": "doc248_C0_client_nc",
-  "project_name": "自然对流",
-  "purpose": "Doc248 C0 client NC: GPT T IC + periodic EM + 18 kW target absorbed (ASSUMED, not literature PASS)",
-  "stirring": {
-    "enabled": false
-  },
-  "assembly": {
-    "stl_unit": "mm",
-    "roles": {
-      "coil": "assets/coil_NC.STL",
-      "cooling_pipes": "assets/cooling-pipes_NC.STL",
-      "crucible": "assets/glass_NC.STL",
-      "thermocouple": "assets/thermal-couple_NC.STL"
+    "acceptance_scope": {
+        "claims_forbidden": [
+            "Do not label as literature PASS",
+            "Do not claim stainless elastic paddle as default",
+            "30 kW is generator input only; 18 kW is ASSUMED absorbed target"
+        ]
+    },
+    "assembly": {
+        "roles": {
+            "coil": "assets/coil_NC.STL",
+            "cooling_pipes": "assets/cooling-pipes_NC.STL",
+            "crucible": "assets/glass_NC.STL",
+            "thermocouple": "assets/thermal-couple_NC.STL"
+        },
+        "stl_unit": "mm"
+    },
+    "case_id": "doc248_C0_client_nc",
+    "doc248_profile": "C0",
+    "geometry": {
+        "auto_place_thermocouple": true,
+        "client_nc_geometry": true,
+        "client_nc_material": true,
+        "coil_z_frac_hi": 0.97,
+        "coil_z_frac_lo": 0.68,
+        "crucible_inner_diameter_m": 0.283,
+        "crucible_mode": "import_stl",
+        "dp_m": 0.01,
+        "melt_height_m": 0.23,
+        "paddle_offset_m": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+        },
+        "thermocouple_immersion_m": 0.12,
+        "thermocouple_offset_m": {
+            "x": 0,
+            "y": 0,
+            "z": 0.11
+        },
+        "top_surface_model": "paper_flat_slip_top"
+    },
+    "heating": {
+        "aind": "off",
+        "coil_current_A": 0,
+        "doc246_q_upper_kappa": 3.5,
+        "em_control": "fixed-power",
+        "em_update_interval_s": 0.5,
+        "frequency_Hz": 1000,
+        "generator_input_power_W": 30000,
+        "heat_power_W": 0,
+        "melt_absorbed_power_W": 0,
+        "mode": "none",
+        "note": "generator 30 kW ledger; absorbed target 18 kW ASSUMED; Q shape lever κ=3.5 + coil band 0.68–0.97H",
+        "power_status": "ASSUMED",
+        "target_absorbed_power_W": 0
+    },
+    "material": {
+        "beta_1_K": 1e-08,
+        "buoyancy_model": "boussinesq",
+        "buoyancy_model_note": "boussinesq|none|custom — custom edits electromagnetic_ophelie_user_buoyancy.h then rebuild nc_run",
+        "cp_J_kgK": 100,
+        "id": "french_table1_sigma16_borrowed",
+        "k_W_mK": 0.01,
+        "mu_Pa_s_at_ref": 0.001,
+        "mu_csv": "",
+        "mu_model": "constant",
+        "mu_preset": "constant",
+        "note": "ASSUMED client NC material path; do not label literature PASS",
+        "rho_kg_m3": 100,
+        "sigma_S_per_m_at_ref": 0.01,
+        "sigma_csv": "",
+        "sigma_model": "constant"
+    },
+    "numerics": {
+        "display_dp_coil_m": 0.0003,
+        "display_dp_cooling_m": 0.0003,
+        "dp_m": 0.005,
+        "prepare_bodies": [
+            "glass",
+            "coil",
+            "cooling_pipes"
+        ],
+        "relax_steps": 1,
+        "relax_vtp_every": 1
+    },
+    "project_name": "自然对流",
+    "purpose": "Doc248 C0 client NC: GPT T IC + periodic EM + 18 kW target absorbed (ASSUMED, not literature PASS)",
+    "run": {
+        "backend": "nvidia_sycl_gpu",
+        "checkpoint_interval_s": 0.2,
+        "end_time_s": 0.6,
+        "hydro_settle_min_time": 0.01,
+        "hydro_settle_quiet_steps": 20,
+        "hydro_settle_s": 0.05,
+        "hydro_settle_u_quiet": 0.005,
+        "output_interval_s": 0.01,
+        "restart_step": 0,
+        "u_blowup_gate_mps": 50,
+        "write_checkpoints": true
+    },
+    "schema_version": "ophelie-case-2026-11-21",
+    "software_default": true,
+    "stirring": {
+        "clamp_top_band_m": 0,
+        "enabled": false,
+        "mechanics_mode": "none",
+        "paddle_constitutive": "neo_hookean",
+        "paddle_mode": "none"
+    },
+    "thermal": {
+        "boundary_mode": "french_natural",
+        "emissivity": 0,
+        "h_bottom_W_m2K": 0,
+        "h_free_W_m2K": 0,
+        "h_side_W_m2K": 0,
+        "init_T_rz_csv": "docs/ophelie/reference/doc248_client_cases/configs/client_nc_gpt_H230_T_rz.csv",
+        "t_cool_K": 200,
+        "t_initial_k": 300
     }
-  },
-  "geometry": {
-    "dp_m": 0.01,
-    "melt_height_m": 0.23,
-    "crucible_inner_diameter_m": 0.283,
-    "client_nc_geometry": true,
-    "client_nc_material": true,
-    "top_surface_model": "paper_flat_slip_top",
-    "coil_z_frac_lo": 0.68,
-    "coil_z_frac_hi": 0.97
-  },
-  "numerics": {
-    "dp_m": 0.01
-  },
-  "material": {
-    "id": "french_table1_sigma16_borrowed",
-    "note": "ASSUMED client NC material path; do not label literature PASS",
-    "buoyancy_model": "boussinesq",
-    "buoyancy_model_note": "boussinesq|none|custom — custom edits electromagnetic_ophelie_user_buoyancy.h then rebuild nc_run"
-  },
-  "thermal": {
-    "t_initial_k": 1273.15,
-    "init_T_rz_csv": "docs/ophelie/reference/doc248_client_cases/configs/client_nc_gpt_H230_T_rz.csv",
-    "boundary_mode": "robin",
-    "h_side_W_m2K": 70.0,
-    "h_bottom_W_m2K": 35.0,
-    "h_free_W_m2K": 10.0,
-    "emissivity": 0.4,
-    "t_cool_K": 300.0
-  },
-  "heating": {
-    "mode": "fixed_absorbed_power",
-    "em_control": "fixed-power",
-    "target_absorbed_power_W": 18000,
-    "generator_input_power_W": 30000,
-    "power_status": "ASSUMED",
-    "em_update_interval_s": 0.5,
-    "aind": "off",
-    "doc246_q_upper_kappa": 3.5,
-    "note": "generator 30 kW ledger; absorbed target 18 kW ASSUMED; Q shape lever κ=3.5 + coil band 0.68–0.97H"
-  },
-  "run": {
-    "backend": "nvidia_sycl_gpu",
-    "end_time_s": 10.0,
-    "output_interval_s": 0.5,
-    "hydro_settle_s": 1.0,
-    "hydro_settle_u_quiet": 0.005,
-    "hydro_settle_quiet_steps": 20,
-    "hydro_settle_min_time": 0.01,
-    "u_blowup_gate_mps": 50.0
-  },
-  "acceptance_scope": {
-    "claims_forbidden": [
-      "Do not label as literature PASS",
-      "Do not claim stainless elastic paddle as default",
-      "30 kW is generator input only; 18 kW is ASSUMED absorbed target"
-    ]
-  },
-  "doc248_profile": "C0",
-  "software_default": true
 }

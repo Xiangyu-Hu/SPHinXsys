@@ -7,7 +7,6 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
-#include <QEasingCurve>
 #include <QFormLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -16,8 +15,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
-#include <QParallelAnimationGroup>
-#include <QPropertyAnimation>
 #include <QPushButton>
 #include <QScreen>
 #include <QShowEvent>
@@ -408,20 +405,8 @@ void PasswordDialog::reloadUserTable() {
 
 void PasswordDialog::playUnlockExitThenAccept() {
   setEnabled(false);
-  auto *group = new QParallelAnimationGroup(this);
-  auto *fade = new QPropertyAnimation(this, "windowOpacity", group);
-  fade->setDuration(700);
-  fade->setStartValue(1.0);
-  fade->setEndValue(0.0);
-  fade->setEasingCurve(QEasingCurve::InCubic);
-  auto *slide = new QPropertyAnimation(this, "pos", group);
-  slide->setDuration(700);
-  const QPoint start = pos();
-  slide->setStartValue(start);
-  slide->setEndValue(QPoint(start.x(), start.y() - height()));
-  slide->setEasingCurve(QEasingCurve::InCubic);
-  group->addAnimation(fade);
-  group->addAnimation(slide);
-  connect(group, &QParallelAnimationGroup::finished, this, [this] { accept(); });
-  group->start(QAbstractAnimation::DeleteWhenStopped);
+  // Do not gate accept() on the exit animation. On broken OpenGL / QPA
+  // (composeAndFlush / makeCurrent failures) the opacity animation may never
+  // finish, which leaves the UI stuck on the login dialog after a valid login.
+  accept();
 }

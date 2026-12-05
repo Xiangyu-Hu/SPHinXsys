@@ -48,6 +48,7 @@ private slots:
   void rescalePostLegendCurrent();
   void rescalePostLegendAllFrames();
   void changeAccessPassword();
+  void openSecondaryDevDialog();
   void refreshSessionUi();
   void prepareParticles();
   void importExistingParticles();
@@ -200,6 +201,8 @@ private:
   QLabel *paddle_mode_label_ = nullptr;
   QComboBox *paddle_constitutive_box_ = nullptr;  // neo_hookean | custom (elastic only)
   QLabel *paddle_constitutive_label_ = nullptr;
+  QDoubleSpinBox *paddle_young_spin_ = nullptr;  // Pa, elastic only
+  QLabel *paddle_young_label_ = nullptr;
   QTextEdit *prep_hint_ = nullptr;
   QTreeWidget *body_gen_tree_ = nullptr;
   QLabel *particle_info_ = nullptr;
@@ -260,6 +263,9 @@ private:
   QDoubleSpinBox *hydro_u_quiet_spin_ = nullptr;
   QSpinBox *hydro_quiet_steps_spin_ = nullptr;
   QDoubleSpinBox *hydro_min_time_spin_ = nullptr;
+  QCheckBox *write_checkpoints_box_ = nullptr;
+  QDoubleSpinBox *checkpoint_interval_spin_ = nullptr;
+  QSpinBox *restart_step_spin_ = nullptr;
   QLineEdit *results_root_edit_ = nullptr;
   QPlainTextEdit *project_info_ = nullptr;
 

@@ -50,6 +50,10 @@ class RegisterOphelieGlassFields : public LocalDynamics
         particles->template registerStateVariable<Vecd>(names.j_real, ZeroData<Vecd>::value);
         particles->template registerStateVariable<Vecd>(names.j_imag, ZeroData<Vecd>::value);
         particles->template registerStateVariable<Real>(names.joule_heat, Real(0));
+        // Visualization / client export: cycle-average Lorentz force density and |J|_rms.
+        particles->template registerStateVariable<Vecd>("LorentzForceDensity", ZeroData<Vecd>::value);
+        particles->template registerStateVariable<Real>("LorentzForceMag", Real(0));
+        particles->template registerStateVariable<Real>("CurrentDensityRms", Real(0));
         particles->template registerStateVariable<Real>(names.phi_real, Real(0));
         particles->template registerStateVariable<Vecd>(names.grad_phi_real, ZeroData<Vecd>::value);
         particles->template registerStateVariable<Real>(names.phi_rhs_real, Real(0));

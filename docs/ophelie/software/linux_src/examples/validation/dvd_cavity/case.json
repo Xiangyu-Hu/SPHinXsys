@@ -1,6 +1,8 @@
 {
     "argv": [
         "--dvd-exact",
+        "--tstar-end",
+        "0.15",
         "--out",
         "validation_report.json"
     ],

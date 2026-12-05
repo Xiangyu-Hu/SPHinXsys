@@ -86,6 +86,9 @@ public:
   /** elastic only: neo_hookean | custom (secondary-dev slot). */
   QString paddleConstitutive() const;
   void setPaddleConstitutive(const QString &m);
+  /** elastic only: Young modulus [Pa]. Default 2e8 (ASSUMED soft). ≤0 → binary stainless 2e11. */
+  double paddleYoungsModulusPa() const;
+  void setPaddleYoungsModulusPa(double v);
 
   // Coil / EM inputs (saved to case; wiring to solver varies by profile)
   double frequencyHz() const;

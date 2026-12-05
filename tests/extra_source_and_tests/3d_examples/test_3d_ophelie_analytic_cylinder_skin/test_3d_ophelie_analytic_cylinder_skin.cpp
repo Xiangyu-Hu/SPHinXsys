@@ -1015,6 +1015,13 @@ int main(int ac, char *av[])
 
     OphelieGlassFieldNames names;
     RegisterOphelieGlassFields register_glass(glass_body, names);
+    auto write_client_particle_vtp = [&](size_t ite)
+    {
+        BodyStatesRecordingToVtp write_states(sph_system);
+        write_states.writeToFile(ite);
+        std::cout << "[ophelie][cyl-analytic] wrote particle VTP under ./output/ (*_ite_*.vtp) ite=" << ite
+                  << std::endl;
+    };
     (void)register_glass;
     UniquePtr<Inner<>> glass_inner = makeUnique<Inner<>>(glass_body);
 
@@ -1981,6 +1988,7 @@ int main(int ac, char *av[])
                   << " field_rel=" << p1.field_rel << " geometry_rel=" << p1.geometry_rel
                   << " total_vs_cont_rel=" << p1.total_vs_cont_rel << " J_rel=" << p1.j_rel_l2_vs_ref
                   << " passed=" << (passed ? 1 : 0) << std::endl;
+        write_client_particle_vtp(0);
         return passed ? 0 : 1;
     }
 
@@ -2124,5 +2132,6 @@ int main(int ac, char *av[])
               << " corr_j_ok=" << (corr_j_ok ? 1 : 0) << " corr_q_ok=" << (corr_q_ok ? 1 : 0)
               << " power_ok=" << (power_ok ? 1 : 0) << " converged=" << (converged ? 1 : 0)
               << " passed=" << (passed ? 1 : 0) << std::endl;
+    write_client_particle_vtp(0);
     return passed ? 0 : 1;
 }

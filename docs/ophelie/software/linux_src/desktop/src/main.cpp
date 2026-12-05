@@ -27,6 +27,8 @@ QIcon loadAppIcon() {
 }  // namespace
 
 int main(int argc, char *argv[]) {
+  // Required by VTK Qt widgets; also keeps dialogs shareable when GL works.
+  QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
   QSurfaceFormat::setDefaultFormat(QVTKOpenGLNativeWidget::defaultFormat());
   QApplication app(argc, argv);
   // ASCII desktop id — required for Wayland/GNOME to match .desktop + StartupWMClass.

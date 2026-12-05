@@ -28,6 +28,7 @@
 #include "electromagnetic_ophelie_french_skin_depth_diagnostic.h"
 #include "electromagnetic_ophelie_doc247_q_shape_correct.h"
 #include "electromagnetic_ophelie_spatial_sigma_field.h"
+#include "electromagnetic_ophelie_lorentz_export.h"
 #include "io_environment.h"
 #include "sphinxsys.h"
 
@@ -1434,6 +1435,33 @@ int main(int ac, char *av[])
         phi_eq = probe.phi_eq_res_vol;
 
         BaseParticles &particles = glass_em->getBaseParticles();
+        // Demo export: Lorentz / current on EM particles (½ Re{J×B*}); VTP for client UI.
+        (void)hostComputeAndExportLorentzForceDensity(particles, glass_em_names, params);
+        {
+            BodyStatesRecordingToVtpCK<MainExecutionPolicy> em_field_vtp(*glass_em);
+            em_field_vtp.addToWrite<Real>(*glass_em, kCurrentDensityRmsField);
+            em_field_vtp.addToWrite<Real>(*glass_em, kLorentzForceMagField);
+            em_field_vtp.addToWrite<Vecd>(*glass_em, kLorentzForceDensityField);
+            const std::string qf = ophelieJouleHeatSourceFieldForThermal(glass_em_names, params);
+            em_field_vtp.addToWrite<Real>(*glass_em, qf);
+            em_field_vtp.writeToFile(0);
+            const fs::path src = fs::path("./output") / (glass_em->Name() + "_ite_0000000000.vtp");
+            const fs::path dst = fs::path("./output") / "EmCurrentLorentz.vtp";
+            std::error_code ec;
+            if (fs::exists(src))
+            {
+                fs::remove(dst, ec);
+                fs::rename(src, dst, ec);
+                if (ec)
+                    fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
+                std::cout << "[ophelie][em-export] wrote particle VTP " << dst << " (CurrentDensityRms,"
+                             " LorentzForceMag, LorentzForceDensity, JouleHeat)\n";
+            }
+            else
+            {
+                std::cerr << "[ophelie][em-export] WARN expected " << src << " missing after writeToFile\n";
+            }
+        }
         const std::string q_field = ophelieJouleHeatSourceFieldForThermal(glass_em_names, params);
         if (local_cli.fig10_q_correct && hostDoc247QShapeCorrectDue(/*update_count=*/1, local_cli.fig10_q_correct_every))
         {
@@ -1681,6 +1709,14 @@ int main(int ac, char *av[])
     }
     glass_particles.registerStateVariable<Real>(rh200::kJouleHeatField, Real(0));
     (void)glass_particles.getVariableByName<Real>(rh200::kJouleHeatField)->DelegatedData(MainExecutionPolicy{});
+    // EM demo fields on fluid particles (for GlassBody_*.vtp colouring in desktop post).
+    glass_particles.registerStateVariable<Real>(kCurrentDensityRmsField, Real(0));
+    glass_particles.registerStateVariable<Real>(kLorentzForceMagField, Real(0));
+    glass_particles.registerStateVariable<Vecd>(kLorentzForceDensityField, ZeroData<Vecd>::value);
+    (void)glass_particles.getVariableByName<Real>(kCurrentDensityRmsField)->DelegatedData(MainExecutionPolicy{});
+    (void)glass_particles.getVariableByName<Real>(kLorentzForceMagField)->DelegatedData(MainExecutionPolicy{});
+    (void)glass_particles.getVariableByName<Vecd>(kLorentzForceDensityField)->DelegatedData(MainExecutionPolicy{});
+    hostCopyEmDemoScalarsToFluid(glass_em->getBaseParticles(), glass_particles);
 
     if (!local_cli.init_T_rz_csv.empty())
     {
@@ -1927,10 +1963,44 @@ int main(int ac, char *av[])
         }
     }
 
+    // Also deposit current / Lorentz magnitude onto the same Eulerian lattice for VTI demo.
+    rh200::Rh200ScalarEulerianGrid jrms_grid;
+    rh200::Rh200ScalarEulerianGrid fmag_grid;
+    jrms_grid.spec_ = q_grid.spec_;
+    fmag_grid.spec_ = q_grid.spec_;
+    {
+        BaseParticles &em_p = glass_em->getBaseParticles();
+        syncVariableToHost<Vecd>(em_p, "Position");
+        syncVariableToHost<Real>(em_p, "VolumetricMeasure");
+        syncVariableToHost<Real>(em_p, kCurrentDensityRmsField);
+        syncVariableToHost<Real>(em_p, kLorentzForceMagField);
+        const size_t n_em = em_p.TotalRealParticles();
+        const Vecd *pos = em_p.getVariableDataByName<Vecd>("Position");
+        const Real *vol = em_p.getVariableDataByName<Real>("VolumetricMeasure");
+        const Real *jr = em_p.getVariableDataByName<Real>(kCurrentDensityRmsField);
+        const Real *fm = em_p.getVariableDataByName<Real>(kLorentzForceMagField);
+        StdVec<Vecd> em_pos(pos, pos + n_em);
+        StdVec<Real> em_vol(vol, vol + n_em);
+        StdVec<Real> em_j(jr, jr + n_em);
+        StdVec<Real> em_f(fm, fm + n_em);
+        jrms_grid.resetAccumulators();
+        jrms_grid.depositScalarCloudInCell(em_pos, em_j, em_vol);
+        jrms_grid.finalizeFromAccumulators();
+        fmag_grid.resetAccumulators();
+        fmag_grid.depositScalarCloudInCell(em_pos, em_f, em_vol);
+        fmag_grid.finalizeFromAccumulators();
+    }
+
     rh200::Rh200JouleHeatGridDevice q_grid_device;
     q_grid_device.upload(q_grid);
     rh200::writeRh200ScalarGridVtiAscii("./output/StirringJouleHeatGrid.vti", q_grid.spec_,
                                         {{"JouleHeat_Wpm3", &q_grid}});
+    rh200::writeRh200ScalarGridVtiAscii("./output/EmFieldGrid.vti", q_grid.spec_,
+                                        {{"JouleHeat_Wpm3", &q_grid},
+                                         {"CurrentDensityRms", &jrms_grid},
+                                         {"LorentzForceMag", &fmag_grid}});
+    std::cout << "[ophelie][em-export] wrote background grid VTI ./output/EmFieldGrid.vti "
+                 "(JouleHeat + CurrentDensityRms + LorentzForceMag)\n";
 
     SPHSolver sph_solver(sph_system);
     auto &main_methods = sph_solver.addParticleMethodContainer(par_ck);
@@ -2080,6 +2150,9 @@ int main(int ac, char *av[])
     glass_state_recorder.addToWrite<Real>(glass, "Pressure");
     glass_state_recorder.addToWrite<Real>(glass, kOphelieTemperatureField);
     glass_state_recorder.addToWrite<Real>(glass, rh200::kJouleHeatField);
+    glass_state_recorder.addToWrite<Real>(glass, kCurrentDensityRmsField);
+    glass_state_recorder.addToWrite<Real>(glass, kLorentzForceMagField);
+    glass_state_recorder.addToWrite<Vecd>(glass, kLorentzForceDensityField);
 
     auto &rotor_state_recorder = main_methods.addBodyStateRecorder<BodyStatesRecordingToVtpCK>(rotor);
     rotor_state_recorder.addToWrite<Vecd>(rotor, "Velocity");
@@ -2516,6 +2589,42 @@ int main(int ac, char *av[])
                     phi_eq = probe.phi_eq_res_vol;
                     coupling_state.coil_current_per_loop = french.coil.current_per_loop;
                     coupling_state.last_phi_eq_res = phi_eq;
+                    (void)hostComputeAndExportLorentzForceDensity(em_particles, glass_em_names, params);
+                    hostCopyEmDemoScalarsToFluid(em_particles, glass_particles);
+                    {
+                        BodyStatesRecordingToVtpCK<MainExecutionPolicy> em_field_vtp(*glass_em);
+                        em_field_vtp.addToWrite<Real>(*glass_em, kCurrentDensityRmsField);
+                        em_field_vtp.addToWrite<Real>(*glass_em, kLorentzForceMagField);
+                        em_field_vtp.addToWrite<Vecd>(*glass_em, kLorentzForceDensityField);
+                        em_field_vtp.writeToFile(static_cast<size_t>(coupling_state.update_count) + 1);
+                    }
+                    // Refresh demo grids for VTI snapshot at latest EM.
+                    {
+                        syncVariableToHost<Vecd>(em_particles, "Position");
+                        syncVariableToHost<Real>(em_particles, "VolumetricMeasure");
+                        syncVariableToHost<Real>(em_particles, kCurrentDensityRmsField);
+                        syncVariableToHost<Real>(em_particles, kLorentzForceMagField);
+                        const size_t n_em = em_particles.TotalRealParticles();
+                        const Vecd *pos = em_particles.getVariableDataByName<Vecd>("Position");
+                        const Real *vol = em_particles.getVariableDataByName<Real>("VolumetricMeasure");
+                        const Real *jr = em_particles.getVariableDataByName<Real>(kCurrentDensityRmsField);
+                        const Real *fm = em_particles.getVariableDataByName<Real>(kLorentzForceMagField);
+                        StdVec<Vecd> em_pos(pos, pos + n_em);
+                        StdVec<Real> em_vol(vol, vol + n_em);
+                        StdVec<Real> em_j(jr, jr + n_em);
+                        StdVec<Real> em_f(fm, fm + n_em);
+                        jrms_grid.resetAccumulators();
+                        jrms_grid.depositScalarCloudInCell(em_pos, em_j, em_vol);
+                        jrms_grid.finalizeFromAccumulators();
+                        fmag_grid.resetAccumulators();
+                        fmag_grid.depositScalarCloudInCell(em_pos, em_f, em_vol);
+                        fmag_grid.finalizeFromAccumulators();
+                        rh200::writeRh200ScalarGridVtiAscii(
+                            "./output/EmFieldGrid.vti", q_grid.spec_,
+                            {{"JouleHeat_Wpm3", &q_grid},
+                             {"CurrentDensityRms", &jrms_grid},
+                             {"LorentzForceMag", &fmag_grid}});
+                    }
                     {
                         const int next_update = static_cast<int>(coupling_state.update_count) + 1;
                         if (local_cli.fig10_q_correct &&

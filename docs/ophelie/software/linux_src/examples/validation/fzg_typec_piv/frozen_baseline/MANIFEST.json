@@ -1,0 +1,19 @@
+{
+  "schema": "ophelie-fzg-frozen-baseline-2026-12-05",
+  "case_id": "fzg_typec_piv_pinion_fig9b",
+  "relative_L2_pct": 9.333053,
+  "tol_pct": 10.0,
+  "accepted": true,
+  "source_profile": "docs/ophelie/tests/Mechanical stirring/FZG/velocity_validation/result/pinion_profile.csv",
+  "files": [
+    "literature_pinion_points.csv",
+    "metrics.json",
+    "metrics/literature_pinion_points.csv",
+    "metrics/metrics.json",
+    "metrics/pinion_profile.csv",
+    "metrics/pinion_vs_literature_curves.csv",
+    "pinion_profile.csv",
+    "pinion_vs_ji2018_fig9b.png",
+    "pinion_vs_literature_curves.csv"
+  ]
+}

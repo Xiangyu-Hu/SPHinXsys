@@ -18,6 +18,7 @@ Binary：`test_3d_ophelie_french_natural_convection_frozen_q`
 - `--enable-thermal-diffusion` / 可选 `--coil-current=`
 - `--doc224-u-blowup-gate=`（客户端长演示默认 `50` m/s；lit 默认绝对 `0.05`）
   - case：`run.u_blowup_gate_mps`
+- `--buoyancy-model=boussinesq|none|custom`（二次开发槽；case：`material.buoyancy_model`）
 - 热边界 flags（见 `run.py` `_append_thermal_bc_flags`）
 
 ## Doc245 沉降物理退出（软件透传）
@@ -32,3 +33,14 @@ Binary：`test_3d_ophelie_french_natural_convection_frozen_q`
 | `--hydro-settle-dt-collapse-steps=` | `run.hydro_settle_dt_collapse_steps`（可选） |
 
 旧 binary 若不识别这些 flag，求解器会报未知参数；联调请用已含 Doc245 的物理 build。
+
+## 断点续传（RestartIO；≠ Reload）
+
+| CLI | 含义 |
+|-----|------|
+| `--write-checkpoints` | 开启中途写 `Restart_<adv>.xml` |
+| `--checkpoint-interval=<s>` | 按物理时间写盘（>0 时自动开启 write） |
+| `--restart-step=<adv>` | 从该 advection 步续算（并跳过 hydro settle / 重灌初场 T） |
+| `--restart-dir=` | 默认 `<summary parent\|./output>/restart`；旁路 `sidecars/client_nc_state*.json`（EM 调度/ledger） |
+
+`Reload.xml` 仍只负责松弛后初粒子；续算必须成对提供 `Restart_*.xml` + sidecar。

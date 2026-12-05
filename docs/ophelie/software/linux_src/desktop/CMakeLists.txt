@@ -38,6 +38,8 @@ add_executable(ophelie_desktop
   src/PasswordDialog.h
   src/ProjectModel.cpp
   src/ProjectModel.h
+  src/SecondaryDevDialog.cpp
+  src/SecondaryDevDialog.h
   src/SolverProcess.cpp
   src/SolverProcess.h
   src/SplashDialog.cpp

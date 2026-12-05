@@ -1,4 +1,5 @@
 #include "VtkViewWidget.h"
+#include <vector>
 
 #include <QFileInfo>
 #include <QVTKOpenGLNativeWidget.h>
@@ -26,9 +27,16 @@
 #include <vtkTextProperty.h>
 #include <vtkTransform.h>
 #include <vtkTransformPolyDataFilter.h>
+#include <vtkCellArray.h>
+#include <vtkDoubleArray.h>
+#include <vtkImageData.h>
+#include <vtkPoints.h>
+#include <vtkVertex.h>
+#include <vtkXMLImageDataReader.h>
 #include <vtkXMLPolyDataReader.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 vtkSmartPointer<vtkPolyData> readPoly(const QString &path) {
@@ -245,9 +253,102 @@ void VtkViewWidget::loadGeometry(const QString &path, const QString &name, doubl
   render();
 }
 
+QStringList VtkViewWidget::loadBackgroundGrid(const QString &path, const QString &name) {
+  QStringList fields;
+  if (path.isEmpty()) return fields;
+  auto reader = vtkSmartPointer<vtkXMLImageDataReader>::New();
+  reader->SetFileName(path.toUtf8().constData());
+  reader->Update();
+  vtkImageData *img = reader->GetOutput();
+  if (!img) return fields;
+
+  int dims[3] = {0, 0, 0};
+  img->GetDimensions(dims);
+  double spacing[3] = {1, 1, 1};
+  double origin[3] = {0, 0, 0};
+  img->GetSpacing(spacing);
+  img->GetOrigin(origin);
+  const vtkIdType n_all = static_cast<vtkIdType>(dims[0]) * dims[1] * dims[2];
+  // Subsample very large grids for interactive display (keep ≤ ~250k points).
+  int stride = 1;
+  while (n_all / (stride * stride * stride) > 250000 && stride < 8) ++stride;
+
+  auto points = vtkSmartPointer<vtkPoints>::New();
+  auto verts = vtkSmartPointer<vtkCellArray>::New();
+  auto poly = vtkSmartPointer<vtkPolyData>::New();
+
+  vtkPointData *ipd = img->GetPointData();
+  const int narr = ipd ? ipd->GetNumberOfArrays() : 0;
+  std::vector<vtkDataArray *> src_arrs;
+  std::vector<vtkSmartPointer<vtkDoubleArray>> out_arrs;
+  src_arrs.reserve(static_cast<size_t>(narr));
+  out_arrs.reserve(static_cast<size_t>(narr));
+  for (int a = 0; a < narr; ++a) {
+    vtkDataArray *src = ipd->GetArray(a);
+    if (!src || !src->GetName()) continue;
+    auto dst = vtkSmartPointer<vtkDoubleArray>::New();
+    dst->SetName(src->GetName());
+    dst->SetNumberOfComponents(src->GetNumberOfComponents());
+    src_arrs.push_back(src);
+    out_arrs.push_back(dst);
+    fields << QString::fromUtf8(src->GetName());
+  }
+
+  vtkIdType pid = 0;
+  for (int k = 0; k < dims[2]; k += stride) {
+    for (int j = 0; j < dims[1]; j += stride) {
+      for (int i = 0; i < dims[0]; i += stride) {
+        const vtkIdType img_id = i + dims[0] * (j + dims[1] * static_cast<vtkIdType>(k));
+        points->InsertNextPoint(origin[0] + i * spacing[0], origin[1] + j * spacing[1],
+                                origin[2] + k * spacing[2]);
+        verts->InsertNextCell(1);
+        verts->InsertCellPoint(pid);
+        for (size_t ai = 0; ai < out_arrs.size(); ++ai) {
+          vtkDataArray *src = src_arrs[ai];
+          const int nc = src->GetNumberOfComponents();
+          for (int c = 0; c < nc; ++c) out_arrs[ai]->InsertNextValue(src->GetComponent(img_id, c));
+        }
+        ++pid;
+      }
+    }
+  }
+  poly->SetPoints(points);
+  poly->SetVerts(verts);
+  for (auto &a : out_arrs) poly->GetPointData()->AddArray(a);
+
+  vtkPolyData *raw = poly;
+  raw->Register(nullptr);
+
+  auto *gauss = vtkPointGaussianMapper::New();
+  gauss->SetInputData(raw);
+  gauss->SetScaleArray(nullptr);
+  gauss->SetScaleFactor(std::max(particle_radius_, spacing[0] * 0.6));
+  gauss->SetTriangleScale(3.0f);
+  gauss->EmissiveOff();
+
+  auto *actor = vtkActor::New();
+  actor->SetMapper(gauss);
+  actor->GetProperty()->SetColor(0.9, 0.75, 0.45);
+  actor->GetProperty()->SetOpacity(1.0);
+  renderer_->AddActor(actor);
+  particles_.push_back({name.isEmpty() ? QFileInfo(path).fileName() : name, actor, raw, gauss});
+
+  for (const auto &f : fields) {
+    if (!available_fields_.contains(f)) available_fields_ << f;
+  }
+  applyColoring(particles_.back());
+  emit fieldsChanged(available_fields_);
+  emit particleStatsChanged(particleCount(), estimateParticleSpacing());
+  render();
+  return fields;
+}
+
 QStringList VtkViewWidget::loadParticles(const QString &path, const QString &name) {
   QStringList fields;
   if (path.isEmpty()) return fields;
+  // VTI background grids use the dedicated path.
+  if (path.endsWith(QStringLiteral(".vti"), Qt::CaseInsensitive))
+    return loadBackgroundGrid(path, name);
   auto poly = readPoly(path);
   if (!poly) return fields;
 
@@ -665,7 +766,32 @@ void VtkViewWidget::updateClipPlane() {
 }
 
 void VtkViewWidget::resetCamera() {
-  renderer_->ResetCamera();
+  // 2D cases (Zheng etc.) have zero Z thickness; plain ResetCamera can clip everything away.
+  double bounds[6];
+  renderer_->ComputeVisiblePropBounds(bounds);
+  bool valid = true;
+  for (double v : bounds) {
+    if (!std::isfinite(v)) {
+      valid = false;
+      break;
+    }
+  }
+  if (valid) {
+    double max_ext = 0.0;
+    for (int i = 0; i < 3; ++i) max_ext = std::max(max_ext, bounds[2 * i + 1] - bounds[2 * i]);
+    if (max_ext < 1e-12) max_ext = 1.0;
+    const double pad = 0.08 * max_ext;
+    for (int i = 0; i < 3; ++i) {
+      if (bounds[2 * i + 1] - bounds[2 * i] < 1e-9) {
+        const double mid = 0.5 * (bounds[2 * i] + bounds[2 * i + 1]);
+        bounds[2 * i] = mid - pad;
+        bounds[2 * i + 1] = mid + pad;
+      }
+    }
+    renderer_->ResetCamera(bounds);
+  } else {
+    renderer_->ResetCamera();
+  }
   render();
 }
 
