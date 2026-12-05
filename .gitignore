@@ -1270,44 +1270,31 @@ tests/extra_source_and_tests/team7_aphi_ck/**/__pycache__/
 build-team7-aphi/
 build-team7-aphi-*/
 
-##### OPHELIE local acceptance / client packs / diagnosis RUN OUTPUTS (keep on disk; do not track)
-# handoff: track only helper scripts/notes; ignore acceptance runs & audit zips
-docs/ophelie/handoff/**
-!docs/ophelie/handoff/
-!docs/ophelie/handoff/*.sh
-!docs/ophelie/handoff/*.md
-
-# Doc257: KEEP ops_matrix_cap400/runs on disk for download; never track run trees / plot exports
-docs/ophelie/reference/doc257_coupling_diagnosis/runs/
-docs/ophelie/reference/doc257_coupling_diagnosis/ops_matrix_cap400/runs/
-docs/ophelie/reference/doc257_coupling_diagnosis/plot_export_*/
-docs/ophelie/reference/doc257_coupling_diagnosis/handoff_*/
-docs/ophelie/reference/doc257_coupling_diagnosis/**/work/
-
-# Other doc25x handoff run artifacts (geometry/scripts may still be added selectively)
-docs/ophelie/reference/doc250_fig10/**/runs/
-docs/ophelie/reference/doc250_fig10/**/output/
-docs/ophelie/reference/doc251_handoff/**/runs/
-docs/ophelie/reference/doc251_handoff/**/output/
-docs/ophelie/reference/doc252_nc55_handoff/**/runs/
-docs/ophelie/reference/doc252_nc55_handoff/**/output/
-docs/ophelie/reference/doc253_nc55_handoff/**/runs/
-docs/ophelie/reference/doc253_nc55_handoff/**/output/
-docs/ophelie/reference/doc256_iv_stir_handoff/**/runs/
-docs/ophelie/reference/doc256_iv_stir_handoff/**/output/
-docs/ophelie/reference/doc247_longrun_four_cases/**/runs/
+##### OPHELIE local acceptance / client packs / diagnosis (keep on disk; hide from SCM)
+# Full research/handoff dumps — not part of client linux_src software commits
+docs/ophelie/handoff/
+docs/ophelie/software/handoff/
+docs/ophelie/reference/doc247_longrun_four_cases/
+docs/ophelie/reference/doc248_client_cases/
+docs/ophelie/reference/doc250_fig10/
+docs/ophelie/reference/doc251_handoff/
+docs/ophelie/reference/doc252_nc55_handoff/
+docs/ophelie/reference/doc253_nc55_handoff/
+docs/ophelie/reference/doc256_iv_stir_handoff/
+docs/ophelie/reference/doc257_coupling_diagnosis/
+docs/ophelie/reference/standard_data/doc247_seeds/SEED_STIR_*.csv
+docs/ophelie/reference/standard_data/doc247_seeds/SEED_STIR_*.csv.meta.json
+docs/ophelie/reference/standard_data/doc247_seeds/SEED_STIR_*.meta.json
+docs/ophelie/tests/french-stirring/
+docs/ophelie/tests/french-NC-Doctor/
+docs/ophelie/tests/client-NC/
+docs/ophelie/tests/**/OPHELIE_*_PACK*/
+docs/ophelie/tests/**/*_GPT_PACK*
+docs/ophelie/tests/*.docx
 
 # Packaged client dist (rebuild via make_linux_bundle.sh)
 docs/ophelie/software/linux_src/dist/
 docs/ophelie/software/**/ophelie-linux-*.tar.gz
-
-# Validation / french-stirring test packs & local run dumps
-docs/ophelie/tests/french-stirring/**/runs/
-docs/ophelie/tests/french-stirring/**/output/
-docs/ophelie/tests/french-NC-Doctor/**/runs/
-docs/ophelie/tests/client-NC/**/runs/
-docs/ophelie/tests/**/OPHELIE_*_PACK*/
-docs/ophelie/tests/**/*_GPT_PACK*
 
 # FZG local result overlays (reference CSV stays tracked)
 docs/ophelie/tests/Mechanical stirring/FZG/velocity_validation/result/
