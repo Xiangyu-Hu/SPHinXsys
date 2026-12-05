@@ -145,16 +145,16 @@ class ParticleScopeTypeCK<ExcludeBufferParticles> : public WithinScope
 
   public:
     explicit ParticleScopeTypeCK(BaseParticles *particles)
-        : WithinScope(), particle_group_manager_(particles->getParticleGroupManager()),
-          all_buffer_indication_(particle_group_manager_.getUnionGroupMask("AllBufferParticles")) {}
+        : WithinScope(), particle_group_manager_(particles->getParticleGroupManager()) {}
 
     class ComputingKernel
     {
       public:
         template <class ExecutionPolicy, class EnclosureType>
         ComputingKernel(const ExecutionPolicy &ex_policy, EnclosureType &encloser)
-            : all_buffer_mask_(ex_policy, encloser.particle_group_manager_,
-                               encloser.all_buffer_indication_) {}
+            : all_buffer_mask_(
+                  ex_policy, encloser.particle_group_manager_,
+                  encloser.particle_group_manager_.getUnionGroupMask("AllBufferParticles")) {}
 
         bool operator()(size_t index_i) const
         {
@@ -167,7 +167,6 @@ class ParticleScopeTypeCK<ExcludeBufferParticles> : public WithinScope
 
   protected:
     GroupManager &particle_group_manager_;
-    UnsignedInt all_buffer_indication_;
 };
 } // namespace SPH
 #endif // PARTICLE_FUNCTORS_CK_H
