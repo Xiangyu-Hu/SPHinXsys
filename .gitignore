@@ -1119,6 +1119,7 @@ docs/ophelie/reference/doc248_client_cases/evidence/
 docs/ophelie/reference/**/packs/
 docs/ophelie/搅拌*/
 docs/ophelie/**/*.pdf
+!docs/ophelie/software/client_reports/*.pdf
 # Archives / binary dumps anywhere under docs/ophelie
 docs/ophelie/*.zip
 docs/ophelie/**/*.zip
