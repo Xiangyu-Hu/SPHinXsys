@@ -26,10 +26,11 @@ SecondaryDevDialog::SecondaryDevDialog(const QString &solverPath, QWidget *paren
   auto *root = new QVBoxLayout(this);
   auto *hint = new QLabel(
       QStringLiteral(
-          "流程与 Fluent UDF 类似，但 OPHELIE 在编译期把自定义代码编进求解器：\n"
-          "① 导出官方模板 → ② 只改 CLIENT SECONDARY DEVELOPMENT 区域 → "
-          "③ 导入并应用 → ④ 重新编译 → ⑤ 工况里选「自定义浮力/本构」再计算。\n"
-          "浮力重编 nc_run；桨本构重编 stir_f0 / stir_f1。需本机有 OPHELIE_BUILD 源码构建树。"));
+          "官方二次开发只有这两个模板（请用本对话框①导出，勿用其它算例文件）：\n"
+          "· electromagnetic_ophelie_user_buoyancy.h　→ 自然对流自定义浮力\n"
+          "· electromagnetic_ophelie_user_solid.h　　→ 弹性桨自定义本构\n"
+          "流程：①导出 → ②只改 CLIENT SECONDARY DEVELOPMENT 区域 → ③导入 → ④重编 → "
+          "⑤工况选「自定义」。浮力重编 nc_run；本构重编 stir_f0/f1（需 OPHELIE_BUILD）。"));
   hint->setWordWrap(true);
   root->addWidget(hint);
 
@@ -81,6 +82,34 @@ void SecondaryDevDialog::appendLog(const QString &line) {
   log_->appendPlainText(line);
 }
 
+QJsonObject SecondaryDevDialog::parseReportJson(const QString &out) {
+  // secondary-dev prints progress event lines + a final report object (often indented).
+  // Merged stdout/stderr also has "$ cmake …" lines — never parse the whole blob as one JSON.
+  const auto tryParse = [](const QByteArray &raw) -> QJsonObject {
+    const auto doc = QJsonDocument::fromJson(raw);
+    return doc.isObject() ? doc.object() : QJsonObject{};
+  };
+  QJsonObject whole = tryParse(out.toUtf8());
+  if (whole.contains(QStringLiteral("ok"))) return whole;
+
+  QJsonObject last_with_ok;
+  const QStringList lines = out.split(QLatin1Char('\n'));
+  for (const QString &line : lines) {
+    const QString t = line.trimmed();
+    if (!t.startsWith(QLatin1Char('{'))) continue;
+    const QJsonObject o = tryParse(t.toUtf8());
+    if (o.contains(QStringLiteral("ok"))) last_with_ok = o;
+  }
+  if (!last_with_ok.isEmpty()) return last_with_ok;
+
+  const int brace = out.lastIndexOf(QLatin1Char('{'));
+  if (brace >= 0) {
+    const QJsonObject o = tryParse(out.mid(brace).toUtf8());
+    if (o.contains(QStringLiteral("ok"))) return o;
+  }
+  return {};
+}
+
 QString SecondaryDevDialog::runSolverJson(const QStringList &args, int *exitCode, int timeoutMs) {
   QProcess proc;
   proc.setProcessChannelMode(QProcess::MergedChannels);
@@ -130,9 +159,8 @@ void SecondaryDevDialog::importKind(const QString &kind, const QString &title) {
                                      kind, QStringLiteral("--file"), path},
                                     &rc, 60000);
   appendLog(out.trimmed());
-  const auto doc = QJsonDocument::fromJson(out.toUtf8());
-  const auto o = doc.object();
-  if (rc == 0 && o.value(QStringLiteral("ok")).toBool()) {
+  const QJsonObject o = parseReportJson(out);
+  if (rc == 0 && (o.isEmpty() || o.value(QStringLiteral("ok")).toBool(true))) {
     QMessageBox::information(
         this, QStringLiteral("已应用"),
         QStringLiteral("槽文件已更新。下一步：点「重新编译」对应求解器，再在工况里选「自定义」。"));
@@ -179,13 +207,16 @@ void SecondaryDevDialog::rebuildKind(const QString &kind) {
   status_btn_->setEnabled(true);
 
   appendLog(out.trimmed());
-  const auto doc = QJsonDocument::fromJson(out.toUtf8());
-  const auto o = doc.object();
-  if (rc == 0 && o.value(QStringLiteral("ok")).toBool()) {
+  const QJsonObject o = parseReportJson(out);
+  // rc==0 is authoritative; "ok" in the final report confirms. Do not fail just because
+  // progress event lines prevented parsing the whole stdout as one JSON document.
+  const bool ok = (rc == 0) && (o.isEmpty() || o.value(QStringLiteral("ok")).toBool(true));
+  if (ok) {
     const QString sel = o.value(QStringLiteral("ui_select")).toString();
     QMessageBox::information(
         this, QStringLiteral("编译成功"),
-        QStringLiteral("求解器已更新。请在参数里选「自定义」，然后保存并开始计算。\n%1").arg(sel));
+        QStringLiteral("求解器已更新。请在参数里选「自定义」，然后保存并开始计算。\n%1")
+            .arg(sel.isEmpty() ? QStringLiteral("（浮力→自定义浮力 / 本构→自定义本构）") : sel));
   } else {
     const QString hint = o.value(QStringLiteral("hint")).toString();
     const QString err = o.value(QStringLiteral("stderr_tail")).toString();

@@ -44,3 +44,10 @@ Binary：`test_3d_ophelie_french_natural_convection_frozen_q`
 | `--restart-dir=` | 默认 `<summary parent\|./output>/restart`；旁路 `sidecars/client_nc_state*.json`（EM 调度/ledger） |
 
 `Reload.xml` 仍只负责松弛后初粒子；续算必须成对提供 `Restart_*.xml` + sidecar。
+
+### 桌面 / `run.py` 操作口径
+
+1. **写断点**：`case.json` → `run.write_checkpoints=true`、`run.checkpoint_interval_s`（GUI「高级」）。文件落在**当次** `runs/<时间戳>/restart/`（NC）或 `…/solver_out/restart/`（刚体搅拌）。  
+2. **续算**：把 `run.restart_step` 设为日志 `wrote Restart step=N` 的 N，再「开始计算」。  
+3. 每次「开始计算」都会新建空的 `runs/<新时间戳>/`。`run.py` 会在同项目更早的 `runs/` 里查找 `Restart_<N>.xml`，**拷贝进新 run 的 restart/**，并传 `--restart-step` / `--restart-dir`。找不到则报错退出，避免静默从 t=0 开跑。  
+4. 不要用「重新生成粒子 / 导入 Reload」当续算；那只会重置初场。

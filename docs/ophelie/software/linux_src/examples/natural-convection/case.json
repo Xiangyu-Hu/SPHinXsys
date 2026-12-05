@@ -10,7 +10,7 @@
         "roles": {
             "coil": "assets/coil_NC.STL",
             "cooling_pipes": "assets/cooling-pipes_NC.STL",
-            "crucible": "assets/glass_NC.STL",
+            "crucible": "assets/natural_convection.stl",
             "thermocouple": "assets/thermal-couple_NC.STL"
         },
         "stl_unit": "mm"
@@ -26,7 +26,7 @@
         "crucible_inner_diameter_m": 0.283,
         "crucible_mode": "import_stl",
         "dp_m": 0.01,
-        "melt_height_m": 0.23,
+        "melt_height_m": 0.238,
         "paddle_offset_m": {
             "x": 0,
             "y": 0,
@@ -36,7 +36,7 @@
         "thermocouple_offset_m": {
             "x": 0,
             "y": 0,
-            "z": 0.11
+            "z": 0.118
         },
         "top_surface_model": "paper_flat_slip_top"
     },
@@ -75,7 +75,7 @@
     "numerics": {
         "display_dp_coil_m": 0.0003,
         "display_dp_cooling_m": 0.0003,
-        "dp_m": 0.005,
+        "dp_m": 0.001,
         "prepare_bodies": [
             "glass",
             "coil",
@@ -88,13 +88,13 @@
     "purpose": "Doc248 C0 client NC: GPT T IC + periodic EM + 18 kW target absorbed (ASSUMED, not literature PASS)",
     "run": {
         "backend": "nvidia_sycl_gpu",
-        "checkpoint_interval_s": 0.2,
-        "end_time_s": 0.6,
+        "checkpoint_interval_s": 2,
+        "end_time_s": 0.001,
         "hydro_settle_min_time": 0.01,
         "hydro_settle_quiet_steps": 20,
         "hydro_settle_s": 0.05,
         "hydro_settle_u_quiet": 0.005,
-        "output_interval_s": 0.01,
+        "output_interval_s": 0.001,
         "restart_step": 0,
         "u_blowup_gate_mps": 50,
         "write_checkpoints": true

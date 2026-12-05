@@ -473,12 +473,29 @@ int run_import(const Options &opt) {
     rep["brep_valid"] = valid ? "true" : "false";
     analyze_bbox_volume(shape, rep, 1.0);
 
-    const bool closed_ok = (topo.solids > 0) && (rep["volume_closed_positive"] == "true");
+    // IGES often arrives with inverted orientation → negative volume; reverse once.
+    if (topo.solids > 0 && rep["volume_closed_positive"] == "false") {
+      const double vol0 = std::atof(rep["volume_mm3"].c_str());
+      if (vol0 < -1.0e-6) {
+        shape.Reverse();
+        rep["orientation_reversed"] = "true";
+        analyze_bbox_volume(shape, rep, 1.0);
+      }
+    }
+
+    ShapeStats topo2 = count_topology(shape);
+    rep["solids"] = std::to_string(topo2.solids);
+    rep["shells"] = std::to_string(topo2.shells);
+    rep["faces"] = std::to_string(topo2.faces);
+
+    const bool closed_ok = (topo2.solids > 0) && (rep["volume_closed_positive"] == "true");
     rep["volume_check_passed"] = closed_ok ? "true" : "false";
 
     if (opt.mode == "volume" && !closed_ok) {
-      throw ImportError("VOLUME_OPEN", "check",
-                        "shape is not a closed solid with positive volume; use --mode preview or repair CAD");
+      throw ImportError(
+          "VOLUME_OPEN", "check",
+          "not a closed solid with positive volume (common for IGES surface/shell exports); "
+          "desktop will retry --mode preview for display STL, or repair CAD to a watertight solid");
     }
     if (opt.mode == "volume" && !valid) {
       // Soft warn: some valid-looking solids fail analyzer; still require positive volume.

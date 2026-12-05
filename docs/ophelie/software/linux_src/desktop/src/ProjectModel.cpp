@@ -731,6 +731,33 @@ QString ProjectModel::paramTitle() const {
 QString ProjectModel::acceptanceSummary() const {
   QStringList lines;
   lines << QStringLiteral("项目名: %1").arg(projectName());
+  const bool validation =
+      root_.value(QStringLiteral("case_kind")).toString() == QStringLiteral("validation") ||
+      root_.value(QStringLiteral("schema_version")).toString() == QStringLiteral("ophelie-validation-2026-12-03");
+  if (validation) {
+    lines << QStringLiteral("模式: 专项验证（出厂参数已锁定，一键开始计算）");
+    lines << QStringLiteral("binary_key: %1").arg(root_.value(QStringLiteral("binary_key")).toString());
+    const auto argv = root_.value(QStringLiteral("argv")).toArray();
+    if (!argv.isEmpty()) {
+      QStringList av;
+      for (const auto &v : argv) av << v.toString();
+      lines << QStringLiteral("冻结 argv: %1").arg(av.join(QLatin1Char(' ')));
+    }
+    const auto phys = root_.value(QStringLiteral("locked_physics")).toObject();
+    if (!phys.isEmpty()) {
+      if (phys.contains(QStringLiteral("n")))
+        lines << QStringLiteral("分辨率 n: %1").arg(phys.value(QStringLiteral("n")).toInt());
+      if (phys.contains(QStringLiteral("end_time_s")))
+        lines << QStringLiteral("结束时间: %1 s").arg(phys.value(QStringLiteral("end_time_s")).toDouble());
+      if (phys.contains(QStringLiteral("mu")))
+        lines << QStringLiteral("μ=%1  kf=%2  ks=%3")
+                     .arg(phys.value(QStringLiteral("mu")).toDouble())
+                     .arg(phys.value(QStringLiteral("kf")).toDouble())
+                     .arg(phys.value(QStringLiteral("ks")).toDouble());
+    }
+    lines << QStringLiteral("说明: 勿改自然对流/搅拌产品页参数；本算例直跑专用二进制。");
+    return lines.join(QLatin1Char('\n'));
+  }
   lines << QStringLiteral("模式: %1").arg(stirringEnabled() ? QStringLiteral("机械搅拌") : QStringLiteral("自然对流"));
   if (stirringEnabled()) {
     lines << QStringLiteral("桨模式: %1").arg(paddleIsRigid() ? QStringLiteral("刚体（默认）") : QStringLiteral("弹性（高级）"));

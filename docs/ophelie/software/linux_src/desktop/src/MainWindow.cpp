@@ -857,29 +857,45 @@ void MainWindow::buildParamPanel(QWidget *host) {
   write_checkpoints_box_ = new QCheckBox(QStringLiteral("计算中写入断点（中断后可续算）"));
   write_checkpoints_box_->setChecked(true);
   write_checkpoints_box_->setToolTip(
-      QStringLiteral("自然对流 / 刚体机械搅拌：按间隔写 Restart_*.xml 到本次 runs/…/solver_out/restart/。\n"
-                     "专项算例无效。Reload.xml（前处理）≠ Restart（断点）。"));
+      QStringLiteral("自然对流（有功率/EM）/ 刚体机械搅拌：按间隔写 Restart_*.xml。\n"
+                     "NC → 本次 runs/<时间戳>/restart/；搅拌 → runs/…/solver_out/restart/。\n"
+                     "专项算例无效。前处理「生成粒子」的 Reload.xml ≠ 断点 Restart。"));
   af->addRow(write_checkpoints_box_);
   checkpoint_interval_spin_ = new QDoubleSpinBox;
   checkpoint_interval_spin_->setRange(0.1, 100000);
   checkpoint_interval_spin_->setDecimals(2);
   checkpoint_interval_spin_->setSuffix(QStringLiteral(" s"));
   checkpoint_interval_spin_->setValue(2.0);
-  checkpoint_interval_spin_->setToolTip(QStringLiteral("断点物理时间间隔。建议 ≥ 后处理帧间隔。"));
-  af->addRow(QStringLiteral("断点间隔"), checkpoint_interval_spin_);
+  checkpoint_interval_spin_->setToolTip(
+      QStringLiteral("每隔多少物理时间写一次 Restart（不是墙钟秒、也不是「每 N 步」）。\n"
+                     "例：间隔 0.3 s → 流体物理时间 t≥0.3 后才会出现第一份 Restart。\n"
+                     "静水沉降阶段一般还不写断点；请看日志 "
+                     "`[ophelie][restart][checkpoint] wrote Restart step=`。\n"
+                     "续算用下方「选择已有断点」。"));
+  af->addRow(QStringLiteral("断点间隔（物理时间）"), checkpoint_interval_spin_);
   restart_step_spin_ = new QSpinBox;
   restart_step_spin_->setRange(0, 2000000000);
   restart_step_spin_->setValue(0);
   restart_step_spin_->setToolTip(
-      QStringLiteral("0 = 从头算。\n"
-                     "中断后续算：填日志里 [checkpoint] wrote Restart step=N 的 N，再点「开始计算」。\n"
-                     "须用同项目、同粒子 Reload；续算会读上一次 runs 下 restart/（见黄色说明）。"));
-  af->addRow(QStringLiteral("续算步号（0=新算）"), restart_step_spin_);
+      QStringLiteral("0 = 从头新算。\n"
+                     "推荐：点右侧「选择已有断点…」从磁盘列表里选，勿手抄日志。\n"
+                     "也可手填日志 `wrote Restart step=N` 的 N。"));
+  pick_checkpoint_btn_ = new QPushButton(QStringLiteral("选择已有断点…"));
+  pick_checkpoint_btn_->setToolTip(
+      QStringLiteral("扫描本项目 runs/ 下已保存的 Restart_*.xml，列表显示步号与物理时间，选中后自动填入续算步号。"));
+  connect(pick_checkpoint_btn_, &QPushButton::clicked, this, &MainWindow::pickExistingCheckpoint);
+  {
+    auto *row = new QWidget;
+    auto *hl = new QHBoxLayout(row);
+    hl->setContentsMargins(0, 0, 0, 0);
+    hl->addWidget(restart_step_spin_, 1);
+    hl->addWidget(pick_checkpoint_btn_);
+    af->addRow(QStringLiteral("续算步号（0=新算）"), row);
+  }
   auto *adv_note = new QLabel(
       QStringLiteral("静水沉降：默认已按速度安静（U_quiet=0.005）自动结束，上面几项一般不用改。\n"
-                     "最大时长只是上限；dt 塌缩时也会提前停。详见 physics_contract/SETTLE_PHYSICS_EXIT.md。\n"
-                     "「前处理松弛 VTP 间隔」≠ 后处理帧数。\n"
-                     "断点续算：停止后看日志 step=N → 填「续算步号」→ 再开始计算（自然对流/刚体搅拌）。"));
+                     "断点：用「断点间隔（物理时间）」控制多久存一次；用「选择已有断点」查看可选 step。\n"
+                     "成功续算日志会出现 `[ophelie][restart] active t=…`（不应从 t=0 再起）。"));
   adv_note->setWordWrap(true);
   af->addRow(adv_note);
   pwd_btn_ = new QPushButton(QStringLiteral("账号与权限…"));
@@ -1086,9 +1102,11 @@ QWidget *MainWindow::buildRunPage() {
   bar->addWidget(run_status_, 1);
   lay->addLayout(bar);
   auto *resume_hint = new QLabel(
-      QStringLiteral("【中断后续算】到「前处理→参数→高级」：勾选「写入断点」、记下日志 "
-                     "`wrote Restart step=N`，把「续算步号」设为 N，再点「开始计算」。\n"
-                     "适用于自然对流 / 刚体机械搅拌。专项算例请重新完整计算；已写出的 VTP 可在「后处理」查看。"));
+      QStringLiteral("【断点续算】Reload（生成粒子）≠ Restart（计算中断点）。\n"
+                     "① 高级页勾选「写入断点」并设「断点间隔（物理时间）」→ ② 计算/停止 → "
+                     "③「选择已有断点…」点选一步（或手填 step）→ ④ 再「开始计算」。\n"
+                     "软件会自动从旧 runs/ 拷贝 Restart。若仍从 t=0 起步，说明未选中有效断点。"
+                     "仅自然对流(有功率) / 刚体搅拌。"));
   resume_hint->setWordWrap(true);
   resume_hint->setStyleSheet(QStringLiteral("color:#333;background:#fff8e1;padding:6px;border:1px solid #ffe082;"));
   lay->addWidget(resume_hint);
@@ -1470,7 +1488,7 @@ QString MainWindow::cadImportToolPath() const {
 }
 
 bool MainWindow::convertCadToStl(const QString &cadPath, const QString &stlOutPath,
-                                 const QString &reportPath, QString *error) const {
+                                 const QString &reportPath, QString *error, QString *info) const {
   const QString tool = cadImportToolPath();
   if (tool.isEmpty()) {
     if (error)
@@ -1483,58 +1501,92 @@ bool MainWindow::convertCadToStl(const QString &cadPath, const QString &stlOutPa
   double lin_m = 1.0e-4;
   if (project_.dpM() > 0.0) lin_m = std::min(0.1 * project_.dpM(), 1.0e-4);
 
-  QStringList args;
-  args << QStringLiteral("--input") << cadPath << QStringLiteral("--output") << stlOutPath
-       << QStringLiteral("--report") << reportPath << QStringLiteral("--output-unit")
-       << QStringLiteral("mm") << QStringLiteral("--linear-deflection-m") << QString::number(lin_m, 'g', 8)
-       << QStringLiteral("--angular-deflection-rad") << QStringLiteral("0.2")
-       << QStringLiteral("--mode") << QStringLiteral("volume");
+  auto runMode = [&](const QString &mode, QString *detail_out, QString *code_out) -> int {
+    QFile::remove(stlOutPath);
+    QStringList args;
+    args << QStringLiteral("--input") << cadPath << QStringLiteral("--output") << stlOutPath
+         << QStringLiteral("--report") << reportPath << QStringLiteral("--output-unit")
+         << QStringLiteral("mm") << QStringLiteral("--linear-deflection-m") << QString::number(lin_m, 'g', 8)
+         << QStringLiteral("--angular-deflection-rad") << QStringLiteral("0.2")
+         << QStringLiteral("--mode") << mode;
 
-  QProcess proc;
-  proc.setProcessChannelMode(QProcess::MergedChannels);
-  proc.start(tool, args);
-  if (!proc.waitForStarted(10000)) {
-    if (error) *error = QStringLiteral("无法启动 CAD 转换工具: %1").arg(tool);
-    return false;
-  }
-  // Large CAD may take a while; keep UI responsive (cap 10 minutes).
-  const qint64 deadline = QDateTime::currentMSecsSinceEpoch() + 10LL * 60LL * 1000LL;
-  while (!proc.waitForFinished(200)) {
-    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-    if (proc.state() == QProcess::NotRunning) break;
-    if (QDateTime::currentMSecsSinceEpoch() > deadline) {
-      proc.kill();
-      proc.waitForFinished(3000);
-      if (error) *error = QStringLiteral("CAD 转换超时（>10 分钟）");
-      return false;
+    QProcess proc;
+    proc.setProcessChannelMode(QProcess::MergedChannels);
+    proc.start(tool, args);
+    if (!proc.waitForStarted(10000)) {
+      if (detail_out) *detail_out = QStringLiteral("无法启动 CAD 转换工具: %1").arg(tool);
+      return -1;
     }
-  }
-
-  const QByteArray out = proc.readAllStandardOutput() + proc.readAllStandardError();
-  if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+    const qint64 deadline = QDateTime::currentMSecsSinceEpoch() + 10LL * 60LL * 1000LL;
+    while (!proc.waitForFinished(200)) {
+      QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+      if (proc.state() == QProcess::NotRunning) break;
+      if (QDateTime::currentMSecsSinceEpoch() > deadline) {
+        proc.kill();
+        proc.waitForFinished(3000);
+        if (detail_out) *detail_out = QStringLiteral("CAD 转换超时（>10 分钟）");
+        return -2;
+      }
+    }
+    const QByteArray out = proc.readAllStandardOutput() + proc.readAllStandardError();
     QString detail = QString::fromLocal8Bit(out).trimmed();
+    QString code;
     if (QFileInfo::exists(reportPath)) {
       QFile rf(reportPath);
       if (rf.open(QIODevice::ReadOnly)) {
         const auto doc = QJsonDocument::fromJson(rf.readAll());
         const auto o = doc.object();
         const QString msg = o.value(QStringLiteral("error_message")).toString();
-        const QString code = o.value(QStringLiteral("error_code")).toString();
+        code = o.value(QStringLiteral("error_code")).toString();
         const QString stage = o.value(QStringLiteral("error_stage")).toString();
-        if (!msg.isEmpty()) {
-          detail = QStringLiteral("[%1/%2] %3").arg(code, stage, msg);
-        }
+        if (!msg.isEmpty()) detail = QStringLiteral("[%1/%2] %3").arg(code, stage, msg);
       }
     }
-    if (error)
-      *error = QStringLiteral("CAD 转换失败 (exit %1): %2").arg(proc.exitCode()).arg(detail);
-    return false;
+    if (detail_out) *detail_out = detail;
+    if (code_out) *code_out = code;
+    if (proc.exitStatus() != QProcess::NormalExit) return -3;
+    return proc.exitCode();
+  };
+
+  QString detail;
+  QString code;
+  int rc = runMode(QStringLiteral("volume"), &detail, &code);
+  if (rc == 0 && QFileInfo::exists(stlOutPath) && QFileInfo(stlOutPath).size() > 0) {
+    if (info) info->clear();
+    return true;
   }
-  if (!QFileInfo::exists(stlOutPath) || QFileInfo(stlOutPath).size() <= 0) {
-    if (error) *error = QStringLiteral("转换未生成有效 STL: %1").arg(stlOutPath);
-    return false;
+
+  // IGES/STEP surface exports often fail closed-volume check — retry as display mesh.
+  const bool open_vol = (code == QStringLiteral("VOLUME_OPEN")) ||
+                        detail.contains(QStringLiteral("VOLUME_OPEN"), Qt::CaseInsensitive) ||
+                        detail.contains(QStringLiteral("not a closed solid"), Qt::CaseInsensitive);
+  if (open_vol) {
+    QString detail2;
+    QString code2;
+    rc = runMode(QStringLiteral("preview"), &detail2, &code2);
+    if (rc == 0 && QFileInfo::exists(stlOutPath) && QFileInfo(stlOutPath).size() > 0) {
+      if (info)
+        *info = QStringLiteral(
+            "该 CAD（常见于 IGES）不是封闭实体，已按「曲面预览」转为 STL，可用于装配显示。\n"
+            "若要用该几何做熔体填充，请在 SolidWorks 等软件中导出封闭实体 STEP，"
+            "或继续用「参数化圆柱」生成粒子。");
+      return true;
+    }
+    detail = detail2.isEmpty() ? detail : detail2;
   }
-  return true;
+
+  if (error) {
+    if (open_vol) {
+      *error = QStringLiteral(
+                   "CAD 不是封闭实体，且预览转换也失败。\n"
+                   "IGES 经常只含曲面/开壳；请改为导出封闭实体 STEP，或先导出 STL。\n"
+                   "技术信息: %1")
+                   .arg(detail);
+    } else {
+      *error = QStringLiteral("CAD 转换失败 (exit %1): %2").arg(rc).arg(detail);
+    }
+  }
+  return false;
 }
 
 void MainWindow::onCaseChanged(int index) {
@@ -1819,9 +1871,10 @@ void MainWindow::refreshUiFromProject() {
   if (isValidationProject()) {
     status_mode_->setText(QStringLiteral("模式: %1").arg(project_.projectName()));
     prep_hint_->setPlainText(
-        QStringLiteral("专项算例：多数直跑专用二进制；冷坩埚搅拌 EM / TEAM7 需先生成粒子（Reload）。\n"
-                       "参数面板只读。对比写入 runs/…/validation_report.json 与 metrics/；\n"
-                       "后处理可查看粒子帧与场着色（若本算例写出了 VTP）。"));
+        QStringLiteral("专项算例（出厂参数已锁定）：选好算例后直接点「开始计算」即可，无需改参数页。\n"
+                       "Zheng 等多数算例直跑专用二进制；冷坩埚搅拌 EM / TEAM7 需先生成粒子（Reload）。\n"
+                       "对比写入 runs/…/validation_report.json；后处理可看粒子帧（若写出了 VTP）。\n"
+                       "整案约数十分钟属正常，请勿中途清空 runs/ 目录。"));
   } else if (project_.stirringEnabled()) {
     status_mode_->setText(project_.paddleIsRigid()
                               ? QStringLiteral("模式: 机械搅拌 / 刚体桨")
@@ -2472,56 +2525,64 @@ void MainWindow::showRunSettingsSummary() {
   applyParamsToProject();
   QStringList lines;
   lines << QStringLiteral("【项目】%1").arg(project_name_edit_ ? project_name_edit_->text().trimmed() : project_.projectName());
-  lines << QStringLiteral("【工况】%1").arg(project_.stirringEnabled() ? QStringLiteral("机械搅拌") : QStringLiteral("自然对流"));
   lines << QStringLiteral("【设备】%1").arg(top_backend_box_ ? top_backend_box_->currentText() : project_.backend());
-  lines << QStringLiteral("【加热】%1").arg(heat_mode_ ? heat_mode_->currentText() : project_.heatingMode());
-  lines << QStringLiteral("【冷却边界】%1").arg(cooling_mode_ ? cooling_mode_->currentText() : project_.thermalBoundaryMode());
-  if (cooling_mode_ && cooling_mode_->currentData().toString() == QStringLiteral("french_natural")) {
-    lines << QStringLiteral("  h_side/bottom/free: %1 / %2 / %3 W/m²K")
-                 .arg(h_side_spin_ ? h_side_spin_->value() : 0)
-                 .arg(h_bottom_spin_ ? h_bottom_spin_->value() : 0)
-                 .arg(h_free_spin_ ? h_free_spin_->value() : 0);
-    lines << QStringLiteral("  ε=%1  Tcool=%2 K")
-                 .arg(emissivity_spin_ ? emissivity_spin_->value() : 0)
-                 .arg(t_cool_spin_ ? t_cool_spin_->value() : 0);
-  }
-  lines << QStringLiteral("熔体液面高度: %1 mm").arg(melt_mm_ ? melt_mm_->value() : 0);
-  lines << QStringLiteral("初始温度: %1 K").arg(t0_spin_ ? t0_spin_->value() : 0);
-  lines << QStringLiteral("功率: %1 kW").arg(power_kw_ ? power_kw_->value() : 0);
-  lines << QStringLiteral("粒子间距: %1 mm").arg(dp_mm_ ? dp_mm_->value() : 0);
-  lines << QStringLiteral("结束时间: %1 s").arg(end_spin_ ? end_spin_->value() : 0);
-  lines << QStringLiteral("后处理帧间隔: %1 s").arg(out_int_spin_ ? out_int_spin_->value() : 0);
-  lines << QStringLiteral("静水沉降上限: %1 s").arg(hydro_spin_ ? hydro_spin_->value() : 0);
-  lines << QStringLiteral("沉降 U_quiet: %1 m/s").arg(hydro_u_quiet_spin_ ? hydro_u_quiet_spin_->value() : 0, 0, 'g', 4);
-  lines << QStringLiteral("沉降安静步数: %1").arg(hydro_quiet_steps_spin_ ? hydro_quiet_steps_spin_->value() : 0);
-  lines << QStringLiteral("沉降最短时间: %1 s").arg(hydro_min_time_spin_ ? hydro_min_time_spin_->value() : 0);
-  if (project_.stirringEnabled()) {
-    lines << QStringLiteral("转速: %1 rpm").arg(rpm_spin_ ? rpm_spin_->value() : 0);
-    {
-      const double melt = melt_mm_ ? melt_mm_->value() : 0;
-      const double pbot = paddle_h_mm_ ? paddle_h_mm_->value() : 0;
-      lines << QStringLiteral("桨底高度: %1 mm；浸深: %2 mm").arg(pbot, 0, 'f', 1).arg(melt - pbot, 0, 'f', 1);
+  if (isValidationProject()) {
+    lines << QStringLiteral("【工况】专项验证 — 出厂参数已锁定（一键运行）");
+    lines << project_.acceptanceSummary();
+    lines << QStringLiteral("case.json: %1").arg(project_.casePath());
+  } else {
+    lines << QStringLiteral("【工况】%1").arg(project_.stirringEnabled() ? QStringLiteral("机械搅拌") : QStringLiteral("自然对流"));
+    lines << QStringLiteral("【加热】%1").arg(heat_mode_ ? heat_mode_->currentText() : project_.heatingMode());
+    lines << QStringLiteral("【冷却边界】%1").arg(cooling_mode_ ? cooling_mode_->currentText() : project_.thermalBoundaryMode());
+    if (cooling_mode_ && cooling_mode_->currentData().toString() == QStringLiteral("french_natural")) {
+      lines << QStringLiteral("  h_side/bottom/free: %1 / %2 / %3 W/m²K")
+                   .arg(h_side_spin_ ? h_side_spin_->value() : 0)
+                   .arg(h_bottom_spin_ ? h_bottom_spin_->value() : 0)
+                   .arg(h_free_spin_ ? h_free_spin_->value() : 0);
+      lines << QStringLiteral("  ε=%1  Tcool=%2 K")
+                   .arg(emissivity_spin_ ? emissivity_spin_->value() : 0)
+                   .arg(t_cool_spin_ ? t_cool_spin_->value() : 0);
     }
+    lines << QStringLiteral("熔体液面高度: %1 mm").arg(melt_mm_ ? melt_mm_->value() : 0);
+    lines << QStringLiteral("初始温度: %1 K").arg(t0_spin_ ? t0_spin_->value() : 0);
+    lines << QStringLiteral("功率: %1 kW").arg(power_kw_ ? power_kw_->value() : 0);
+    lines << QStringLiteral("粒子间距: %1 mm").arg(dp_mm_ ? dp_mm_->value() : 0);
+    lines << QStringLiteral("结束时间: %1 s").arg(end_spin_ ? end_spin_->value() : 0);
+    lines << QStringLiteral("后处理帧间隔: %1 s").arg(out_int_spin_ ? out_int_spin_->value() : 0);
+    lines << QStringLiteral("静水沉降上限: %1 s").arg(hydro_spin_ ? hydro_spin_->value() : 0);
+    lines << QStringLiteral("沉降 U_quiet: %1 m/s").arg(hydro_u_quiet_spin_ ? hydro_u_quiet_spin_->value() : 0, 0, 'g', 4);
+    lines << QStringLiteral("沉降安静步数: %1").arg(hydro_quiet_steps_spin_ ? hydro_quiet_steps_spin_->value() : 0);
+    lines << QStringLiteral("沉降最短时间: %1 s").arg(hydro_min_time_spin_ ? hydro_min_time_spin_->value() : 0);
+    if (project_.stirringEnabled()) {
+      lines << QStringLiteral("转速: %1 rpm").arg(rpm_spin_ ? rpm_spin_->value() : 0);
+      {
+        const double melt = melt_mm_ ? melt_mm_->value() : 0;
+        const double pbot = paddle_h_mm_ ? paddle_h_mm_->value() : 0;
+        lines << QStringLiteral("桨底高度: %1 mm；浸深: %2 mm").arg(pbot, 0, 'f', 1).arg(melt - pbot, 0, 'f', 1);
+      }
+    }
+    lines << QStringLiteral("密度 ρ: %1").arg(rho_spin_ ? rho_spin_->value() : 0);
+    lines << QStringLiteral("粘度 μ: %1").arg(mu_spin_ ? mu_spin_->value() : 0);
+    lines << QStringLiteral("比热 cp: %1").arg(cp_spin_ ? cp_spin_->value() : 0);
+    lines << QStringLiteral("导热 k: %1").arg(k_spin_ ? k_spin_->value() : 0);
+    lines << QStringLiteral("电导率 σ: %1").arg(sigma_spin_ ? sigma_spin_->value() : 0);
+    lines << QStringLiteral("频率: %1 Hz").arg(freq_spin_ ? freq_spin_->value() : 0);
+    lines << QStringLiteral("电流: %1 A").arg(current_spin_ ? current_spin_->value() : 0);
+    lines << QStringLiteral("松弛步数: %1").arg(relax_spin_ ? relax_spin_->value() : 0);
+    lines << QStringLiteral("前处理松弛 VTP: 每 %1 步（仅前处理）").arg(vtp_every_spin_ ? vtp_every_spin_->value() : 0);
+    lines << QStringLiteral("冷却边界: %1").arg(cooling_mode_ ? cooling_mode_->currentText() : QString());
+    const QString reload = latestPreparedReloadDir();
+    lines << QStringLiteral("Reload 目录: %1").arg(reload.isEmpty() ? QStringLiteral("(未找到，请先生成粒子)") : reload);
+    lines << QStringLiteral("case.json: %1").arg(project_.casePath());
   }
-  lines << QStringLiteral("密度 ρ: %1").arg(rho_spin_ ? rho_spin_->value() : 0);
-  lines << QStringLiteral("粘度 μ: %1").arg(mu_spin_ ? mu_spin_->value() : 0);
-  lines << QStringLiteral("比热 cp: %1").arg(cp_spin_ ? cp_spin_->value() : 0);
-  lines << QStringLiteral("导热 k: %1").arg(k_spin_ ? k_spin_->value() : 0);
-  lines << QStringLiteral("电导率 σ: %1").arg(sigma_spin_ ? sigma_spin_->value() : 0);
-  lines << QStringLiteral("频率: %1 Hz").arg(freq_spin_ ? freq_spin_->value() : 0);
-  lines << QStringLiteral("电流: %1 A").arg(current_spin_ ? current_spin_->value() : 0);
-  lines << QStringLiteral("松弛步数: %1").arg(relax_spin_ ? relax_spin_->value() : 0);
-  lines << QStringLiteral("前处理松弛 VTP: 每 %1 步（仅前处理）").arg(vtp_every_spin_ ? vtp_every_spin_->value() : 0);
-  lines << QStringLiteral("冷却边界: %1").arg(cooling_mode_ ? cooling_mode_->currentText() : QString());
-  const QString reload = latestPreparedReloadDir();
-  lines << QStringLiteral("Reload 目录: %1").arg(reload.isEmpty() ? QStringLiteral("(未找到，请先生成粒子)") : reload);
-  lines << QStringLiteral("case.json: %1").arg(project_.casePath());
 
   QDialog dlg(this);
-  dlg.setWindowTitle(QStringLiteral("当前设置汇总"));
+  dlg.setWindowTitle(isValidationProject() ? QStringLiteral("专项算例出厂参数") : QStringLiteral("当前设置汇总"));
   dlg.resize(560, 520);
   auto *vl = new QVBoxLayout(&dlg);
-  auto *hint = new QLabel(QStringLiteral("以下为即将用于计算的全部关键设置，请确认无误。"));
+  auto *hint = new QLabel(isValidationProject()
+                              ? QStringLiteral("本算例参数已出厂锁定，甲方无需修改。确认设备后即可开始计算。")
+                              : QStringLiteral("以下为即将用于计算的全部关键设置，请确认无误。"));
   hint->setWordWrap(true);
   vl->addWidget(hint);
   auto *text = new QPlainTextEdit;
@@ -3081,6 +3142,94 @@ void MainWindow::clearRunMonitors() {
   statusBar()->showMessage(QStringLiteral("已清空时间步 / 日志 / 监控"), 3000);
 }
 
+void MainWindow::pickExistingCheckpoint() {
+  if (project_.projectDir().isEmpty()) {
+    QMessageBox::information(this, QStringLiteral("选择断点"), QStringLiteral("请先打开项目 / case.json。"));
+    return;
+  }
+  QStringList roots;
+  const QString custom = project_.resultsRoot().trimmed();
+  if (!custom.isEmpty()) roots << custom;
+  roots << QDir(project_.projectDir()).filePath(QStringLiteral("runs"));
+
+  struct Row {
+    qint64 step = 0;
+    double t = -1.0;
+    QString run_id;
+    QString path;
+  };
+  QList<Row> rows;
+  const QRegularExpression re(QStringLiteral("^Restart_(\\d+)\\.xml$"));
+  for (const QString &root : roots) {
+    QDir root_dir(root);
+    if (!root_dir.exists()) continue;
+    const auto run_dirs = root_dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::Reversed);
+    for (const QString &run_id : run_dirs) {
+      const QStringList ckpt_dirs = {
+          root_dir.filePath(run_id + QStringLiteral("/restart")),
+          root_dir.filePath(run_id + QStringLiteral("/solver_out/restart")),
+      };
+      for (const QString &ckpt_dir : ckpt_dirs) {
+        QDir d(ckpt_dir);
+        if (!d.exists()) continue;
+        const auto files = d.entryList({QStringLiteral("Restart_*.xml")}, QDir::Files, QDir::Name);
+        for (const QString &fn : files) {
+          const auto m = re.match(fn);
+          if (!m.hasMatch()) continue;
+          Row r;
+          r.step = m.captured(1).toLongLong();
+          r.run_id = run_id;
+          r.path = d.filePath(fn);
+          QFile f(r.path);
+          if (f.open(QIODevice::ReadOnly)) {
+            const QByteArray head = f.read(4096);
+            const QRegularExpression tre(QStringLiteral("restart_time\\s*=\\s*\"([^\"]+)\""));
+            const auto tm = tre.match(QString::fromUtf8(head));
+            if (tm.hasMatch()) r.t = tm.captured(1).toDouble();
+          }
+          rows.push_back(r);
+        }
+      }
+    }
+  }
+  if (rows.isEmpty()) {
+    QMessageBox::information(
+        this, QStringLiteral("选择断点"),
+        QStringLiteral("未在 runs/ 下找到 Restart_*.xml。\n"
+                       "请先勾选「写入断点」、设好「断点间隔（物理时间）」并完成至少一段计算。"));
+    return;
+  }
+  std::sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) {
+    if (a.step != b.step) return a.step > b.step;
+    return a.run_id > b.run_id;
+  });
+
+  QDialog dlg(this);
+  dlg.setWindowTitle(QStringLiteral("选择已有断点"));
+  dlg.resize(640, 420);
+  auto *vl = new QVBoxLayout(&dlg);
+  vl->addWidget(new QLabel(QStringLiteral("按步号从新到旧排列。选中后点确定，将填入「续算步号」。")));
+  auto *list = new QListWidget;
+  for (const Row &r : rows) {
+    const QString ttxt = r.t >= 0 ? QStringLiteral("t=%1 s").arg(r.t, 0, 'g', 6) : QStringLiteral("t=?");
+    auto *it = new QListWidgetItem(
+        QStringLiteral("step=%1  %2  来自 runs/%3\n%4").arg(r.step).arg(ttxt).arg(r.run_id, r.path));
+    it->setData(Qt::UserRole, QVariant::fromValue(r.step));
+    list->addItem(it);
+  }
+  list->setCurrentRow(0);
+  vl->addWidget(list, 1);
+  auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+  vl->addWidget(bb);
+  connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+  connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+  connect(list, &QListWidget::itemDoubleClicked, &dlg, &QDialog::accept);
+  if (dlg.exec() != QDialog::Accepted || !list->currentItem() || !restart_step_spin_) return;
+  const qint64 step = list->currentItem()->data(Qt::UserRole).toLongLong();
+  restart_step_spin_->setValue(static_cast<int>(std::min<qint64>(step, 2000000000)));
+  statusBar()->showMessage(QStringLiteral("已选择续算步号 step=%1").arg(step), 6000);
+}
+
 void MainWindow::refreshMonitorFromCsv() {
   QStringList chunks;
   const QString mon_path =
@@ -3162,19 +3311,30 @@ void MainWindow::runSolver() {
   if (project_.casePath().isEmpty()) return;
   applyParamsToProject();
   // 仅当「计算」页主动检查过后才跳过汇总；前处理检查不算。
+  // 专项验证：出厂 argv 已锁定 → 静默校验后一键开跑，不弹产品参数确认。
   if (!run_check_acked_) {
-    showRunSettingsSummary();
-    const auto confirm = QMessageBox::question(
-        this, QStringLiteral("开始计算"),
-        QStringLiteral("尚未在计算页点击「检查输入」。确认按上述设置开始计算？"),
-        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
-    if (confirm != QMessageBox::Yes) return;
-    QString summary;
-    if (!runLocalValidation(&summary)) {
-      QMessageBox::warning(this, QStringLiteral("检查未通过"), summary);
-      return;
+    if (isValidationProject()) {
+      QString summary;
+      if (!runLocalValidation(&summary)) {
+        QMessageBox::warning(this, QStringLiteral("检查未通过"), summary);
+        return;
+      }
+      run_check_acked_ = true;
+      statusBar()->showMessage(QStringLiteral("专项算例出厂参数已锁定，开始计算…"), 5000);
+    } else {
+      showRunSettingsSummary();
+      const auto confirm = QMessageBox::question(
+          this, QStringLiteral("开始计算"),
+          QStringLiteral("尚未在计算页点击「检查输入」。确认按上述设置开始计算？"),
+          QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+      if (confirm != QMessageBox::Yes) return;
+      QString summary;
+      if (!runLocalValidation(&summary)) {
+        QMessageBox::warning(this, QStringLiteral("检查未通过"), summary);
+        return;
+      }
+      run_check_acked_ = true;
     }
-    run_check_acked_ = true;
   }
   if (!isValidationProject()) {
     const double end_s = project_.endTimeS();
@@ -3336,7 +3496,8 @@ void MainWindow::importStlForSelected() {
     const QString report_tmp = job + QLatin1Char('/') + base + QStringLiteral("_import.json");
 
     setBusyProgress(true, QStringLiteral("正在转换 CAD → STL…"), -1);
-    const bool ok = convertCadToStl(path, stl_tmp, report_tmp, &err);
+    QString info;
+    const bool ok = convertCadToStl(path, stl_tmp, report_tmp, &err, &info);
     setBusyProgress(false);
 
     if (!ok) {
@@ -3358,6 +3519,10 @@ void MainWindow::importStlForSelected() {
     QFile::copy(report_tmp, report_dest);
     QDir(job).removeRecursively();
     stl_to_import = stl_dest;
+    if (!info.isEmpty()) {
+      QMessageBox::information(this, QStringLiteral("CAD 已按曲面导入"), info);
+      appendPrepLog(QStringLiteral("[CAD] %1").arg(info.split(QLatin1Char('\n')).value(0)));
+    }
   }
 
   if (!project_.setRoleStl(role, stl_to_import, &err)) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDialog>
+#include <QJsonObject>
 #include <QString>
 
 class QPlainTextEdit;
@@ -14,6 +15,8 @@ public:
 
 private:
   void appendLog(const QString &line);
+  /** Extract the final {"ok":…} report from mixed event/log/JSON stdout. */
+  static QJsonObject parseReportJson(const QString &out);
   QString runSolverJson(const QStringList &args, int *exitCode, int timeoutMs = 120000);
   void onExport();
   void onImportBuoyancy();

@@ -18,19 +18,39 @@
     "binary_key": "val_zheng",
     "case_id": "zheng_fig12_z2_n48",
     "case_kind": "validation",
+    "client_one_click": true,
     "docs": [
         "tests/extra_source_and_tests/2d_examples/test_2d_ophelie_zheng_fig12_cht/README.md",
         "docs/ophelie/tests/FSI-thermal/README.md"
     ],
     "geometry": {
+        "T_bottom": 1,
+        "T_top": 0,
+        "X": "[0, 3] periodic (paper z)",
+        "Y_fluid": "[-0.5, 0]",
+        "Y_solid": "[0, 0.5]",
         "thermocouple_offset_m": {
             "x": 0,
             "y": 0,
             "z": 0.06
         }
     },
+    "locked_physics": {
+        "ax": 1,
+        "c0": 31.25,
+        "cp": 1,
+        "end_time_s": 80.1,
+        "kf": 0.015,
+        "ks": 0.005,
+        "layers": "two",
+        "mode": "coupled",
+        "mu": 0.01,
+        "n": 48,
+        "note": "文献 Fig.12 出厂冻结；GUI 参数页只读，勿改自然对流产品参数",
+        "rho": 1
+    },
     "metric": {
-        "gates": "compare profiles.csv to formal reference/ via compare_profiles.py (no auto exit gate)",
+        "gates": "compare profiles.csv to formal reference/ via compare_profiles.py (soft ≤10% note)",
         "literature_note": "DOI 10.1016/j.ijheatmasstransfer.2014.11.052",
         "primary": "offline_profile_compare"
     },

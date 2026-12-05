@@ -77,16 +77,16 @@ def export_templates(out_dir: Path) -> dict[str, Any]:
         dest = out_dir / src.name
         shutil.copy2(src, dest)
         copied.append(str(dest))
-    readme = out_dir / "README_二次开发_zh.txt"
+    readme = out_dir / "README_secondary_dev.txt"
     readme.write_text(
-        "OPHELIE 二次开发模板（浮力 / 桨本构）\n"
-        "====================================\n"
-        "1. 只改文件中标注 CLIENT SECONDARY DEVELOPMENT 的区域。\n"
-        "2. 在桌面软件「二次开发…」→「导入并应用」覆盖系统槽文件。\n"
-        "3. 再点「重新编译求解器」；成功后工况里选「自定义」。\n"
-        "4. 这不是 Fluent 热加载 UDF：必须重编 nc_run / stir_f0 / stir_f1。\n"
-        f"槽目录: {SLOT_DIR}\n"
-        f"构建目录: {DEFAULT_BUILD}\n",
+        "OPHELIE secondary-dev templates (buoyancy / paddle constitutive)\n"
+        "==============================================================\n"
+        "1. Edit only the CLIENT SECONDARY DEVELOPMENT regions.\n"
+        "2. In the desktop app: Secondary-dev… → Import & apply (overwrites slot headers).\n"
+        "3. Rebuild the solver; then select Custom in the case UI.\n"
+        "4. Not a Fluent hot-load UDF: you must rebuild nc_run / stir_f0 / stir_f1.\n"
+        f"Slot dir: {SLOT_DIR}\n"
+        f"Build dir: {DEFAULT_BUILD}\n",
         encoding="utf-8",
     )
     return {"ok": True, "out_dir": str(out_dir), "files": copied, "readme": str(readme)}
@@ -136,15 +136,17 @@ def rebuild(kind: str, *, jobs: int | None = None) -> dict[str, Any]:
     j = jobs if jobs and jobs > 0 else max(1, (os.cpu_count() or 4))
     targets = list(SLOTS[kind]["cmake_targets"])
     cmd = ["cmake", "--build", str(build), "--target", *targets, "-j", str(j)]
-    emit("info", stage="secondary_dev", message=f"rebuild {' '.join(targets)} in {build}")
+    # Progress on stderr only — final report JSON goes to stdout (desktop parses it).
+    log(f"rebuild {' '.join(targets)} in {build}")
     log(f"$ {' '.join(cmd)}")
     proc = subprocess.run(cmd, cwd=str(build), capture_output=True, text=True)
     out = (proc.stdout or "")[-8000:]
     err = (proc.stderr or "")[-4000:]
     ok = proc.returncode == 0
     if ok:
-        emit("info", stage="secondary_dev", message=f"rebuild OK kind={kind}")
+        log(f"rebuild OK kind={kind}")
     else:
+        log(f"rebuild failed rc={proc.returncode}")
         emit("error", stage="secondary_dev", message=f"rebuild failed rc={proc.returncode}")
     return {
         "ok": ok,

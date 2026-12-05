@@ -30,6 +30,146 @@ def _resolve_data_path(rel_or_abs: str | None) -> Path | None:
     return p if p.is_absolute() else cand
 
 
+def _restart_xml_name(step: int) -> str:
+    """Match SPHinXsys RestartIO::padValueWithZeros(..., 10)."""
+    return f"Restart_{int(step):010d}.xml"
+
+
+def _restart_dir_candidates(run_folder: Path) -> list[Path]:
+    """NC writes <run>/restart; rigid stir writes <run>/solver_out/restart."""
+    return [run_folder / "restart", run_folder / "solver_out" / "restart"]
+
+
+def _find_restart_source(
+    run_dir: Path, restart_step: int, explicit: str | Path | None = None
+) -> Path | None:
+    """Locate a prior run's restart/ folder that contains Restart_<step>.xml."""
+    name = _restart_xml_name(restart_step)
+    if explicit:
+        p = Path(str(explicit)).expanduser()
+        if (p / name).is_file():
+            return p.resolve()
+        if p.is_file() and p.name.startswith("Restart_") and p.suffix == ".xml":
+            return p.parent.resolve()
+        if p.is_dir():
+            for cand in _restart_dir_candidates(p):
+                if (cand / name).is_file():
+                    return cand.resolve()
+    parent = run_dir.parent
+    if not parent.is_dir():
+        return None
+    siblings = sorted(
+        (d for d in parent.iterdir() if d.is_dir() and d.resolve() != run_dir.resolve()),
+        key=lambda d: d.name,
+        reverse=True,
+    )
+    for d in siblings:
+        for cand in _restart_dir_candidates(d):
+            if (cand / name).is_file():
+                return cand.resolve()
+    return None
+
+
+def _stage_restart_into(dst_dir: Path, src_dir: Path, restart_step: int) -> list[str]:
+    """Copy Restart XML (+ matching sidecars) into the new run so default restart-dir works."""
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    name = _restart_xml_name(restart_step)
+    src = src_dir / name
+    if not src.is_file():
+        raise FileNotFoundError(str(src))
+    shutil.copy2(src, dst_dir / name)
+    copied = [str(dst_dir / name)]
+    src_side = src_dir / "sidecars"
+    if src_side.is_dir():
+        dst_side = dst_dir / "sidecars"
+        dst_side.mkdir(parents=True, exist_ok=True)
+        for f in src_side.glob(f"*{restart_step}*"):
+            if f.is_file():
+                shutil.copy2(f, dst_side / f.name)
+                copied.append(str(dst_side / f.name))
+    return copied
+
+
+def _append_checkpoint_cli(
+    cmd: list[str],
+    run_cfg: dict[str, Any],
+    effective: dict[str, Any],
+    *,
+    interval_fallback_s: float,
+) -> bool:
+    """Append --write-checkpoints / --checkpoint-interval when enabled in case.run."""
+    try:
+        ckpt_iv = float(run_cfg.get("checkpoint_interval_s", 0) or 0)
+    except (TypeError, ValueError):
+        ckpt_iv = 0.0
+    write_ckpt = bool(run_cfg.get("write_checkpoints", False)) or ckpt_iv > 0
+    if not write_ckpt:
+        return False
+    if ckpt_iv <= 0:
+        ckpt_iv = max(float(interval_fallback_s or 0.0), 0.3)
+    cmd.append("--write-checkpoints")
+    cmd.append(f"--checkpoint-interval={ckpt_iv}")
+    effective["checkpoint_interval_s"] = ckpt_iv
+    effective["write_checkpoints"] = True
+    emit(
+        "info",
+        stage="run",
+        message=(
+            f"断点已开启：每 {ckpt_iv} s（物理时间）写 Restart_*.xml 到本 run 的 restart/；"
+            "墙钟秒数不算间隔。首次写入约在 t≥间隔 之后。"
+        ),
+    )
+    return True
+
+
+def _prepare_restart_resume(
+    run_cfg: dict[str, Any],
+    run_dir: Path,
+    *,
+    dest_restart_dir: Path,
+) -> tuple[int, Path | None, str | None]:
+    """
+    If run.restart_step>0, stage prior Restart_* into this run's restart folder.
+
+    Returns (restart_step, staged_dir_or_None, error_message_or_None).
+    Reload.xml (prepare) is NOT used for mid-run resume — only RestartIO files.
+    """
+    try:
+        restart_step = int(run_cfg.get("restart_step", 0) or 0)
+    except (TypeError, ValueError):
+        restart_step = 0
+    if restart_step <= 0:
+        return 0, None, None
+    explicit = run_cfg.get("restart_dir") or run_cfg.get("checkpoint_dir")
+    src = _find_restart_source(run_dir, restart_step, explicit)
+    if src is None:
+        return (
+            restart_step,
+            None,
+            (
+                f"续算步号 restart_step={restart_step}，但在同项目 runs/ 下找不到 "
+                f"{_restart_xml_name(restart_step)}。"
+                "请确认上次计算已勾选「写入断点」，并在日志中出现 "
+                "`[ophelie][restart][checkpoint] wrote Restart step=N`；"
+                "N 必须与「续算步号」一致。"
+                "注意：前处理 Reload.xml ≠ 断点 Restart；重新「生成粒子」不会续算。"
+            ),
+        )
+    try:
+        copied = _stage_restart_into(dest_restart_dir, src, restart_step)
+    except OSError as e:
+        return restart_step, None, f"无法复制断点文件自 {src}: {e}"
+    emit(
+        "info",
+        stage="run",
+        message=(
+            f"断点续算：step={restart_step} 已从 {src} 拷入 {dest_restart_dir} "
+            f"({len(copied)} files)；物理时间将从 Restart 内 restart_time 继续，不是从 t=0。"
+        ),
+    )
+    return restart_step, dest_restart_dir.resolve(), None
+
+
 def _normalize_thermal_bc_mode(raw: str) -> str:
     s = (raw or "french_natural").strip().lower().replace("_", "-")
     aliases = {
@@ -376,25 +516,20 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
             effective["top_surface_identity"] = "CLIENT_NC_FLAT_SLIP_ENGINEERING"
             effective["target_absorbed_power_W"] = target_power
             effective["power_status"] = heat.get("power_status") or "ASSUMED"
-            try:
-                ckpt_iv = float(run_cfg.get("checkpoint_interval_s", 0) or 0)
-            except (TypeError, ValueError):
-                ckpt_iv = 0.0
-            write_ckpt = bool(run_cfg.get("write_checkpoints", False)) or ckpt_iv > 0
-            if write_ckpt:
-                cmd.append("--write-checkpoints")
-                if ckpt_iv <= 0:
-                    ckpt_iv = max(state_iv, 2.0)
-                cmd.append(f"--checkpoint-interval={ckpt_iv}")
-                effective["checkpoint_interval_s"] = ckpt_iv
-                effective["write_checkpoints"] = True
-            try:
-                restart_step = int(run_cfg.get("restart_step", 0) or 0)
-            except (TypeError, ValueError):
-                restart_step = 0
-            if restart_step > 0:
+            _append_checkpoint_cli(cmd, run_cfg, effective, interval_fallback_s=state_iv)
+            # Mid-run RestartIO (≠ Reload). New runs/ stamp must stage prior Restart_*.xml.
+            nc_restart_dest = run_dir / "restart"
+            restart_step, staged, resume_err = _prepare_restart_resume(
+                run_cfg, run_dir, dest_restart_dir=nc_restart_dest
+            )
+            if resume_err:
+                emit("error", stage="run", message=resume_err)
+                return 2
+            if restart_step > 0 and staged is not None:
                 cmd.append(f"--restart-step={restart_step}")
+                cmd.append(f"--restart-dir={staged}")
                 effective["restart_step"] = restart_step
+                effective["restart_dir"] = str(staged)
             effective_path.write_text(json.dumps(effective, indent=2) + "\n", encoding="utf-8")
             approx_frames = int(end_time / state_iv) + 2 if state_iv > 0 else 0
             bc = (effective.get("thermal_boundary") or {}).get("boundary_mode", "french-natural")
@@ -421,7 +556,6 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
                     f"--state-record-interval={out_interval}",
                 ]
                 _append_hydro_settle_flags(cmd, settle_s, run_cfg, effective)
-                effective_path.write_text(json.dumps(effective, indent=2) + "\n", encoding="utf-8")
             elif profile == "dT20_boussinesq":
                 cmd += [
                     "--prescribe-t-radial=20",
@@ -430,10 +564,24 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
                 ]
                 _append_hydro_settle_flags(cmd, settle_s, run_cfg, effective)
                 _append_thermal_bc_flags(cmd, case, effective)
-                effective_path.write_text(json.dumps(effective, indent=2) + "\n", encoding="utf-8")
             else:
                 emit("error", stage="run", message=f"unsupported NC profile={profile}")
                 return 2
+            # Same checkpoint contract as EM NC (was previously missing → empty restart/).
+            _append_checkpoint_cli(cmd, run_cfg, effective, interval_fallback_s=out_interval)
+            nc_restart_dest = run_dir / "restart"
+            restart_step, staged, resume_err = _prepare_restart_resume(
+                run_cfg, run_dir, dest_restart_dir=nc_restart_dest
+            )
+            if resume_err:
+                emit("error", stage="run", message=resume_err)
+                return 2
+            if restart_step > 0 and staged is not None:
+                cmd.append(f"--restart-step={restart_step}")
+                cmd.append(f"--restart-dir={staged}")
+                effective["restart_step"] = restart_step
+                effective["restart_dir"] = str(staged)
+            effective_path.write_text(json.dumps(effective, indent=2) + "\n", encoding="utf-8")
             phys_label = "nc_flow"
         work = binary.parent
     else:
@@ -574,25 +722,21 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
                 "--csv-every=20",
             ]
         # Mid-run RestartIO (≠ Reload). Client resume: set run.restart_step from log.
-        try:
-            ckpt_iv = float(run_cfg.get("checkpoint_interval_s", 0) or 0)
-        except (TypeError, ValueError):
-            ckpt_iv = 0.0
-        write_ckpt = bool(run_cfg.get("write_checkpoints", False)) or ckpt_iv > 0
-        if write_ckpt and use_rigid:
-            cmd.append("--write-checkpoints")
-            if ckpt_iv <= 0:
-                ckpt_iv = max(out_interval, 2.0)
-            cmd.append(f"--checkpoint-interval={ckpt_iv}")
-            effective["checkpoint_interval_s"] = ckpt_iv
-            effective["write_checkpoints"] = True
-        try:
-            restart_step = int(run_cfg.get("restart_step", 0) or 0)
-        except (TypeError, ValueError):
-            restart_step = 0
-        if restart_step > 0 and use_rigid:
-            cmd.append(f"--restart-step={restart_step}")
-            effective["restart_step"] = restart_step
+        if use_rigid:
+            _append_checkpoint_cli(cmd, run_cfg, effective, interval_fallback_s=out_interval)
+        if use_rigid:
+            stir_restart_dest = run_dir / "solver_out" / "restart"
+            restart_step, staged, resume_err = _prepare_restart_resume(
+                run_cfg, run_dir, dest_restart_dir=stir_restart_dest
+            )
+            if resume_err:
+                emit("error", stage="run", message=resume_err)
+                return 2
+            if restart_step > 0 and staged is not None:
+                cmd.append(f"--restart-step={restart_step}")
+                cmd.append(f"--restart-dir={staged}")
+                effective["restart_step"] = restart_step
+                effective["restart_dir"] = str(staged)
         effective_path.write_text(json.dumps(effective, indent=2) + "\n", encoding="utf-8")
         work = binary.parent
 
@@ -902,35 +1046,46 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
                     )
                     proc.terminate()
                     continue
+                def _append_mon(row: str) -> None:
+                    try:
+                        run_dir.mkdir(parents=True, exist_ok=True)
+                        if not monitor_csv.is_file() or monitor_csv.stat().st_size == 0:
+                            monitor_csv.write_text(
+                                "wall_time_s,phase,step,physical_time_s,U_max,T_mean,dT,residual,message\n",
+                                encoding="utf-8",
+                            )
+                        with monitor_csv.open("a", encoding="utf-8") as mf:
+                            mf.write(row)
+                    except OSError as e:
+                        log(f"monitor csv write skipped: {e}")
+
                 if "step" in payload and "physical_time_s" in payload:
-                    with monitor_csv.open("a", encoding="utf-8") as mf:
-                        mf.write(
-                            "{wall:.6g},{phase},{step},{t:.8g},{umax},{tmean},{dt},{res},{msg}\n".format(
-                                wall=payload["wall_time_s"],
-                                phase=payload.get("phase", ""),
-                                step=payload["step"],
-                                t=payload["physical_time_s"],
-                                umax="" if "U_max" not in payload else f"{payload['U_max']:.8g}",
-                                tmean="" if "T_mean" not in payload else f"{payload['T_mean']:.8g}",
-                                dt="" if "dT" not in payload else f"{payload['dT']:.8g}",
-                                res="" if "residual" not in payload else f"{payload['residual']:.8g}",
-                                msg=line.replace(",", ";"),
-                            )
+                    _append_mon(
+                        "{wall:.6g},{phase},{step},{t:.8g},{umax},{tmean},{dt},{res},{msg}\n".format(
+                            wall=payload["wall_time_s"],
+                            phase=payload.get("phase", ""),
+                            step=payload["step"],
+                            t=payload["physical_time_s"],
+                            umax="" if "U_max" not in payload else f"{payload['U_max']:.8g}",
+                            tmean="" if "T_mean" not in payload else f"{payload['T_mean']:.8g}",
+                            dt="" if "dT" not in payload else f"{payload['dT']:.8g}",
+                            res="" if "residual" not in payload else f"{payload['residual']:.8g}",
+                            msg=line.replace(",", ";"),
                         )
+                    )
                 elif payload.get("phase") == "em" and "step" in payload:
-                    with monitor_csv.open("a", encoding="utf-8") as mf:
-                        mf.write(
-                            "{wall:.6g},{phase},{step},,{umax},{tmean},{dt},{res},{msg}\n".format(
-                                wall=payload["wall_time_s"],
-                                phase="em",
-                                step=payload["step"],
-                                umax="",
-                                tmean="",
-                                dt="",
-                                res="" if "residual" not in payload else f"{payload['residual']:.8g}",
-                                msg=line.replace(",", ";"),
-                            )
+                    _append_mon(
+                        "{wall:.6g},{phase},{step},,{umax},{tmean},{dt},{res},{msg}\n".format(
+                            wall=payload["wall_time_s"],
+                            phase="em",
+                            step=payload["step"],
+                            umax="",
+                            tmean="",
+                            dt="",
+                            res="" if "residual" not in payload else f"{payload['residual']:.8g}",
+                            msg=line.replace(",", ";"),
                         )
+                    )
             elif "[ophelie]" in line:
                 phase = current_phase if current_phase != "init" else "run"
                 _tee_event(

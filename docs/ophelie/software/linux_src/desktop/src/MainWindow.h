@@ -65,6 +65,7 @@ private slots:
   void onTopBackendChanged(int index);
   void clearRunMonitors();
   void refreshMonitorFromCsv();
+  void pickExistingCheckpoint();
   void onGeometryItemChanged(QTreeWidgetItem *item, int column);
   void onParticleRadiusChanged(double v);
   void onColorFieldChanged(int index);
@@ -146,8 +147,9 @@ private:
   QString linuxSrcRoot() const;
   QString defaultSolverPath() const;
   QString cadImportToolPath() const;
+  /** STEP/IGES → STL. Tries closed-volume first; on VOLUME_OPEN retries preview (open shell). */
   bool convertCadToStl(const QString &cadPath, const QString &stlOutPath, const QString &reportPath,
-                       QString *error) const;
+                       QString *error, QString *info = nullptr) const;
   QString projectPreparedDir() const;
   QString newRunDir() const;
   QString latestPreparedReloadDir() const;
@@ -266,6 +268,7 @@ private:
   QCheckBox *write_checkpoints_box_ = nullptr;
   QDoubleSpinBox *checkpoint_interval_spin_ = nullptr;
   QSpinBox *restart_step_spin_ = nullptr;
+  QPushButton *pick_checkpoint_btn_ = nullptr;
   QLineEdit *results_root_edit_ = nullptr;
   QPlainTextEdit *project_info_ = nullptr;
 

@@ -1302,3 +1302,21 @@ docs/ophelie/tests/Mechanical stirring/FZG/velocity_validation/result/
 # Root / CWD smoke leftovers
 /c1_centerline_profiles.csv
 /MU_MODE=formula
+
+# Local WIP probes / broken symlinks — not for client packs
+tests/extra_source_and_tests/2d_examples/test_2d_ophelie_zheng_fig12_cht/scripts/reference
+tests/extra_source_and_tests/3d_examples/test_3d_ophelie_doc257_robin_1d_probe/
+tests/extra_source_and_tests/3d_examples/test_3d_ophelie_doc257_sigma_material_probe/
+tests/extra_source_and_tests/extra_src/shared/electromagnetic_ophelie/electromagnetic_ophelie_lorentz_export.h
+
+# Local CAD import dumps under example assets (keep official role STL symlinks only)
+docs/ophelie/software/linux_src/examples/**/assets/.cad_import_*/
+docs/ophelie/software/linux_src/examples/**/assets/*_import.json
+docs/ophelie/software/linux_src/examples/**/assets/*.igs
+docs/ophelie/software/linux_src/examples/**/assets/*.iges
+docs/ophelie/software/linux_src/examples/**/assets/*.IGS
+docs/ophelie/software/linux_src/examples/**/assets/*.IGES
+docs/ophelie/software/linux_src/examples/natural-convection/assets/natural_convection.stl
+docs/ophelie/software/linux_src/examples/natural-convection/assets/piston1.stl
+docs/ophelie/software/linux_src/examples/natural-convection/assets/piston1.igs
+docs/ophelie/software/linux_src/desktop/build/

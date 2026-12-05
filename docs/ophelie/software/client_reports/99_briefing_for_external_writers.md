@@ -37,7 +37,7 @@ OPHELIE 是冷坩埚场景的桌面仿真软件：一个窗口管理「自然对
 
 ## 测试矩阵摘要
 
-见 `02_软件测试验收报告.md`：NC CLI 短跑有 `passed=1`、`P_joule_W=15000` 等证据；A01/A07–A09/A12/A15 等需甲方图形机补测；禁止写「全部验收通过」。
+见 `02_software_acceptance_test_report.md`：NC CLI 短跑有 `passed=1`、`P_joule_W=15000` 等证据；A01/A07–A09/A12/A15 等需甲方图形机补测；禁止写「全部验收通过」。
 
 ## 包信息
 

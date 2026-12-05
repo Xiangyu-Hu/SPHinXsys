@@ -1145,10 +1145,26 @@ def run_validation(
     log(f"$ {' '.join(cmd)}  (cwd={cwd})")
     t0 = time.time()
     monitor_csv = run_dir / "monitor_timeseries.csv"
-    monitor_csv.write_text(
-        "wall_time_s,phase,step,physical_time_s,U_max,T_mean,dT,residual,Qmax,err_Qmax,message\n",
-        encoding="utf-8",
+    monitor_header = (
+        "wall_time_s,phase,step,physical_time_s,U_max,T_mean,dT,residual,Qmax,err_Qmax,message\n"
     )
+
+    def _append_monitor_row(row: str) -> None:
+        """Never abort a live solve because the monitor CSV vanished (e.g. runs/ cleaned mid-job)."""
+        try:
+            run_dir.mkdir(parents=True, exist_ok=True)
+            if not monitor_csv.is_file() or monitor_csv.stat().st_size == 0:
+                monitor_csv.write_text(monitor_header, encoding="utf-8")
+            with monitor_csv.open("a", encoding="utf-8") as mf:
+                mf.write(row)
+        except OSError as e:
+            log(f"monitor csv write skipped: {e}")
+
+    try:
+        run_dir.mkdir(parents=True, exist_ok=True)
+        monitor_csv.write_text(monitor_header, encoding="utf-8")
+    except OSError as e:
+        log(f"monitor csv init skipped: {e}")
     proc = subprocess.Popen(
         cmd,
         cwd=str(cwd),
@@ -1174,22 +1190,21 @@ def run_validation(
                 ev = str(payload.get("event") or "progress")
                 fields = {k: v for k, v in payload.items() if k != "event"}
                 emit(ev, **fields)
-                with monitor_csv.open("a", encoding="utf-8") as mf:
-                    mf.write(
-                        "{wall:.6g},{phase},{step},{t},{umax},{tmean},{dt},{res},{qmax},{err},{msg}\n".format(
-                            wall=payload["wall_time_s"],
-                            phase=payload.get("phase", ""),
-                            step=payload.get("step", ""),
-                            t="" if "physical_time_s" not in payload else f"{payload['physical_time_s']:.8g}",
-                            umax="" if "U_max" not in payload else f"{payload['U_max']:.8g}",
-                            tmean="" if "T_mean" not in payload else f"{payload['T_mean']:.8g}",
-                            dt="" if "dT" not in payload else f"{payload['dT']:.8g}",
-                            res="" if "residual" not in payload else f"{payload['residual']:.8g}",
-                            qmax="" if "Qmax" not in payload else f"{payload['Qmax']:.8g}",
-                            err="" if "err_Qmax" not in payload else f"{payload['err_Qmax']:.8g}",
-                            msg=line.replace(",", ";")[:200],
-                        )
+                _append_monitor_row(
+                    "{wall:.6g},{phase},{step},{t},{umax},{tmean},{dt},{res},{qmax},{err},{msg}\n".format(
+                        wall=payload["wall_time_s"],
+                        phase=payload.get("phase", ""),
+                        step=payload.get("step", ""),
+                        t="" if "physical_time_s" not in payload else f"{payload['physical_time_s']:.8g}",
+                        umax="" if "U_max" not in payload else f"{payload['U_max']:.8g}",
+                        tmean="" if "T_mean" not in payload else f"{payload['T_mean']:.8g}",
+                        dt="" if "dT" not in payload else f"{payload['dT']:.8g}",
+                        res="" if "residual" not in payload else f"{payload['residual']:.8g}",
+                        qmax="" if "Qmax" not in payload else f"{payload['Qmax']:.8g}",
+                        err="" if "err_Qmax" not in payload else f"{payload['err_Qmax']:.8g}",
+                        msg=line.replace(",", ";")[:200],
                     )
+                )
             else:
                 emit("log", stage="run", message=line[:500])
     rc = proc.wait()
@@ -1346,9 +1361,10 @@ def _try_zheng_compare(solver_out: Path) -> dict[str, Any] | None:
         }
         if metrics.is_file():
             try:
-                payload["within_10pct"] = json.loads(metrics.read_text(encoding="utf-8")).get(
-                    "profile_errors_within_10pct"
-                )
+                w10 = json.loads(metrics.read_text(encoding="utf-8")).get("profile_errors_within_10pct")
+                payload["within_10pct"] = w10
+                if isinstance(w10, bool):
+                    payload["accepted"] = w10
             except (OSError, json.JSONDecodeError):
                 pass
         return payload
