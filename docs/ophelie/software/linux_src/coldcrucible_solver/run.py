@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 import math
 import re
@@ -28,6 +29,109 @@ def _resolve_data_path(rel_or_abs: str | None) -> Path | None:
     if cand.is_file():
         return cand
     return p if p.is_absolute() else cand
+
+
+# Client-facing probe labels (Doc249 axis + midradius). Order = display order.
+_PROBE_SUMMARY_SPECS: tuple[tuple[str, str, float | None], ...] = (
+    ("doc249_axis_depth_02cm", "轴线 · 液面下 2 cm", 817.54),
+    ("doc249_axis_depth_07cm", "轴线 · 液面下 7 cm", 1068.82),
+    ("doc249_axis_depth_12cm", "轴线 · 液面下 12 cm", 980.66),
+    ("client_midradius_probe", "半径中间测点 · 液面下 12 cm", None),
+)
+
+
+def _write_probe_temperature_summary(run_dir: Path) -> dict[str, Any] | None:
+    """Parse probes_timeseries.csv → probe_temperature_summary.json for the GUI."""
+    csv_path = run_dir / "probes_timeseries.csv"
+    if not csv_path.is_file():
+        return None
+    by_id: dict[str, list[dict[str, Any]]] = {}
+    try:
+        with csv_path.open(newline="", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                pid = (row.get("probe_id") or "").strip()
+                if not pid:
+                    continue
+                try:
+                    t_s = float(row.get("time_s") or 0.0)
+                    if row.get("T_C") not in (None, ""):
+                        t_c = float(row["T_C"])
+                    elif row.get("T_K") not in (None, ""):
+                        t_c = float(row["T_K"]) - 273.15
+                    else:
+                        continue
+                except (TypeError, ValueError):
+                    continue
+                by_id.setdefault(pid, []).append({"time_s": t_s, "T_C": t_c})
+    except OSError:
+        return None
+    if not by_id:
+        return None
+
+    probes_out: list[dict[str, Any]] = []
+    for pid, label, target in _PROBE_SUMMARY_SPECS:
+        samples = by_id.get(pid)
+        if not samples:
+            continue
+        samples = sorted(samples, key=lambda s: s["time_s"])
+        first, last = samples[0], samples[-1]
+        entry: dict[str, Any] = {
+            "probe_id": pid,
+            "label_zh": label,
+            "t0_s": first["time_s"],
+            "T0_C": first["T_C"],
+            "t_end_s": last["time_s"],
+            "T_end_C": last["T_C"],
+            "n_samples": len(samples),
+        }
+        if target is not None:
+            entry["target_C"] = target
+            entry["err_end_rel"] = abs(last["T_C"] - target) / max(abs(target), 1e-9)
+        probes_out.append(entry)
+
+    if not probes_out:
+        # Fall back: last sample of every probe_id (still useful for stirring etc.)
+        for pid, samples in sorted(by_id.items()):
+            samples = sorted(samples, key=lambda s: s["time_s"])
+            first, last = samples[0], samples[-1]
+            probes_out.append(
+                {
+                    "probe_id": pid,
+                    "label_zh": pid,
+                    "t0_s": first["time_s"],
+                    "T0_C": first["T_C"],
+                    "t_end_s": last["time_s"],
+                    "T_end_C": last["T_C"],
+                    "n_samples": len(samples),
+                }
+            )
+
+    t_end = max(p["t_end_s"] for p in probes_out)
+    summary = {
+        "schema": "ophelie-probe-temperature-summary-v1",
+        "source_csv": "probes_timeseries.csv",
+        "t_end_s": t_end,
+        "probes": probes_out,
+    }
+    lines = [f"测点温度（末时刻 t≈{t_end:.3f} s）", "------------------------------"]
+    for p in probes_out:
+        line = f"{p['label_zh']}: {p['T_end_C']:.2f} °C"
+        if p.get("target_C") is not None:
+            err_pct = 100.0 * float(p.get("err_end_rel") or 0.0)
+            line += f"  （甲方参考 {p['target_C']:.2f} °C，相对误差 {err_pct:.2f}%）"
+        lines.append(line)
+    lines.append("")
+    summary["display_text_zh"] = "\n".join(lines)
+    try:
+        (run_dir / "probe_temperature_summary.json").write_text(
+            json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        (run_dir / "probe_temperature_summary.txt").write_text(
+            summary["display_text_zh"] + "\n", encoding="utf-8"
+        )
+    except OSError:
+        pass
+    return summary
 
 
 def _restart_xml_name(step: int) -> str:
@@ -1176,6 +1280,16 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
                 except OSError as e:
                     log(f"copy failed {f}: {e}")
 
+    probe_summary = _write_probe_temperature_summary(run_dir)
+    if probe_summary and probe_summary.get("display_text_zh"):
+        emit(
+            "info",
+            stage="run",
+            message="测点温度摘要已写出 probe_temperature_summary.txt",
+        )
+        # Also print plain text so desktop log / terminal show the values immediately.
+        print(probe_summary["display_text_zh"], flush=True)
+
     # index
     index = {
         "status": status,
@@ -1193,6 +1307,9 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
         "collected": collected,
         "results_root_note": "outputs are under this run_dir; install/prefix stays read-only",
     }
+    if probe_summary is not None:
+        index["probe_temperature_summary"] = "probe_temperature_summary.json"
+        index["probe_temperatures"] = probe_summary.get("probes")
     if summary_path.is_file():
         try:
             summary = json.loads(summary_path.read_text(encoding="utf-8"))
@@ -1232,6 +1349,9 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
         "collected": collected,
         "summary_passed": index.get("summary_passed"),
     }
+    if probe_summary is not None:
+        end_payload["probe_temperature_summary"] = "probe_temperature_summary.json"
+        end_payload["probe_display_text_zh"] = probe_summary.get("display_text_zh")
     with events_path.open("a", encoding="utf-8") as evf:
         evf.write(json.dumps(end_payload, ensure_ascii=False) + "\n")
     print(json.dumps(end_payload, ensure_ascii=False), flush=True)

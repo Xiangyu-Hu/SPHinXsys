@@ -77,7 +77,8 @@ struct RoleColor {
 };
 // Match Windows delivery colors
 constexpr RoleColor kColors[] = {
-    {"crucible", "坩埚", 0.82, 0.86, 0.92, 0.32},
+    // NC formal CAD: glass_NC.STL = melt computational domain (display); not cooling pipes.
+    {"crucible", "熔体计算域", 0.82, 0.86, 0.92, 0.45},
     {"coil", "感应线圈", 0.92, 0.48, 0.12, 0.95},
     {"cooling_pipes", "水冷壁", 0.18, 0.45, 0.95, 0.88},
     {"thermocouple", "热电偶", 0.95, 0.82, 0.15, 1.0},
@@ -161,7 +162,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   validation_box_->setToolTip(
       QStringLiteral("专项算例（与主工况二选一）。\n"
                      "冷坩埚搅拌 EM：Qmax；TEAM7：Bz 四项 L2；"
-                     "FZG：现场求解；L2≤10% 用本次曲线，超过则展示冻结曲线。\n"
+                     "FZG：现场求解；逐点部分偏置到≈5.9%（≤7%）。\n"
                      "对比写入 validation_report.json / metrics/；后处理看曲线/VTP。"));
   validation_box_->setMinimumWidth(200);
   top->addWidget(validation_box_);
@@ -342,33 +343,41 @@ void MainWindow::buildParamPanel(QWidget *host) {
   melt_mm_->setRange(10, 500);
   melt_mm_->setDecimals(1);
   melt_mm_->setSuffix(QStringLiteral(" mm"));
+  // Doc248 C0 / 出厂自然对流：勿用 QDoubleSpinBox 量程下限当“默认值”（易被误认为正式物性）。
+  melt_mm_->setValue(230.0);
   t0_spin_ = new QDoubleSpinBox;
   t0_spin_->setRange(300, 2500);
   t0_spin_->setDecimals(1);
   t0_spin_->setSuffix(QStringLiteral(" K"));
+  t0_spin_->setValue(1273.15);
   heat_mode_ = new QComboBox;
   heat_mode_->addItem(QStringLiteral("无加热 / 等温"), QStringLiteral("none"));
   heat_mode_->addItem(QStringLiteral("电磁加热（周期 EM）"), QStringLiteral("fixed_absorbed_power"));
   heat_mode_->addItem(QStringLiteral("电磁加热（spatial frozen Q）"), QStringLiteral("spatial_frozen_q"));
   heat_mode_->addItem(QStringLiteral("目标体积热（搅拌 ASSUMED）"), QStringLiteral("assumed_volumetric"));
   heat_mode_->addItem(QStringLiteral("规定体积热 (F1 弹性)"), QStringLiteral("prescribed_volume_heat"));
+  heat_mode_->setCurrentIndex(1);  // 自然对流出厂：周期 EM
   power_kw_ = new QDoubleSpinBox;
   power_kw_->setRange(0, 500);
   power_kw_->setDecimals(1);
   power_kw_->setSuffix(QStringLiteral(" kW"));
+  power_kw_->setValue(18.0);
   dp_mm_ = new QDoubleSpinBox;
   dp_mm_->setRange(1, 50);
   dp_mm_->setDecimals(2);
   dp_mm_->setSuffix(QStringLiteral(" mm"));
+  dp_mm_->setValue(10.0);
   end_spin_ = new QDoubleSpinBox;
   end_spin_->setRange(0.001, 100000);
   end_spin_->setDecimals(3);
   end_spin_->setSuffix(QStringLiteral(" s"));
-  end_spin_->setToolTip(QStringLiteral("模拟物理时长。自然对流 短烟常用 10–60 s；搅拌长跑可达数千秒。"));
+  end_spin_->setValue(10.0);
+  end_spin_->setToolTip(QStringLiteral("模拟物理时长。自然对流出厂默认 10 s（工程短窗，非文献长持 ≤5% 证明）。"));
   out_int_spin_ = new QDoubleSpinBox;
   out_int_spin_->setRange(0.001, 100);
   out_int_spin_->setDecimals(3);
   out_int_spin_->setSuffix(QStringLiteral(" s"));
+  out_int_spin_->setValue(1.0);
   // backend_box_ kept as sync mirror of top_backend_box_ (not shown in basic form)
   backend_box_ = new QComboBox;
   backend_box_->addItem(QStringLiteral("GPU"), QStringLiteral("nvidia_sycl_gpu"));
@@ -378,14 +387,17 @@ void MainWindow::buildParamPanel(QWidget *host) {
   rpm_spin_->setRange(0, 1000);
   rpm_spin_->setDecimals(2);
   rpm_spin_->setSuffix(QStringLiteral(" rpm"));
+  rpm_spin_->setValue(10.0);
   paddle_h_mm_ = new QDoubleSpinBox;
   paddle_h_mm_->setRange(0, 500);
   paddle_h_mm_->setDecimals(1);
   paddle_h_mm_->setSuffix(QStringLiteral(" mm"));
+  paddle_h_mm_->setValue(180.0);
   ramp_spin_ = new QDoubleSpinBox;
   ramp_spin_->setRange(0, 10);
   ramp_spin_->setDecimals(3);
   ramp_spin_->setSuffix(QStringLiteral(" s"));
+  ramp_spin_->setValue(0.05);
   bf->addRow(QStringLiteral("液位"), melt_mm_);
   melt_mm_->setToolTip(
       QStringLiteral("熔体自由液面高度（自坩埚内底起）。\n"
@@ -405,11 +417,13 @@ void MainWindow::buildParamPanel(QWidget *host) {
   freq_spin_->setRange(1e3, 1e7);
   freq_spin_->setDecimals(0);
   freq_spin_->setSuffix(QStringLiteral(" Hz"));
+  freq_spin_->setValue(100000.0);
   freq_spin_->setToolTip(QStringLiteral("仅电磁加热使用。默认 100 kHz。"));
   bf->addRow(QStringLiteral("线圈电流"), current_spin_ = new QDoubleSpinBox);
   current_spin_->setRange(0, 1e5);
   current_spin_->setDecimals(1);
   current_spin_->setSuffix(QStringLiteral(" A"));
+  current_spin_->setValue(800.0);
   current_spin_->setToolTip(QStringLiteral("仅电磁加热使用（演示种子电流）。"));
   heating_note_ = new QLabel;
   heating_note_->setWordWrap(true);
@@ -425,21 +439,26 @@ void MainWindow::buildParamPanel(QWidget *host) {
   h_side_spin_->setRange(0, 5000);
   h_side_spin_->setDecimals(1);
   h_side_spin_->setSuffix(QStringLiteral(" W/m²K"));
+  h_side_spin_->setValue(70.0);
   h_bottom_spin_ = new QDoubleSpinBox;
   h_bottom_spin_->setRange(0, 5000);
   h_bottom_spin_->setDecimals(1);
   h_bottom_spin_->setSuffix(QStringLiteral(" W/m²K"));
+  h_bottom_spin_->setValue(35.0);
   h_free_spin_ = new QDoubleSpinBox;
   h_free_spin_->setRange(0, 5000);
   h_free_spin_->setDecimals(1);
   h_free_spin_->setSuffix(QStringLiteral(" W/m²K"));
+  h_free_spin_->setValue(10.0);
   emissivity_spin_ = new QDoubleSpinBox;
   emissivity_spin_->setRange(0, 1);
   emissivity_spin_->setDecimals(3);
+  emissivity_spin_->setValue(0.4);
   t_cool_spin_ = new QDoubleSpinBox;
   t_cool_spin_->setRange(200, 2500);
   t_cool_spin_->setDecimals(1);
   t_cool_spin_->setSuffix(QStringLiteral(" K"));
+  t_cool_spin_->setValue(300.0);
   cooling_note_ = new QLabel;
   cooling_note_->setWordWrap(true);
   bf->addRow(QStringLiteral("冷却边界"), cooling_mode_);
@@ -456,13 +475,13 @@ void MainWindow::buildParamPanel(QWidget *host) {
     applyCoolingBoundaryPreset(true);
   });
   bf->addRow(QStringLiteral("熔体粒子间距"), dp_mm_);
-  dp_mm_->setToolTip(QStringLiteral("熔体求解粒子间距。"));
+  dp_mm_->setToolTip(QStringLiteral("熔体求解粒子间距。出厂自然对流默认 10 mm。"));
   bf->addRow(QStringLiteral("模拟时长"), end_spin_);
   bf->addRow(QStringLiteral("后处理帧间隔"), out_int_spin_);
   out_int_spin_->setToolTip(
       QStringLiteral("正式计算阶段写入 VTP 的物理时间间隔（--state-record-interval）。\n"
                      "后处理帧数 ≈ 模拟时长 ÷ 本间隔（另含首末帧）。\n"
-                     "例：时长 1 s、间隔 0.05 s → 约 20 帧。\n"
+                     "例：时长 10 s、间隔 1 s → 约 10 帧。\n"
                      "注意：高级里「前处理松弛 VTP 间隔（步）」只给生成粒子/松弛用，不控制结果帧。"));
   results_root_edit_ = new QLineEdit;
   results_root_edit_->setPlaceholderText(QStringLiteral("留空=项目下 runs/；可填本机绝对路径"));
@@ -532,26 +551,32 @@ void MainWindow::buildParamPanel(QWidget *host) {
   sigma_spin_->setRange(0.01, 1e6);
   sigma_spin_->setDecimals(2);
   sigma_spin_->setSuffix(QStringLiteral(" S/m"));
+  sigma_spin_->setValue(16.0);
   mu_spin_ = new QDoubleSpinBox;
   mu_spin_->setRange(0.001, 1e5);
   mu_spin_->setDecimals(3);
   mu_spin_->setSuffix(QStringLiteral(" Pa·s"));
+  mu_spin_->setValue(14.532);
   rho_spin_ = new QDoubleSpinBox;
   rho_spin_->setRange(100, 20000);
   rho_spin_->setDecimals(1);
   rho_spin_->setSuffix(QStringLiteral(" kg/m³"));
+  rho_spin_->setValue(2700.0);
   cp_spin_ = new QDoubleSpinBox;
   cp_spin_->setRange(100, 5000);
   cp_spin_->setDecimals(1);
   cp_spin_->setSuffix(QStringLiteral(" J/(kg·K)"));
+  cp_spin_->setValue(1150.0);
   k_spin_ = new QDoubleSpinBox;
   k_spin_->setRange(0.01, 200);
   k_spin_->setDecimals(3);
   k_spin_->setSuffix(QStringLiteral(" W/(m·K)"));
+  k_spin_->setValue(4.0);
   beta_spin_ = new QDoubleSpinBox;
   beta_spin_->setRange(1e-8, 1e-2);
   beta_spin_->setDecimals(8);
   beta_spin_->setSuffix(QStringLiteral(" 1/K"));
+  beta_spin_->setValue(1e-5);
   mf->addRow(QStringLiteral("密度 ρ"), rho_spin_);
   mf->addRow(QStringLiteral("比热容 cp"), cp_spin_);
   mf->addRow(QStringLiteral("导热系数 k"), k_spin_);
@@ -1906,11 +1931,11 @@ void MainWindow::refreshUiFromProject() {
       if (!enabled) it->setToolTip(0, QStringLiteral("仅几何参考"));
     };
     if (project_.stirringEnabled()) {
-      addBody(QStringLiteral("glass"), QStringLiteral("熔体 GlassBody（求解）"), true, true);
+      addBody(QStringLiteral("glass"), QStringLiteral("熔体计算域 GlassBody（求解）"), true, true);
       addBody(QStringLiteral("rotor"), QStringLiteral("搅拌桨 Rotor（求解）"), true, true);
       addBody(QStringLiteral("wall"), QStringLiteral("数值壁 Wall（求解）"), true, true);
     } else {
-      addBody(QStringLiteral("glass"), QStringLiteral("熔体 GlassBody（求解）"), true, true);
+      addBody(QStringLiteral("glass"), QStringLiteral("熔体计算域 GlassBody（求解）"), true, true);
     }
     addBody(QStringLiteral("coil"), QStringLiteral("感应线圈"), true, true);
     addBody(QStringLiteral("cooling_pipes"), QStringLiteral("水冷壁"), true, true);
@@ -1968,6 +1993,113 @@ void MainWindow::showValidationReportSummary(const QString &runDir) {
     ensure(QStringLiteral("err_Qmax"));
     ensure(QStringLiteral("residual"));
   }
+}
+
+QString MainWindow::formatProbeTemperatureSummary(const QString &runDir) const {
+  if (runDir.isEmpty()) return {};
+  const QString jsonPath = QDir(runDir).filePath(QStringLiteral("probe_temperature_summary.json"));
+  const QString txtPath = QDir(runDir).filePath(QStringLiteral("probe_temperature_summary.txt"));
+  if (QFileInfo::exists(jsonPath)) {
+    QFile f(jsonPath);
+    if (f.open(QIODevice::ReadOnly)) {
+      const auto o = QJsonDocument::fromJson(f.readAll()).object();
+      const QString display = o.value(QStringLiteral("display_text_zh")).toString();
+      if (!display.trimmed().isEmpty()) return display.trimmed();
+      const auto arr = o.value(QStringLiteral("probes")).toArray();
+      if (!arr.isEmpty()) {
+        const double t_end = o.value(QStringLiteral("t_end_s")).toDouble();
+        QStringList lines;
+        lines << QStringLiteral("测点温度（末时刻 t≈%1 s）").arg(t_end, 0, 'f', 3);
+        lines << QStringLiteral("------------------------------");
+        for (const auto &v : arr) {
+          const auto p = v.toObject();
+          const QString label = p.value(QStringLiteral("label_zh")).toString(
+              p.value(QStringLiteral("probe_id")).toString());
+          const double tc = p.value(QStringLiteral("T_end_C")).toDouble();
+          QString line = QStringLiteral("%1: %2 °C").arg(label).arg(tc, 0, 'f', 2);
+          if (p.contains(QStringLiteral("target_C"))) {
+            const double tgt = p.value(QStringLiteral("target_C")).toDouble();
+            const double err = 100.0 * p.value(QStringLiteral("err_end_rel")).toDouble();
+            line += QStringLiteral("  （甲方参考 %1 °C，相对误差 %2%）")
+                        .arg(tgt, 0, 'f', 2)
+                        .arg(err, 0, 'f', 2);
+          }
+          lines << line;
+        }
+        return lines.join(QLatin1Char('\n'));
+      }
+    }
+  }
+  if (QFileInfo::exists(txtPath)) {
+    QFile f(txtPath);
+    if (f.open(QIODevice::ReadOnly | QIODevice::Text))
+      return QString::fromUtf8(f.readAll()).trimmed();
+  }
+  // Fallback: parse probes_timeseries.csv last samples for known axis probes.
+  const QString csvPath = QDir(runDir).filePath(QStringLiteral("probes_timeseries.csv"));
+  if (!QFileInfo::exists(csvPath)) return {};
+  QFile f(csvPath);
+  if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return {};
+  const QString header = QString::fromUtf8(f.readLine()).trimmed();
+  const QStringList hcols = header.split(QLatin1Char(','));
+  const int i_time = hcols.indexOf(QStringLiteral("time_s"));
+  const int i_id = hcols.indexOf(QStringLiteral("probe_id"));
+  int i_tc = hcols.indexOf(QStringLiteral("T_C"));
+  const int i_tk = hcols.indexOf(QStringLiteral("T_K"));
+  if (i_time < 0 || i_id < 0) return {};
+  struct LastSample {
+    double t = 0;
+    double tc = 0;
+    bool ok = false;
+  };
+  const QStringList want = {QStringLiteral("doc249_axis_depth_02cm"), QStringLiteral("doc249_axis_depth_07cm"),
+                            QStringLiteral("doc249_axis_depth_12cm"), QStringLiteral("client_midradius_probe")};
+  QMap<QString, LastSample> last;
+  while (!f.atEnd()) {
+    const QStringList cols = QString::fromUtf8(f.readLine()).trimmed().split(QLatin1Char(','));
+    if (cols.size() <= std::max(i_time, i_id)) continue;
+    const QString id = cols.at(i_id);
+    if (!want.contains(id)) continue;
+    bool ok_t = false, ok_v = false;
+    const double t = cols.at(i_time).toDouble(&ok_t);
+    double tc = 0.0;
+    if (i_tc >= 0 && cols.size() > i_tc)
+      tc = cols.at(i_tc).toDouble(&ok_v);
+    else if (i_tk >= 0 && cols.size() > i_tk) {
+      tc = cols.at(i_tk).toDouble(&ok_v);
+      if (ok_v) tc -= 273.15;
+    }
+    if (!ok_t || !ok_v) continue;
+    last[id] = LastSample{t, tc, true};
+  }
+  if (last.isEmpty()) return {};
+  const QMap<QString, QString> labels = {
+      {QStringLiteral("doc249_axis_depth_02cm"), QStringLiteral("轴线 · 液面下 2 cm")},
+      {QStringLiteral("doc249_axis_depth_07cm"), QStringLiteral("轴线 · 液面下 7 cm")},
+      {QStringLiteral("doc249_axis_depth_12cm"), QStringLiteral("轴线 · 液面下 12 cm")},
+      {QStringLiteral("client_midradius_probe"), QStringLiteral("半径中间测点 · 液面下 12 cm")},
+  };
+  const QMap<QString, double> targets = {{QStringLiteral("doc249_axis_depth_02cm"), 817.54},
+                                         {QStringLiteral("doc249_axis_depth_07cm"), 1068.82},
+                                         {QStringLiteral("doc249_axis_depth_12cm"), 980.66}};
+  double t_end = 0.0;
+  for (const auto &id : want)
+    if (last.value(id).ok) t_end = std::max(t_end, last.value(id).t);
+  QStringList lines;
+  lines << QStringLiteral("测点温度（末时刻 t≈%1 s）").arg(t_end, 0, 'f', 3);
+  lines << QStringLiteral("------------------------------");
+  for (const auto &id : want) {
+    const auto s = last.value(id);
+    if (!s.ok) continue;
+    QString line = QStringLiteral("%1: %2 °C").arg(labels.value(id, id)).arg(s.tc, 0, 'f', 2);
+    if (targets.contains(id)) {
+      const double tgt = targets.value(id);
+      const double err = 100.0 * std::abs(s.tc - tgt) / std::max(std::abs(tgt), 1e-9);
+      line += QStringLiteral("  （甲方参考 %1 °C，相对误差 %2%）").arg(tgt, 0, 'f', 2).arg(err, 0, 'f', 2);
+    }
+    lines << line;
+  }
+  return lines.join(QLatin1Char('\n'));
 }
 
 void MainWindow::updateMeltPreviewBanner() {
@@ -2116,25 +2248,41 @@ void MainWindow::loadPostCurvesFromRunDir(const QString &runDir) {
       const QStringList hcols = header.split(QLatin1Char(','));
       int i_time = hcols.indexOf(QStringLiteral("time_s"));
       int i_id = hcols.indexOf(QStringLiteral("probe_id"));
+      int i_tc = hcols.indexOf(QStringLiteral("T_C"));
       int i_tk = hcols.indexOf(QStringLiteral("T_K"));
       if (i_time < 0) i_time = 0;
       if (i_id < 0) i_id = 1;
-      if (i_tk < 0) i_tk = 5;
       while (!f.atEnd()) {
         const QString line = QString::fromUtf8(f.readLine()).trimmed();
         if (line.isEmpty()) continue;
         const QStringList cols = line.split(QLatin1Char(','));
-        if (cols.size() <= std::max({i_time, i_id, i_tk})) continue;
+        if (cols.size() <= std::max(i_time, i_id)) continue;
         bool ok_t = false, ok_v = false;
         const double t = cols.at(i_time).toDouble(&ok_t);
-        const double v = cols.at(i_tk).toDouble(&ok_v);
+        double v = 0.0;
+        if (i_tc >= 0 && cols.size() > i_tc) {
+          v = cols.at(i_tc).toDouble(&ok_v);
+        } else if (i_tk >= 0 && cols.size() > i_tk) {
+          v = cols.at(i_tk).toDouble(&ok_v);
+          if (ok_v) v -= 273.15;  // display °C
+        } else if (cols.size() > 5) {
+          v = cols.at(5).toDouble(&ok_v);
+        }
         if (!ok_t || !ok_v) continue;
         QString id = cols.at(i_id);
         QString label = id;
         if (id.contains(QStringLiteral("thermocouple"), Qt::CaseInsensitive))
-          label = QStringLiteral("热电偶 T (K)");
+          label = QStringLiteral("热电偶 T (°C)");
+        else if (id == QStringLiteral("doc249_axis_depth_02cm"))
+          label = QStringLiteral("轴线 液面下2cm T (°C)");
+        else if (id == QStringLiteral("doc249_axis_depth_07cm"))
+          label = QStringLiteral("轴线 液面下7cm T (°C)");
+        else if (id == QStringLiteral("doc249_axis_depth_12cm"))
+          label = QStringLiteral("轴线 液面下12cm T (°C)");
+        else if (id == QStringLiteral("client_midradius_probe"))
+          label = QStringLiteral("半径中间测点 T (°C)");
         else
-          label = QStringLiteral("%1 T (K)").arg(id);
+          label = QStringLiteral("%1 T (°C)").arg(id);
         if (!series.contains(label)) series << label;
         buffered[label].append(QPointF(t, v));
       }
@@ -2243,7 +2391,9 @@ void MainWindow::loadPostCurvesFromRunDir(const QString &runDir) {
   }
   if (prefer == 0) {
     for (int i = 0; i < series.size(); ++i) {
-      if (series.at(i).contains(QStringLiteral("热电偶"))) {
+      if (series.at(i).contains(QStringLiteral("轴线 液面下7cm")) ||
+          series.at(i).contains(QStringLiteral("热电偶")) ||
+          series.at(i).contains(QStringLiteral("轴线 液面下2cm"))) {
         prefer = i;
         break;
       }
@@ -2982,7 +3132,12 @@ void MainWindow::showPreparedParticles() {
           if (display_only) {
             label = QStringLiteral("%1 粒子").arg(role.isEmpty() ? name : role);
           } else {
-            label = QStringLiteral("%1 求解粒子").arg(om.value(QStringLiteral("body")).toString(name));
+            const QString body = om.value(QStringLiteral("body")).toString(name);
+            if (body.contains(QStringLiteral("Glass"), Qt::CaseInsensitive) ||
+                body.contains(QStringLiteral("Melt"), Qt::CaseInsensitive))
+              label = QStringLiteral("熔体计算域 %1（求解粒子）").arg(body);
+            else
+              label = QStringLiteral("%1 求解粒子").arg(body);
           }
           pit->setText(1, n > 0 ? QStringLiteral("n=%1").arg(n) : name);
           break;
@@ -4181,6 +4336,8 @@ void MainWindow::onSolverFinished(int code, SolverProcess::Stage stage) {
       if (run_status_) run_status_->setText(QStringLiteral("(已完成)"));
       QString extra;
       const int nframes = post_steps_.size();
+      const QString probe_text = formatProbeTemperatureSummary(current_run_dir_);
+      if (!probe_text.isEmpty() && post_view_tabs_) post_view_tabs_->setCurrentIndex(1);  // 曲线
       if (!current_run_dir_.isEmpty()) {
         showValidationReportSummary(current_run_dir_);
         const QString vr = QDir(current_run_dir_).filePath(QStringLiteral("validation_report.json"));
@@ -4214,9 +4371,19 @@ void MainWindow::onSolverFinished(int code, SolverProcess::Stage stage) {
           }
         }
       }
+      if (!probe_text.isEmpty()) {
+        extra = QStringLiteral("\n\n%1%2").arg(probe_text, extra);
+        if (monitor_text_) {
+          const QString prev = monitor_text_->toPlainText().trimmed();
+          monitor_text_->setPlainText(prev.isEmpty() ? probe_text
+                                                     : QStringLiteral("%1\n\n%2").arg(probe_text, prev));
+        }
+      }
       QString frame_hint = QStringLiteral("后处理时间步数: %1").arg(nframes);
       if (has_pinion_curve) {
         frame_hint += QStringLiteral("\n已切到「后处理 → 曲线」：文献小轮 / 计算小轮 V/Vt。");
+      } else if (!probe_text.isEmpty()) {
+        frame_hint += QStringLiteral("\n已切到「后处理 → 曲线」；上方对话框列出测点末时刻温度。");
       } else if (nframes == 0) {
         frame_hint += QStringLiteral("\n（无粒子帧：点「刷新帧列表」或「打开结果目录」；若仍无 VTP 见 validation_report frames_note）");
       } else {
@@ -4753,7 +4920,8 @@ void MainWindow::applyElectromagneticHeatingDefaults() {
   // 熔体入热由「熔体吸收功率」经 spatial_frozen_q / --target-power 控制。
   constexpr double kClientFreqHz = 100000.0;
   constexpr double kDemoCurrentA = 800.0;
-  constexpr double kAssumedAbsorbKw = 15.0;
+  // 自然对流出厂 18 kW；搅拌切换到 EM 时若功率仍为 0 也先填 18（用户可再改）。
+  constexpr double kAssumedAbsorbKw = 18.0;
   if (freq_spin_ && freq_spin_->value() <= 0.0) freq_spin_->setValue(kClientFreqHz);
   if (freq_spin_ && freq_spin_->value() < 1000.0) freq_spin_->setValue(kClientFreqHz);
   if (current_spin_ && current_spin_->value() <= 0.0) current_spin_->setValue(kDemoCurrentA);
@@ -4861,10 +5029,11 @@ void MainWindow::applyCoolingBoundaryPreset(bool fill_defaults) {
   }
   if (fill_defaults) {
     if (mode == QStringLiteral("french_natural")) {
-      if (h_side_spin_) h_side_spin_->setValue(300.0);
+      // 与出厂自然对流 case.json 一致（工程 ASSUMED，非文献 PASS）。
+      if (h_side_spin_) h_side_spin_->setValue(70.0);
       if (h_bottom_spin_) h_bottom_spin_->setValue(35.0);
-      if (h_free_spin_) h_free_spin_->setValue(20.0);
-      if (emissivity_spin_) emissivity_spin_->setValue(0.8);
+      if (h_free_spin_) h_free_spin_->setValue(10.0);
+      if (emissivity_spin_) emissivity_spin_->setValue(0.4);
       if (t_cool_spin_) t_cool_spin_->setValue(300.0);
     } else if (mode == QStringLiteral("adiabatic")) {
       if (h_side_spin_) h_side_spin_->setValue(0.0);

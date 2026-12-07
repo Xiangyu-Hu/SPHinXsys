@@ -18,6 +18,7 @@
 #include "electromagnetic_ophelie_french_thermal_material.h"
 #include "electromagnetic_ophelie_fixed_space_probe.h"
 #include "electromagnetic_ophelie_joule_to_heat_one_way.h"
+#include "electromagnetic_ophelie_lorentz_export.h"
 #include "electromagnetic_ophelie_self_induction.h"
 #include "electromagnetic_ophelie_french_skull_resistance.h"
 #include "electromagnetic_ophelie_french_skull_shell.h"
@@ -7674,6 +7675,31 @@ int main(int ac, char *av[])
                       << " coil_current=" << coupling_state.coil_current_per_loop
                       << " fig6_q_correct=" << (local_cli.fig6_q_correct ? 1 : 0) << std::endl;
 
+            // Client UI: cycle-average Lorentz / |J|rms on EM particles (must vary spatially).
+            (void)hostComputeAndExportLorentzForceDensity(particles, glass_em_names, params,
+                                                          "output/lorentz_force_density.csv");
+            {
+                BodyStatesRecordingToVtpCK<MainExecutionPolicy> em_field_vtp(*glass_em);
+                em_field_vtp.addToWrite<Real>(*glass_em, kCurrentDensityRmsField);
+                em_field_vtp.addToWrite<Real>(*glass_em, kLorentzForceMagField);
+                em_field_vtp.addToWrite<Vecd>(*glass_em, kLorentzForceDensityField);
+                const std::string qf = ophelieJouleHeatSourceFieldForThermal(glass_em_names, params);
+                em_field_vtp.addToWrite<Real>(*glass_em, qf);
+                em_field_vtp.writeToFile(0);
+                const fs::path src = fs::path("./output") / (glass_em->Name() + "_ite_0000000000.vtp");
+                const fs::path dst = fs::path("./output") / "EmCurrentLorentz.vtp";
+                std::error_code ec;
+                if (fs::exists(src))
+                {
+                    fs::remove(dst, ec);
+                    fs::rename(src, dst, ec);
+                    if (ec)
+                        fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
+                    std::cout << "[ophelie][em-export] wrote " << dst
+                              << " (CurrentDensityRms, LorentzForceMag, LorentzForceDensity)\n";
+                }
+            }
+
             // Doc219 E: always deposit frozen Q to Euler grid when spatial_frozen_q (default).
             const bool build_spatial_q = local_cli.spatial_frozen_q || periodic_coupling;
             if (build_spatial_q)
@@ -7902,6 +7928,13 @@ int main(int ac, char *av[])
         std::cout << "[ophelie][doc226] ParticleViscosity bound to " << kOphelieDynamicViscosityField
                   << " (pairwise/one-side from particle field)\n";
     }
+    // EM demo scalars on fluid particles for GlassBody_*.vtp colouring (desktop post).
+    glass_particles.registerStateVariable<Real>(kCurrentDensityRmsField, Real(0));
+    glass_particles.registerStateVariable<Real>(kLorentzForceMagField, Real(0));
+    glass_particles.registerStateVariable<Vecd>(kLorentzForceDensityField, ZeroData<Vecd>::value);
+    if (glass_em)
+        hostCopyEmDemoScalarsToFluid(glass_em->getBaseParticles(), glass_particles);
+
     glass_particles.registerStateVariable<Real>("DensSumSigma0");
     glass_particles.addEvolvingVariable<Real>("DensSumSigma0");
     glass_particles.registerStateVariable<Real>("DensSumZ0");
@@ -8618,6 +8651,9 @@ int main(int ac, char *av[])
     glass_state_recorder.addToWrite<Real>(glass, "Pressure");
     glass_state_recorder.addToWrite<Real>(glass, kOphelieTemperatureField);
     glass_state_recorder.addToWrite<Real>(glass, "JouleHeat");
+    glass_state_recorder.addToWrite<Real>(glass, kCurrentDensityRmsField);
+    glass_state_recorder.addToWrite<Real>(glass, kLorentzForceMagField);
+    glass_state_recorder.addToWrite<Vecd>(glass, kLorentzForceDensityField);
     const bool write_vtp = local_cli.state_record_interval > TinyReal;
 
     // RestartIOCK mid-run checkpoint (Reload ≠ Restart). Construct after setRestartStep.
@@ -12478,6 +12514,8 @@ int main(int ac, char *av[])
                     phi_eq = probe.phi_eq_res_vol;
                     coupling_state.coil_current_per_loop = french.coil.current_per_loop;
                     coupling_state.last_phi_eq_res = phi_eq;
+                    (void)hostComputeAndExportLorentzForceDensity(em_particles, glass_em_names, params);
+                    hostCopyEmDemoScalarsToFluid(em_particles, glass_particles);
                     {
                         const std::string q_field_em =
                             ophelieJouleHeatSourceFieldForThermal(glass_em_names, params);

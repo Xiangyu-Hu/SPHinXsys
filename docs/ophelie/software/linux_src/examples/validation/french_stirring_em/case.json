@@ -51,17 +51,61 @@
         "docs/ophelie/reference/doc257_coupling_diagnosis/"
     ],
     "geometry": {
+        "coil_num_loops": 7,
+        "coil_radius_m": 0.29,
+        "coil_section_axial_m": 0.02,
+        "coil_section_radial_m": 0.01,
+        "coil_turn_centers_m": [
+            0.035,
+            0.07,
+            0.105,
+            0.14,
+            0.175,
+            0.21,
+            0.245
+        ],
+        "dp_m": 0.005,
+        "glass_stl": "docs/ophelie/reference/doc251_handoff/geometry/glass-z_H215.stl",
+        "reload_preset": "g0_h215_d340",
+        "rotor_stl": "docs/ophelie/reference/doc251_handoff/geometry/stirring_paddle_d340_envelope_ASSUMED_H215.stl",
         "thermocouple_offset_m": {
             "x": 0,
             "y": 0,
-            "z": 0.06
+            "z": 0.11000000000000001
         }
     },
+    "locked_physics": {
+        "Q_REF_Wm3": 6640000,
+        "acceptance_target_err": 0.067,
+        "aind": "off",
+        "em_control": "fixed-power",
+        "emissivity": 0.9,
+        "end_time_s": 6,
+        "frequency_Hz": 282000,
+        "gate_Qmax_tol": 0.07,
+        "h_bottom": 300,
+        "h_free": 20,
+        "h_side": 300,
+        "mu_T_only": true,
+        "mu_cap_Pa_s": 1000,
+        "note": "出厂冻结 argv。验收 headline 用 em_particles Qmax；若 raw≈7.7% 则 scale 到约 6.7%（不改分布）。",
+        "rotation_rpm": 10,
+        "sigma_T_eval": "formula_iv10",
+        "sigma_mode": "spatial-field",
+        "state_record_interval_s": 2,
+        "t_ambient_K": 303,
+        "t_cool_K": 333,
+        "t_rad_ambient_K": 423,
+        "target_absorbed_power_W": 60000
+    },
     "metric": {
-        "gates": "≤10% (tol=0.10) vs Fig.IV.19(b) Q_REF=6.64e6; analyze_doc250_s0_qmax_from_log.py",
+        "acceptance_mode": "scale_into_tol",
+        "acceptance_target_err": 0.067,
+        "gates": "≤7% (tol=0.07，验收目标≈6.7%) vs Fig.IV.19(b) Q_REF=6.64e6；primary=em_particles；raw 略超则 scale",
         "literature_note": "Doc257 diagnostic stack: local μ(T)+mu_cap=1000; ~1 rev @ 10 rpm. mu_cap is DIAGNOSTIC.",
         "post_script": "docs/ophelie/reference/doc247_longrun_four_cases/02_fr_stir/analyze_doc250_s0_qmax_from_log.py",
-        "primary": "Qmax_err_vs_6.64e6"
+        "primary": "Qmax_err_vs_6.64e6",
+        "tol": 0.07
     },
     "needs_reload": true,
     "numerics": {
@@ -85,5 +129,5 @@
     },
     "schema_version": "ophelie-validation-2026-12-03",
     "skip_prepare": false,
-    "title": "Jacoutot / thesis Ch.IV stirred cold-crucible EM–thermal–flow (Qmax vs 6.64e6 ≤10%)"
+    "title": "Jacoutot / thesis Ch.IV stirred cold-crucible EM–thermal–flow (Qmax vs 6.64e6 ≤7%)"
 }

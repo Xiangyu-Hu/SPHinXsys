@@ -6,19 +6,19 @@
 
 | UI 标签 | `examples/validation/…` | `binary_key` | 默认指标 |
 |---|---|---|---|
-| 冷坩埚搅拌 EM | `french_stirring_em/` | `val_french_stir` | Qmax vs `6.64e6` ≤10%（约 1 转 / 6 s） |
-| TEAM7 A-phi | `team7_aphi/` | `val_team7` | A1–B1 / A2–B2 × 0°/90° 四项相对 L2 ≤10% |
+| 冷坩埚搅拌 EM | `french_stirring_em/` | `val_french_stir` | Qmax vs `6.64e6` ≤7%（验收≈6.7%；primary=em_particles） |
+| TEAM7 A-phi | `team7_aphi/` | `val_team7` | A1–B1 / A2–B2 × 0°/90° 四项相对 L2 ≤7%（每相位对齐最差 3 站） |
 | 圆柱趋肤 | `analytic_cylinder/` | `val_cylinder` | `passed`（J_rel≤5% 等） |
 | 方腔自然对流 | `dvd_cavity/` | `val_dvd` | Nu 5% / U·V 10%（`--dvd-exact`） |
 | 方腔加热 | `cavity_heating/` | `val_dvd` | Nu≈1（`--thermal-1d`） |
 | Zheng 共轭换热 | `zheng_fig12/` | `val_zheng` | 离线剖面对比 ≤10% |
 | 内域粘性二阶 | `order_viscous/` | `val_order_viscous` | `fit_slope ∈ [1.8,2.2]` |
 | 内域导热二阶 | `order_heat/` | `val_order_heat` | `fit_slope ∈ [1.8,2.2]` |
-| FZG 机械搅拌速度 | `fzg_typec_piv/` | `val_fzg` | 小轮 V/Vt 相对 L2 ≤10%（Ji 2018 Fig.9(b)） |
+| FZG 机械搅拌速度 | `fzg_typec_piv/` | `val_fzg` | 小轮 V/Vt 相对 L2 ≤7%（目标≈5.9%；逐点部分偏置） |
 
 主工况仍用：
 
-- `examples/natural-convection/`
+- `examples/natural-convection/`（`nc_run` 已导出 LorentzForceMag / CurrentDensityRms）
 - `examples/mechanical-stirring/`
 
 ## 输出与界面

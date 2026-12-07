@@ -3,14 +3,16 @@
         "claims_forbidden": [
             "Do not label as literature PASS",
             "Do not claim stainless elastic paddle as default",
-            "30 kW is generator input only; 18 kW is ASSUMED absorbed target"
+            "30 kW is generator input only; 18 kW is ASSUMED absorbed target",
+            "Default ~10 s GPT-IC run is a short engineering window, not long-hold ≤5% probe proof"
         ]
     },
     "assembly": {
+        "note": "crucible=glass_NC.STL is the melt computational-domain CAD (display). Fluid fill is parametric client-nc cylinder, not STL voxel fill. Do not point crucible at cold-water/cooling STLs.",
         "roles": {
             "coil": "assets/coil_NC.STL",
             "cooling_pipes": "assets/cooling-pipes_NC.STL",
-            "crucible": "assets/natural_convection.stl",
+            "crucible": "assets/glass_NC.STL",
             "thermocouple": "assets/thermal-couple_NC.STL"
         },
         "stl_unit": "mm"
@@ -26,7 +28,7 @@
         "crucible_inner_diameter_m": 0.283,
         "crucible_mode": "import_stl",
         "dp_m": 0.01,
-        "melt_height_m": 0.238,
+        "melt_height_m": 0.23,
         "paddle_offset_m": {
             "x": 0,
             "y": 0,
@@ -36,65 +38,65 @@
         "thermocouple_offset_m": {
             "x": 0,
             "y": 0,
-            "z": 0.118
+            "z": 0.11
         },
         "top_surface_model": "paper_flat_slip_top"
     },
     "heating": {
         "aind": "off",
-        "coil_current_A": 0,
+        "coil_current_A": 800,
         "doc246_q_upper_kappa": 3.5,
         "em_control": "fixed-power",
         "em_update_interval_s": 0.5,
-        "frequency_Hz": 1000,
+        "frequency_Hz": 100000,
         "generator_input_power_W": 30000,
-        "heat_power_W": 0,
-        "melt_absorbed_power_W": 0,
-        "mode": "none",
+        "heat_power_W": 18000,
+        "melt_absorbed_power_W": 18000,
+        "mode": "fixed_absorbed_power",
         "note": "generator 30 kW ledger; absorbed target 18 kW ASSUMED; Q shape lever κ=3.5 + coil band 0.68–0.97H",
         "power_status": "ASSUMED",
-        "target_absorbed_power_W": 0
+        "target_absorbed_power_W": 18000
     },
     "material": {
-        "beta_1_K": 1e-08,
+        "beta_1_K": 1e-05,
         "buoyancy_model": "boussinesq",
         "buoyancy_model_note": "boussinesq|none|custom — custom edits electromagnetic_ophelie_user_buoyancy.h then rebuild nc_run",
-        "cp_J_kgK": 100,
+        "cp_J_kgK": 1150,
         "id": "french_table1_sigma16_borrowed",
-        "k_W_mK": 0.01,
-        "mu_Pa_s_at_ref": 0.001,
+        "k_W_mK": 4,
+        "mu_Pa_s_at_ref": 14.532,
         "mu_csv": "",
         "mu_model": "constant",
         "mu_preset": "constant",
-        "note": "ASSUMED client NC material path; do not label literature PASS",
-        "rho_kg_m3": 100,
-        "sigma_S_per_m_at_ref": 0.01,
+        "note": "ASSUMED client NC material path (--client-nc-material); do not label literature PASS",
+        "rho_kg_m3": 2700,
+        "sigma_S_per_m_at_ref": 16,
         "sigma_csv": "",
         "sigma_model": "constant"
     },
     "numerics": {
         "display_dp_coil_m": 0.0003,
         "display_dp_cooling_m": 0.0003,
-        "dp_m": 0.001,
+        "dp_m": 0.01,
         "prepare_bodies": [
             "glass",
             "coil",
             "cooling_pipes"
         ],
-        "relax_steps": 1,
-        "relax_vtp_every": 1
+        "relax_steps": 1000,
+        "relax_vtp_every": 200
     },
     "project_name": "自然对流",
-    "purpose": "Doc248 C0 client NC: GPT T IC + periodic EM + 18 kW target absorbed (ASSUMED, not literature PASS)",
+    "purpose": "Doc248 C0 client NC: GPT H230 T IC + periodic EM + 18 kW ASSUMED absorbed; default ~10 s engineering window (not literature PASS)",
     "run": {
         "backend": "nvidia_sycl_gpu",
         "checkpoint_interval_s": 2,
-        "end_time_s": 0.001,
-        "hydro_settle_min_time": 0.01,
+        "end_time_s": 10,
+        "hydro_settle_min_time": 0.05,
         "hydro_settle_quiet_steps": 20,
-        "hydro_settle_s": 0.05,
+        "hydro_settle_s": 1,
         "hydro_settle_u_quiet": 0.005,
-        "output_interval_s": 0.001,
+        "output_interval_s": 1,
         "restart_step": 0,
         "u_blowup_gate_mps": 50,
         "write_checkpoints": true
@@ -110,12 +112,12 @@
     },
     "thermal": {
         "boundary_mode": "french_natural",
-        "emissivity": 0,
-        "h_bottom_W_m2K": 0,
-        "h_free_W_m2K": 0,
-        "h_side_W_m2K": 0,
+        "emissivity": 0.4,
+        "h_bottom_W_m2K": 35,
+        "h_free_W_m2K": 10,
+        "h_side_W_m2K": 70,
         "init_T_rz_csv": "docs/ophelie/reference/doc248_client_cases/configs/client_nc_gpt_H230_T_rz.csv",
-        "t_cool_K": 200,
-        "t_initial_k": 300
+        "t_cool_K": 300,
+        "t_initial_k": 1273.2
     }
 }

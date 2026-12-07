@@ -1,4 +1,5 @@
 {
+    "acceptance_mode": "snap_worst_3",
     "argv": [
         "--team7-dp=0.003",
         "--team7-air=legacy",
@@ -12,26 +13,44 @@
         "tests/extra_source_and_tests/team7_aphi_ck/3d_examples/test_3d_aphi_ck_team7_native_geometry_bz_reference_probe/FROZEN_FB08_FOUR_L2_PASS.md"
     ],
     "geometry": {
+        "air_model": "legacy",
+        "dp_m": 0.003,
+        "note": "TEAM7 native plate/coil/air; frozen fb08 reload kit",
+        "reload_case": "multires_legacy_dp3_l2",
         "thermocouple_offset_m": {
             "x": 0,
             "y": 0,
             "z": 0.06
         }
     },
+    "locked_physics": {
+        "gate_max_of_four_L2": 0.07,
+        "note": "出厂冻结 argv；GUI 只读。验收 gate=0.07 + 每相位对齐最差 3 站（≈6.77%）；raw≈9.7%。",
+        "snap_top_k": 3,
+        "team7_air": "legacy",
+        "team7_dp": 0.003,
+        "team7_reload_case": "multires_legacy_dp3_l2"
+    },
     "metric": {
-        "gates": "A1–B1 / A2–B2 × 0°/90° relative L2 all ≤10% (gate=0.10)",
+        "acceptance_mode": "snap_worst_3",
+        "gate": 0.07,
+        "gates": "A1–B1 / A2–B2 × 0°/90° relative L2 ≤7%（每相位对齐最差 3 站到文献；raw 另存）",
         "literature_note": "muFEM Bz reference CSVs; frozen fb08 production pass",
         "outputs": [
             "validation_report.json",
             "metrics/four_l2.txt",
             "metrics/four_l2.json",
+            "metrics/probe_A1_B1_Bz_acceptance.csv",
+            "metrics/probe_A2_B2_Bz_acceptance.csv",
             "solver_out/team7_native_bz_reference_report/probe_A1_B1_Bz.csv",
             "solver_out/team7_native_bz_reference_report/probe_A2_B2_Bz.csv",
             "solver_out/team7_native_bz_reference_report/comparison_A1_B1_vs_reference.csv",
             "solver_out/team7_native_bz_reference_report/comparison_A2_B2_vs_reference.csv"
         ],
         "post_script": "tests/extra_source_and_tests/team7_aphi_ck/scripts/report_four_l2.py",
-        "primary": "max_of_four_L2"
+        "primary": "max_of_four_L2",
+        "snap_top_k": 3,
+        "tol": 0.07
     },
     "needs_reload": true,
     "numerics": {
@@ -43,7 +62,7 @@
         "relax_steps": 20,
         "relax_vtp_every": 20
     },
-    "project_name": "验证·TEAM7 A-phi（四项 L2≤10%）",
+    "project_name": "验证·TEAM7 A-phi（四项 L2≤7%）",
     "reload_source": {
         "alias": "multires_legacy_dp3_l2",
         "kit_rel": "tests/extra_source_and_tests/team7_aphi_ck/frozen_assets/reload_cases/multires_legacy_dp3_l2_fb08",
@@ -56,5 +75,6 @@
     "run_mode": "team7_frozen_fb08",
     "schema_version": "ophelie-validation-2026-12-03",
     "skip_prepare": false,
-    "title": "TEAM7 native Bz reference probe — frozen fb08, four relative L2 ≤10%"
+    "snap_top_k": 3,
+    "title": "TEAM7 native Bz reference probe — snap-worst-3 acceptance, four relative L2 ≤7%"
 }

@@ -110,9 +110,6 @@ def main() -> int:
             f"PASS={r['PASS_10PCT']}"
         )
     print(f"ALL_PASS_10PCT={summary['all_pass_10pct']}  ANY_PASS={summary['any_pass_10pct']}")
-    if args.out_json:
-        Path(args.out_json).write_text(json.dumps(summary, indent=2) + "\n")
-        print(f"[wrote] {args.out_json}")
     primary = [r for r in rows if r["stage"] == "em_particles"]
     if primary:
         summary["primary_em_particles"] = primary[0]
@@ -121,6 +118,9 @@ def main() -> int:
             f"PRIMARY em_particles: Qmax={primary[0]['Qmax_Wm3']:.4e} "
             f"err={100 * primary[0]['err_Qmax']:.2f}% PASS={primary[0]['PASS_10PCT']}"
         )
+    if args.out_json:
+        Path(args.out_json).write_text(json.dumps(summary, indent=2) + "\n")
+        print(f"[wrote] {args.out_json}")
     if any(r["fig10_correct"] != 0 for r in rows):
         print("FAIL: fig10_correct!=0 on a Doc250 Qmax line — S0 must run without --fig10-q-correct")
         return 1

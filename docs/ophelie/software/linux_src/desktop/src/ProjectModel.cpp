@@ -115,7 +115,7 @@ bool ProjectModel::paddleIsRigid() const {
 }
 
 double ProjectModel::meltHeightM() const {
-  return ensureObject(QStringLiteral("geometry")).value(QStringLiteral("melt_height_m")).toDouble(0.18);
+  return ensureObject(QStringLiteral("geometry")).value(QStringLiteral("melt_height_m")).toDouble(0.23);
 }
 void ProjectModel::setMeltHeightM(double v) {
   auto g = ensureObject(QStringLiteral("geometry"));
@@ -143,7 +143,7 @@ void ProjectModel::setThermalBoundaryMode(const QString &mode) {
   putObject(QStringLiteral("thermal"), t);
 }
 double ProjectModel::thermalHSide() const {
-  return ensureObject(QStringLiteral("thermal")).value(QStringLiteral("h_side_W_m2K")).toDouble(300.0);
+  return ensureObject(QStringLiteral("thermal")).value(QStringLiteral("h_side_W_m2K")).toDouble(70.0);
 }
 void ProjectModel::setThermalHSide(double v) {
   auto t = ensureObject(QStringLiteral("thermal"));
@@ -159,7 +159,7 @@ void ProjectModel::setThermalHBottom(double v) {
   putObject(QStringLiteral("thermal"), t);
 }
 double ProjectModel::thermalHFree() const {
-  return ensureObject(QStringLiteral("thermal")).value(QStringLiteral("h_free_W_m2K")).toDouble(20.0);
+  return ensureObject(QStringLiteral("thermal")).value(QStringLiteral("h_free_W_m2K")).toDouble(10.0);
 }
 void ProjectModel::setThermalHFree(double v) {
   auto t = ensureObject(QStringLiteral("thermal"));
@@ -167,7 +167,7 @@ void ProjectModel::setThermalHFree(double v) {
   putObject(QStringLiteral("thermal"), t);
 }
 double ProjectModel::thermalEmissivity() const {
-  return ensureObject(QStringLiteral("thermal")).value(QStringLiteral("emissivity")).toDouble(0.8);
+  return ensureObject(QStringLiteral("thermal")).value(QStringLiteral("emissivity")).toDouble(0.4);
 }
 void ProjectModel::setThermalEmissivity(double v) {
   auto t = ensureObject(QStringLiteral("thermal"));

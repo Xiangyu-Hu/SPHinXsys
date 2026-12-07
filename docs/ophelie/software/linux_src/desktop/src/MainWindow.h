@@ -131,6 +131,7 @@ private:
   void applyCoolingBoundaryPreset(bool fill_defaults);
   void setValidationParamsLocked(bool locked);
   void showValidationReportSummary(const QString &runDir);
+  QString formatProbeTemperatureSummary(const QString &runDir) const;
   void refreshGeometryOffsetSpinsFromProject();
   void applyGeometryOffsetsToView();
   void loadPostCurvesFromRunDir(const QString &runDir);
