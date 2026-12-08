@@ -59,6 +59,7 @@ class MeshAllDynamics : public LocalDynamicsType, public BaseDynamics<void>
 
     void exec(Real dt = 0.0) override
     {
+        LocalDynamicsType::setupDynamics(dt);
         UpdateKernel *update_kernel = kernel_implementation_.getComputingKernel();
         mesh_for(ExecutionPolicy(), MeshRange(Arrayi::Zero(), this->index_handler_.AllCells()),
                  [=](Arrayi cell_index)

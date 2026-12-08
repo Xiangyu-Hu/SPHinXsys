@@ -95,7 +95,12 @@ class InitialCellTaggingFromCoarse : public BaseMeshLocalDynamics
         int *cell_contain_id_;
         UnsignedInt *cell_pkg_index_coarse_;
         int *pkg_type_coarse_;
+        bool center_ready_;
+        const Real *center_phi_;
     };
+
+  public:
+    void setupDynamics(Real dt = 0.0) override;
 
   private:
     SparseMeshField<4> &coarse_mesh_;
@@ -107,6 +112,8 @@ class InitialCellTaggingFromCoarse : public BaseMeshLocalDynamics
     CellVariable<int> &mcv_cell_contain_id_;
     CellVariable<UnsignedInt> &mcv_cell_pkg_index_coarse_;
     MetaVariable<int> &dv_pkg_type_coarse_;
+    bool center_ready_ = false;
+    StdVec<Real> center_phi_;
 };
 
 /**
@@ -196,7 +203,11 @@ class InitializeBasicPackageData : public BaseMeshLocalDynamics
         Shape *shape_;
         PackageVariableData<Real> *phi_;
         PackageVariableData<int> *near_interface_id_;
+        bool batch_written_;
     };
+
+  public:
+    void setupDynamics(Real dt = 0.0) override;
 
   private:
     Shape &shape_;
@@ -204,6 +215,7 @@ class InitializeBasicPackageData : public BaseMeshLocalDynamics
     PackageVariable<Real> &pmv_phi_;
     PackageVariable<Vecd> &pmv_phi_gradient_;
     PackageVariable<int> &pmv_near_interface_id_;
+    bool batch_written_ = false;
 };
 
 class NearInterfaceCellTagging : public BaseMeshLocalDynamics
