@@ -77,6 +77,11 @@ if(SPHINXSYS_3D)
 
     file(GLOB_RECURSE SPHINXSYS_3D_HEADERS CONFIGURE_DEPENDS for_3D_build/*.h for_3D_build/*.hpp)
     file(GLOB_RECURSE SPHINXSYS_3D_SOURCES CONFIGURE_DEPENDS for_3D_build/*.cpp)
+    # SYCL translation units are compiled by AdaptiveCpp, not the host compiler.
+    # The check program has its own main and is not part of the library.
+    list(FILTER SPHINXSYS_3D_HEADERS EXCLUDE REGEX ".*/cell_candidates_sycl/.*")
+    list(FILTER SPHINXSYS_3D_SOURCES EXCLUDE REGEX ".*/cell_candidates_sycl/.*")
+    list(FILTER SPHINXSYS_3D_SOURCES EXCLUDE REGEX ".*/cell_candidates_check.cpp")
 
     foreach(FILEPATH ${SPHINXSYS_SHARED_HEADERS})
         get_filename_component(DIR ${FILEPATH} DIRECTORY)
@@ -126,4 +131,47 @@ if(SPHINXSYS_3D)
     target_link_libraries(sphinxsys_3d PUBLIC sphinxsys_lib)
     target_sources(sphinxsys_3d PRIVATE $<TARGET_OBJECTS:simbody_system_3d>)
     target_compile_definitions(sphinxsys_3d PUBLIC SPH_NDIM=3)
+
+    option(SPHINXSYS_CELL_CANDIDATES_SYCL
+        "Build coarse-cell candidate construction and queries with AdaptiveCpp CUDA" OFF)
+    if(SPHINXSYS_CELL_CANDIDATES_SYCL)
+        set(_sph_acpp_prefix "$ENV{HOME}/opt/acpp")
+        if(EXISTS "${_sph_acpp_prefix}/lib/cmake/AdaptiveCpp")
+            list(APPEND CMAKE_PREFIX_PATH "${_sph_acpp_prefix}")
+        endif()
+        if(NOT DEFINED ACPP_TARGETS OR ACPP_TARGETS STREQUAL "")
+            set(ACPP_TARGETS "cuda:sm_75" CACHE STRING "AdaptiveCpp targets for cell-candidate kernels" FORCE)
+        endif()
+        if((NOT ACPP_CUDA_PATH OR ACPP_CUDA_PATH STREQUAL "") AND EXISTS "/usr/local/cuda/include/cuda.h")
+            set(ACPP_CUDA_PATH "/usr/local/cuda" CACHE STRING "CUDA toolkit used by the cell-candidate kernels" FORCE)
+        endif()
+        find_package(AdaptiveCpp CONFIG REQUIRED)
+        set(SPH_CELL_CANDIDATE_SYCL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/for_3D_build/geometries/cell_candidates_sycl)
+        set(SPH_CELL_CANDIDATE_SYCL_SOURCES
+            ${SPH_CELL_CANDIDATE_SYCL_DIR}/device_alloc_stats.cpp
+            ${SPH_CELL_CANDIDATE_SYCL_DIR}/device_tables.cpp
+            ${SPH_CELL_CANDIDATE_SYCL_DIR}/construct_kernels.cpp
+            ${SPH_CELL_CANDIDATE_SYCL_DIR}/query_kernel.cpp
+            ${SPH_CELL_CANDIDATE_SYCL_DIR}/cell_candidates_sycl.cpp)
+        # add_sycl_to_target sets a compiler launcher for the whole target.
+        # Keep that launcher on this object library so the rest of sphinxsys_3d stays on the host compiler.
+        add_library(sph_cell_candidate_sycl OBJECT ${SPH_CELL_CANDIDATE_SYCL_SOURCES})
+        target_include_directories(sph_cell_candidate_sycl PRIVATE
+            ${SPH_CELL_CANDIDATE_SYCL_DIR}
+            ${CMAKE_CURRENT_SOURCE_DIR}/for_3D_build/geometries/cell_candidates)
+        target_compile_options(sph_cell_candidate_sycl PRIVATE -Wno-unknown-cuda-version)
+        add_sycl_to_target(TARGET sph_cell_candidate_sycl SOURCES ${SPH_CELL_CANDIDATE_SYCL_SOURCES})
+        target_sources(sphinxsys_3d PRIVATE $<TARGET_OBJECTS:sph_cell_candidate_sycl>)
+        target_include_directories(sphinxsys_3d PRIVATE ${SPH_CELL_CANDIDATE_SYCL_DIR})
+        target_compile_definitions(sphinxsys_3d PUBLIC SPHINXSYS_CELL_CANDIDATES_SYCL=1)
+        target_link_libraries(sphinxsys_3d PUBLIC AdaptiveCpp::acpp-rt)
+        if(EXISTS "/usr/local/cuda/lib64/libcudart.so")
+            target_link_directories(sphinxsys_3d PUBLIC /usr/local/cuda/lib64)
+            target_link_libraries(sphinxsys_3d PUBLIC cudart)
+        endif()
+    endif()
+
+    add_executable(cell_candidates_check
+        ${CMAKE_CURRENT_SOURCE_DIR}/for_3D_build/geometries/cell_candidates/cell_candidates_check.cpp)
+    target_link_libraries(cell_candidates_check PRIVATE sphinxsys_3d)
 endif()

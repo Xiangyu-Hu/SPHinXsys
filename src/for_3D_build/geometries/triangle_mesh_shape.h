@@ -38,12 +38,14 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <string>
 namespace fs = std::filesystem;
 
 namespace SPH
 {
 class SPHSystem;
+class CellCandidateSet;
 /**
  * @class TriangleMeshShape
  * @brief Derived class for triangle shape processing.
@@ -52,6 +54,13 @@ class TriangleMeshShape : public Shape
 {
   public:
     explicit TriangleMeshShape(const std::string &shape_name);
+    ~TriangleMeshShape() override;
+    TriangleMeshShape(const TriangleMeshShape &) = delete;
+    TriangleMeshShape &operator=(const TriangleMeshShape &) = delete;
+    /** Build coarse-cell candidates when the level set is created. TMD stays the default. */
+    void enableCellCandidates() { use_cell_candidates_ = true; }
+    CoarseCellCandidates *coarseCellCandidates() const override;
+    void buildCoarseCellCandidates(const Vecd &mesh_lower, Real grid_spacing, const Arrayi &all_cells) override;
     /** Only reliable when the probe point is close to the shape surface.
      * Need to be combined with level set shape and sign correction to avoid artifacts
      * when probe distance is far from the surface. */
@@ -66,6 +75,8 @@ class TriangleMeshShape : public Shape
     StdVec<std::array<Real, 3>> vertices_;
     StdVec<std::array<int, 3>> faces_;
     tmd::TriangleMeshDistance triangle_mesh_distance_;
+    bool use_cell_candidates_ = false;
+    std::unique_ptr<CellCandidateSet> cell_candidates_;
     void initializeFromPolygonalMesh(const SimTK::PolygonalMesh &poly_mesh);
     void initializeFromSTLMesh(const std::string &file_path_name, Vec3d translation, Real scale_factor);
 };

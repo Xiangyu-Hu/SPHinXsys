@@ -67,6 +67,7 @@ void LevelSet::initializeLevel(
 {
     if (level == 0)
     {
+        shape_.buildCoarseCellCandidates(getMesh(0).MeshLowerBound(), getMesh(0).GridSpacing(), getMesh(0).AllCells());
         MeshAllDynamics<execution::ParallelPolicy, InitialCellTagging>
             initial_cell_tagging(*this, shape_);
         initial_cell_tagging.exec();

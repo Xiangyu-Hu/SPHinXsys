@@ -21,7 +21,11 @@ void InitialCellTagging::UpdateKernel::update(const Arrayi &cell_index)
     cell_pkg_index_[index_1d] = 1;  // outside far field by default
     cell_contain_id_[index_1d] = 2; // default value is 2, indicating not near interface
     Vecd cell_position = index_handler_.CellPositionFromIndex(cell_index);
-    if (ABS(shape_->findSignedDistance(cell_position)) < grid_spacing_)
+    CoarseCellCandidates *candidates = shape_->coarseCellCandidates();
+    const bool is_core = candidates != nullptr
+                             ? candidates->isCoarseCore(cell_index)
+                             : ABS(shape_->findSignedDistance(cell_position)) < grid_spacing_;
+    if (is_core)
     {
         cell_pkg_index_[index_1d] = MaxUnsignedInt;                  // indicate initially tagged temporarily
         occupied_data_pkgs_->push_back(std::make_pair(index_1d, 1)); // core package
@@ -60,7 +64,22 @@ void InitialCellTaggingFromCoarse::UpdateKernel::update(const Arrayi &cell_index
 
     if (coarse_index_handler_.isWithinPackageType(1, cell_pkg_index_coarse_, pkg_type_coarse_, cell_position))
     {
-        if (ABS(shape_->findSignedDistance(cell_position)) < grid_spacing_)
+        CoarseCellCandidates *candidates = shape_->coarseCellCandidates();
+        Real distance = 0.0;
+        if (center_ready_)
+        {
+            UnsignedInt local = index_handler_.transferMeshIndexTo1D(index_handler_.AllCells(), cell_index);
+            distance = center_phi_[local];
+        }
+        else if (candidates != nullptr)
+        {
+            distance = candidates->signedDistance(cell_position);
+        }
+        else
+        {
+            distance = shape_->findSignedDistance(cell_position);
+        }
+        if (ABS(distance) < grid_spacing_)
         {
             cell_pkg_index_[index_1d] = MaxUnsignedInt;                  // indicate initially tagged temporarily
             occupied_data_pkgs_->push_back(std::make_pair(index_1d, 1)); // core package
@@ -145,16 +164,106 @@ InitializeBasicPackageData::InitializeBasicPackageData(
                               { return PackageVariableData<Vecd>::Constant(Vecd::Ones()); });
 }
 //=============================================================================================//
+void InitialCellTaggingFromCoarse::setupDynamics(Real dt)
+{
+    (void)dt;
+    center_ready_ = false;
+    center_phi_.clear();
+    CoarseCellCandidates *candidates = shape_.coarseCellCandidates();
+    if (candidates == nullptr || !candidates->prefersBatch())
+    {
+        return;
+    }
+    IndexHandler &coarse_mesh = coarse_mesh_.getMesh(coarse_resolution_level_);
+    UnsignedInt *cell_pkg_index_coarse = mcv_cell_pkg_index_coarse_.DelegatedData(execution::SequencedPolicy{});
+    int *pkg_type_coarse = dv_pkg_type_coarse_.DelegatedData(execution::SequencedPolicy{});
+    StdVec<Vecd> points;
+    StdVec<UnsignedInt> locals;
+    mesh_for_each(Arrayi::Zero(), index_handler_.AllCells(),
+                  [&](const Arrayi &cell_index)
+                  {
+                      Vecd position = index_handler_.CellPositionFromIndex(cell_index);
+                      if (!coarse_mesh.isWithinPackageType(1, cell_pkg_index_coarse, pkg_type_coarse, position))
+                      {
+                          return;
+                      }
+                      points.push_back(position);
+                      locals.push_back(index_handler_.transferMeshIndexTo1D(index_handler_.AllCells(), cell_index));
+                  });
+    StdVec<Real> values(points.size());
+    if (!points.empty())
+    {
+        candidates->queryCenters(points.data(), values.data(), points.size());
+    }
+    center_phi_.assign(index_handler_.NumberOfCells(), 0.0);
+    for (size_t index = 0; index < locals.size(); ++index)
+    {
+        center_phi_[locals[index]] = values[index];
+    }
+    center_ready_ = true;
+}
+//=================================================================================================//
+void InitializeBasicPackageData::setupDynamics(Real dt)
+{
+    (void)dt;
+    batch_written_ = false;
+    CoarseCellCandidates *candidates = shape_.coarseCellCandidates();
+    if (candidates == nullptr || !candidates->prefersBatch())
+    {
+        return;
+    }
+    UnsignedInt start = data_mesh_.getNumPackageOffsets()[resolution_level_];
+    UnsignedInt end = data_mesh_.getNumPackageOffsets()[resolution_level_ + 1];
+    UnsignedInt *pkg_cell = dv_pkg_1d_cell_index_.DelegatedData(execution::SequencedPolicy{});
+    PackageVariableData<Real> *phi = pmv_phi_.DelegatedData(execution::SequencedPolicy{});
+    PackageVariableData<int> *near_interface_id =
+        pmv_near_interface_id_.DelegatedData(execution::SequencedPolicy{});
+    StdVec<Vecd> points;
+    points.reserve(static_cast<size_t>(end - start) * static_cast<size_t>(pkg_size * pkg_size * pkg_size));
+    for (UnsignedInt package_index = start; package_index != end; ++package_index)
+    {
+        Arrayi cell_index = index_handler_.DimensionalCellIndex(pkg_cell[package_index]);
+        mesh_for_each(Arrayi::Zero(), Arrayi::Constant(pkg_size),
+                      [&](const Arrayi &data_index)
+                      { points.push_back(index_handler_.DataPositionFromIndex(cell_index, data_index)); });
+    }
+    StdVec<Real> values(points.size());
+    if (!points.empty())
+    {
+        candidates->queryBatch(points.data(), values.data(), points.size());
+    }
+    size_t cursor = 0;
+    for (UnsignedInt package_index = start; package_index != end; ++package_index)
+    {
+        auto &phi_package = phi[package_index];
+        auto &near_package = near_interface_id[package_index];
+        mesh_for_each(Arrayi::Zero(), Arrayi::Constant(pkg_size),
+                      [&](const Arrayi &data_index)
+                      {
+                          phi_package(data_index) = values[cursor];
+                          near_package(data_index) = values[cursor] < 0.0 ? -2 : 2;
+                          ++cursor;
+                      });
+    }
+    batch_written_ = true;
+}
+//=============================================================================================//
 void InitializeBasicPackageData::UpdateKernel::update(const UnsignedInt &package_index)
 {
+    if (batch_written_)
+    {
+        return;
+    }
     auto &phi = phi_[package_index];
     auto &near_interface_id = near_interface_id_[package_index];
     Arrayi cell_index = index_handler_.DimensionalCellIndex(pkg_1d_cell_index_[package_index]);
+    CoarseCellCandidates *candidates = shape_->coarseCellCandidates();
     mesh_for_each(Arrayi::Zero(), Arrayi::Constant(pkg_size),
                   [&](const Arrayi &data_index)
                   {
                       Vecd position = index_handler_.DataPositionFromIndex(cell_index, data_index);
-                      phi(data_index) = shape_->findSignedDistance(position);
+                      phi(data_index) = candidates != nullptr ? candidates->signedDistance(position)
+                                                              : shape_->findSignedDistance(position);
                       near_interface_id(data_index) = phi(data_index) < 0.0 ? -2 : 2;
                   });
 }

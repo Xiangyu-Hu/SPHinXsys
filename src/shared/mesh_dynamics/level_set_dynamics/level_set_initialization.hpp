@@ -32,7 +32,9 @@ InitialCellTaggingFromCoarse::UpdateKernel::
       probe_coarse_phi_(ex_policy, encloser.coarse_mesh_, "LevelSet"),
       cell_contain_id_(encloser.mcv_cell_contain_id_.DelegatedData(ex_policy)),
       cell_pkg_index_coarse_(encloser.mcv_cell_pkg_index_coarse_.DelegatedData(ex_policy)),
-      pkg_type_coarse_(encloser.dv_pkg_type_coarse_.DelegatedData(ex_policy)) {}
+      pkg_type_coarse_(encloser.dv_pkg_type_coarse_.DelegatedData(ex_policy)),
+      center_ready_(encloser.center_ready_),
+      center_phi_(encloser.center_phi_.data()) {}
 //=================================================================================================//
 template <class ExecutionPolicy, class EncloserType>
 InnerCellTagging::UpdateKernel::
@@ -57,7 +59,8 @@ InitializeBasicPackageData::UpdateKernel::
       pkg_1d_cell_index_(encloser.dv_pkg_1d_cell_index_.DelegatedData(ex_policy)),
       shape_(&encloser.shape_),
       phi_(encloser.pmv_phi_.DelegatedData(ex_policy)),
-      near_interface_id_(encloser.pmv_near_interface_id_.DelegatedData(ex_policy)) {}
+      near_interface_id_(encloser.pmv_near_interface_id_.DelegatedData(ex_policy)),
+      batch_written_(encloser.batch_written_) {}
 //=================================================================================================//
 template <class ExecutionPolicy, class EncloserType>
 NearInterfaceCellTagging::UpdateKernel::
