@@ -60,10 +60,10 @@ void ViscousForceFromFluid<Contact<WithUpdate, ViscosityType, KernelCorrectionTy
         UnsignedInt index_j = this->neighbor_index_[n];
         Vecd e_ij = this->e_ij(index_i, index_j);
         Vecd vec_r_ij = this->vec_r_ij(index_i, index_j);
-        Vecd vel_derivative = (this->vel_ave_[index_i] - this->contact_vel_[index_j]) /
+        Vecd vel_derivative = 2.0 * (this->vel_ave_[index_i] - this->contact_vel_[index_j]) /
                               (vec_r_ij.squaredNorm() + 0.01 * smoothing_length_sq_);
 
-        force += vec_r_ij.dot(this->contact_correction_(index_j) * e_ij) *
+        force += 2.0 * vec_r_ij.dot(this->contact_correction_(index_j) * e_ij) *
                  one_side_viscosity_(index_j) * vel_derivative *
                  this->dW_ij(index_i, index_j) * this->contact_Vol_[index_j];
     }
