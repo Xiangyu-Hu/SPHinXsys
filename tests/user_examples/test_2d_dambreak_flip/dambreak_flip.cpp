@@ -651,6 +651,37 @@ class MoveParticlesCK : public LocalDynamics
     DiscreteVariable<Vecd> *dv_pos_, *dv_vel_;
 };
 
+// Maximum particle speed, used for the CFL time step. The reduction keeps the largest value
+// returned by the kernel (ReduceMax), so the result does not depend on the order of evaluation.
+class MaxSpeedCK : public LocalDynamicsReduce<ReduceMax<Real>>
+{
+  public:
+    explicit MaxSpeedCK(SPHBody &sph_body)
+        : LocalDynamicsReduce<ReduceMax<Real>>(sph_body),
+          dv_vel_(particles_->registerStateVariable<Vecd>("Velocity")) {}
+    virtual ~MaxSpeedCK() {};
+
+    // Kernel: executed for each particle, returns its speed.
+    class ReduceKernel
+    {
+      public:
+        template <class ExecutionPolicy, class EncloserType>
+        ReduceKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser)
+            : vel_(encloser.dv_vel_->DelegatedData(ex_policy)) {}
+
+        Real reduce(UnsignedInt index_i, Real dt = 0.0)
+        {
+            return vel_[index_i].norm();
+        }
+
+      protected:
+        Vecd *vel_;
+    };
+
+  protected:
+    DiscreteVariable<Vecd> *dv_vel_;
+};
+
 //----------------------------------------------------------------------
 //	Main program starts here.
 //----------------------------------------------------------------------
@@ -696,6 +727,8 @@ int main(int ac, char *av[])
     auto &grid_to_particles = main_methods.addStateDynamics<GridToParticlesCK>(water_block, mac_grid, 0.95);
     // Particle motion inside the tank (from (0, 0) to (DL, DH)).
     auto &move_particles = main_methods.addStateDynamics<MoveParticlesCK>(water_block, Vecd(0.0, 0.0), Vecd(DL, DH), 0.001 * mac_grid.dx());
+    // Maximum particle speed for the CFL time step (parallel reduction).
+    auto &max_speed = main_methods.addReduceDynamics<MaxSpeedCK>(water_block);
     //----------------------------------------------------------------------
     //	Define the methods for I/O operations.
     //----------------------------------------------------------------------
@@ -709,8 +742,6 @@ int main(int ac, char *av[])
     //----------------------------------------------------------------------
     //	FLIP time loop: in every step the method steps are repeated in order.
     //----------------------------------------------------------------------
-    Vecd *water_vel = water_block.getBaseParticles().registerStateVariableData<Vecd>("Velocity");
-    UnsignedInt n_water = water_block.getBaseParticles().TotalRealParticles();
     Real flip_end_time = 5.0;
     Real physical_time = 0.0;
     Real next_output_time = 0.1;
@@ -718,9 +749,7 @@ int main(int ac, char *av[])
     while (physical_time < flip_end_time)
     {
         // Time step from a CFL condition: no particle should cross more than half a cell per step.
-        Real v_max = 0.0;
-        for (UnsignedInt k = 0; k < n_water; ++k)
-            v_max = std::max(v_max, water_vel[k].norm());
+        Real v_max = max_speed.exec();
         Real dt = 0.5 * mac_grid.dx() / (v_max + std::sqrt(gravity_g * mac_grid.dx()));
 
         classify_cells.exec();                // 1. cells with water, from the particle positions
