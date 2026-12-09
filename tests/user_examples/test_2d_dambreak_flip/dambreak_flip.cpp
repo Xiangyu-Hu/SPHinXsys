@@ -78,7 +78,10 @@ class MacGrid
           u_weight_("WeightU", (mesh_.AllCells()[0] + 1) * mesh_.AllCells()[1]),
           v_weight_("WeightV", mesh_.AllCells()[0] * (mesh_.AllCells()[1] + 1)),
           u_old_("VelocityXOld", (mesh_.AllCells()[0] + 1) * mesh_.AllCells()[1]),
-          v_old_("VelocityYOld", mesh_.AllCells()[0] * (mesh_.AllCells()[1] + 1))
+          v_old_("VelocityYOld", mesh_.AllCells()[0] * (mesh_.AllCells()[1] + 1)),
+          sv_num_cells_("NumCells", mesh_.NumberOfCells()),
+          sv_num_u_faces_("NumUFaces", (mesh_.AllCells()[0] + 1) * mesh_.AllCells()[1]),
+          sv_num_v_faces_("NumVFaces", mesh_.AllCells()[0] * (mesh_.AllCells()[1] + 1))
     {
         // Mark the outer layer of cells as solid (the tank walls).
         for (int i = 0; i < Nx(); ++i)
@@ -102,16 +105,25 @@ class MacGrid
     UnsignedInt numberOfCells() const { return mesh_.NumberOfCells(); }
     UnsignedInt numberOfUFaces() const { return (Nx() + 1) * Ny(); }
     UnsignedInt numberOfVFaces() const { return Nx() * (Ny() + 1); }
+    
+    // Flat loop ranges for the CK kernels: all cells, all u faces or all v faces.
+    LoopRangeCK<ParallelPolicy, SPHBody> cellRange() { return LoopRangeCK<ParallelPolicy, SPHBody>(&sv_num_cells_); }
+    LoopRangeCK<ParallelPolicy, SPHBody> uFaceRange() { return LoopRangeCK<ParallelPolicy, SPHBody>(&sv_num_u_faces_); }
+    LoopRangeCK<ParallelPolicy, SPHBody> vFaceRange() { return LoopRangeCK<ParallelPolicy, SPHBody>(&sv_num_v_faces_); }
 
     int *cellType() { return cell_type_.Data(); }
     DiscreteVariable<int> *dvCellType() { return &cell_type_; }
 
     // Set every non-solid cell to Air (runs once per step on the host, before particles mark Fluid).
-    void resetCellTypes()
+        void resetCellTypes()
     {
-        for (UnsignedInt c = 0; c < numberOfCells(); ++c)
-            if (cell_type_.Data()[c] != Solid)
-                cell_type_.Data()[c] = Air;
+        // Raw pointer copied into the kernel (the kernel must not touch the MacGrid object).
+        int *type = cell_type_.Data();
+        particle_for(cellRange(), [=](UnsignedInt c)
+                     {
+                         if (type[c] != Solid)
+                             type[c] = Air;
+                     });
     }
 
     // Direct access to the face velocities and accumulated weights, and to the full variables.
@@ -127,27 +139,35 @@ class MacGrid
     // Set to zero the velocities and weights of all faces (before accumulating the particles).
     void resetFaces()
     {
-        for (UnsignedInt f = 0; f < numberOfUFaces(); ++f)
-        {
-            u_.Data()[f] = 0.0;
-            u_weight_.Data()[f] = 0.0;
-        }
-        for (UnsignedInt f = 0; f < numberOfVFaces(); ++f)
-        {
-            v_.Data()[f] = 0.0;
-            v_weight_.Data()[f] = 0.0;
-        }
+        Real *u = u_.Data(), *uw = u_weight_.Data();
+        Real *v = v_.Data(), *vw = v_weight_.Data();
+        particle_for(uFaceRange(), [=](UnsignedInt f)
+                     {
+                         u[f] = 0.0;
+                         uw[f] = 0.0;
+                     });
+        particle_for(vFaceRange(), [=](UnsignedInt f)
+                     {
+                         v[f] = 0.0;
+                         vw[f] = 0.0;
+                     });
     }
 
     // Divide the accumulated velocity by the accumulated weight on every face that received weight.
     void normalizeFaces()
     {
-        for (UnsignedInt f = 0; f < numberOfUFaces(); ++f)
-            if (u_weight_.Data()[f] > 0.0)
-                u_.Data()[f] /= u_weight_.Data()[f];
-        for (UnsignedInt f = 0; f < numberOfVFaces(); ++f)
-            if (v_weight_.Data()[f] > 0.0)
-                v_.Data()[f] /= v_weight_.Data()[f];
+        Real *u = u_.Data(), *uw = u_weight_.Data();
+        Real *v = v_.Data(), *vw = v_weight_.Data();
+        particle_for(uFaceRange(), [=](UnsignedInt f)
+                     {
+                         if (uw[f] > 0.0)
+                             u[f] /= uw[f];
+                     });
+        particle_for(vFaceRange(), [=](UnsignedInt f)
+                     {
+                         if (vw[f] > 0.0)
+                             v[f] /= vw[f];
+                     });
     }
 
     // Access to the copies of the face velocities taken right after the P2G.
@@ -159,18 +179,21 @@ class MacGrid
     // Save a copy of the current face velocities (needed to compute the grid velocity change in FLIP).
     void saveOldFaces()
     {
-        for (UnsignedInt f = 0; f < numberOfUFaces(); ++f)
-            u_old_.Data()[f] = u_.Data()[f];
-        for (UnsignedInt f = 0; f < numberOfVFaces(); ++f)
-            v_old_.Data()[f] = v_.Data()[f];
+        Real *u = u_.Data(), *uo = u_old_.Data();
+        Real *v = v_.Data(), *vo = v_old_.Data();
+        particle_for(uFaceRange(), [=](UnsignedInt f)
+                     { uo[f] = u[f]; });
+        particle_for(vFaceRange(), [=](UnsignedInt f)
+                     { vo[f] = v[f]; });
     }
 
     // Gravity: subtract g * dt from the vertical velocity of all v faces.
     void addGravity(Real gravity, Real dt)
     {
-        for (UnsignedInt f = 0; f < numberOfVFaces(); ++f)
-            v_.Data()[f] -= gravity * dt;
-    }
+        Real *v = v_.Data();
+        particle_for(vFaceRange(), [=](UnsignedInt f)
+                     { v[f] -= gravity * dt; });
+    }   
 
     // Walls: set to zero the normal velocity of the faces that touch a solid cell or the mesh edge.
     void applySolidBoundary()
@@ -347,6 +370,8 @@ class MacGrid
     DiscreteVariable<Real> u_weight_, v_weight_;
     // Copies of the face velocities after the P2G, used to compute the grid velocity change in the G2P.
     DiscreteVariable<Real> u_old_, v_old_;
+        // Sizes of the flat loops (cells, u faces, v faces), used as loop ranges of the kernels.
+    SingleVariable<UnsignedInt> sv_num_cells_, sv_num_u_faces_, sv_num_v_faces_;
 };
 
 // Classify the cells: a non-solid cell that contains at least one particle becomes Fluid.
