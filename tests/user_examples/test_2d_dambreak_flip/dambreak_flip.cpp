@@ -230,6 +230,27 @@ class MacGrid
 
     // Direct access to the cell pressure array.
     Real *p() { return p_.Data(); }
+    
+    // Pressure interpolated at a point (bilinear between the 4 nearest cell centres). Used only for output.
+    // Cell centres are at lower + (i + 0.5) * dx, hence the shift of 0.5 cells.
+    Real pressureAt(const Vecd &position)
+    {
+        Vecd lower = mesh_.MeshLowerBound();
+        Real fx = (position[0] - lower[0]) / dx_ - 0.5;
+        Real fy = (position[1] - lower[1]) / dx_ - 0.5;
+        int i0 = static_cast<int>(std::floor(fx)), j0 = static_cast<int>(std::floor(fy));
+        Real tx = fx - i0, ty = fy - j0;
+        Real result = 0.0;
+        for (int di = 0; di < 2; ++di)
+            for (int dj = 0; dj < 2; ++dj)
+            {
+                int i = std::min(std::max(i0 + di, 0), Nx() - 1);
+                int j = std::min(std::max(j0 + dj, 0), Ny() - 1);
+                Real w = (di == 0 ? 1.0 - tx : tx) * (dj == 0 ? 1.0 - ty : ty);
+                result += w * p_.Data()[cellIndex(i, j)];
+            }
+        return result;
+    }
 
     // Poisson operator on the fluid cells: out = A * in (zero elsewhere).
     // In a fluid cell, (A in)_c = n * in_c - sum(in of fluid neighbours), n = number of non-solid neighbours.
@@ -729,6 +750,9 @@ int main(int ac, char *av[])
     auto &move_particles = main_methods.addStateDynamics<MoveParticlesCK>(water_block, Vecd(0.0, 0.0), Vecd(DL, DH), 0.001 * mac_grid.dx());
     // Maximum particle speed for the CFL time step (parallel reduction).
     auto &max_speed = main_methods.addReduceDynamics<MaxSpeedCK>(water_block);
+    // Total mechanical energy of the water (kinetic + potential), with the reduction of the SPHinXsys repository.
+    Gravity gravity(Vecd(0.0, -gravity_g));
+    auto &total_energy = main_methods.addReduceDynamics<TotalMechanicalEnergyCK>(water_block, gravity);
     //----------------------------------------------------------------------
     //	Define the methods for I/O operations.
     //----------------------------------------------------------------------
@@ -746,6 +770,16 @@ int main(int ac, char *av[])
     Real physical_time = 0.0;
     Real next_output_time = 0.1;
     size_t flip_step = 0;
+    // Validation output: time, total mechanical energy and wall pressure at height 0.2.
+    // The pressure is taken at the centre of the cell next to the right wall (half a cell from the wall).
+    std::ofstream validation_file("output/FlipValidation.dat");
+    validation_file << "# time   total_mechanical_energy   wall_pressure\n";
+    auto write_validation = [&]()
+    {
+        Real wall_pressure = mac_grid.pressureAt(Vecd(DL - 0.5 * mac_grid.dx(), 0.2));
+        validation_file << physical_time << "   " << total_energy.exec() << "   " << wall_pressure << std::endl;
+    };
+    write_validation(); // initial state, t = 0
     while (physical_time < flip_end_time)
     {
         // Time step from a CFL condition: no particle should cross more than half a cell per step.
@@ -774,6 +808,7 @@ int main(int ac, char *av[])
             // Update the internal system time so that the .vtp file name carries the physical time.
             sph_system.svPhysicalTime().setValue(physical_time);
             body_state_recorder.writeToFile();
+            write_validation();
             next_output_time += 0.1;
         }
     }
