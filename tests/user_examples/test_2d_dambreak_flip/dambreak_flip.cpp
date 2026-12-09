@@ -198,22 +198,30 @@ class MacGrid
     // Walls: set to zero the normal velocity of the faces that touch a solid cell or the mesh edge.
     void applySolidBoundary()
     {
-        for (int i = 0; i <= Nx(); ++i)
-            for (int j = 0; j < Ny(); ++j)
-            {
-                bool left_solid = (i == 0) || cell_type_.Data()[cellIndex(i - 1, j)] == Solid;
-                bool right_solid = (i == Nx()) || cell_type_.Data()[cellIndex(i, j)] == Solid;
-                if (left_solid || right_solid)
-                    u_.Data()[uIndex(i, j)] = 0.0;
-            }
-        for (int i = 0; i < Nx(); ++i)
-            for (int j = 0; j <= Ny(); ++j)
-            {
-                bool below_solid = (j == 0) || cell_type_.Data()[cellIndex(i, j - 1)] == Solid;
-                bool above_solid = (j == Ny()) || cell_type_.Data()[cellIndex(i, j)] == Solid;
-                if (below_solid || above_solid)
-                    v_.Data()[vIndex(i, j)] = 0.0;
-            }
+        // Sizes and raw pointers copied into the kernels (the kernels must not touch the MacGrid object).
+        const int num_x = Nx(), num_y = Ny();
+        int *type = cell_type_.Data();
+        Real *u = u_.Data(), *v = v_.Data();
+        // u faces: face f = i * num_y + j, between cell (i - 1, j) on the left and cell (i, j) on the right.
+        particle_for(uFaceRange(), [=](UnsignedInt f)
+                     {
+                         int k = static_cast<int>(f);
+                         int i = k / num_y, j = k % num_y;
+                         bool left_solid = (i == 0) || type[(i - 1) * num_y + j] == Solid;
+                         bool right_solid = (i == num_x) || type[i * num_y + j] == Solid;
+                         if (left_solid || right_solid)
+                             u[f] = 0.0;
+                     });
+        // v faces: face f = i * (num_y + 1) + j, between cell (i, j - 1) below and cell (i, j) above.
+        particle_for(vFaceRange(), [=](UnsignedInt f)
+                     {
+                         int k = static_cast<int>(f);
+                         int i = k / (num_y + 1), j = k % (num_y + 1);
+                         bool below_solid = (j == 0) || type[i * num_y + j - 1] == Solid;
+                         bool above_solid = (j == num_y) || type[i * num_y + j] == Solid;
+                         if (below_solid || above_solid)
+                             v[f] = 0.0;
+                     });
     }
 
     // Direct access to the cell pressure array.
@@ -226,16 +234,6 @@ class MacGrid
                 v_.Data()[vIndex(i, j + 1)] - v_.Data()[vIndex(i, j)]) / dx_;
     }
 
-    // Largest absolute divergence among the fluid cells.
-    Real maxDivergence()
-    {
-        Real max_div = 0.0;
-        for (int i = 0; i < Nx(); ++i)
-            for (int j = 0; j < Ny(); ++j)
-                if (cell_type_.Data()[cellIndex(i, j)] == Fluid)
-                    max_div = std::max(max_div, std::abs(divergence(i, j)));
-        return max_div;
-    }
 
     // Solve the pressure Poisson equation on the fluid cells with a matrix-free conjugate gradient (CG).
     // Wall: zero pressure gradient. Air: zero pressure. The discrete equation in a fluid cell is
@@ -335,28 +333,39 @@ class MacGrid
     // (and do not touch a wall): u -= dt / (rho * dx) * (p_right - p_left), and the same for v.
     void applyPressureGradient(Real dt, Real rho)
     {
+        const int num_x = Nx(), num_y = Ny();
         int *type = cell_type_.Data();
+        Real *p = p_.Data(), *u = u_.Data(), *v = v_.Data();
         Real scale = dt / (rho * dx_);
-        for (int i = 1; i < Nx(); ++i)
-            for (int j = 0; j < Ny(); ++j)
-            {
-                int left = type[cellIndex(i - 1, j)];
-                int right = type[cellIndex(i, j)];
-                if (left == Solid || right == Solid)
-                    continue;
-                if (left == Fluid || right == Fluid)
-                    u_.Data()[uIndex(i, j)] -= scale * (p_.Data()[cellIndex(i, j)] - p_.Data()[cellIndex(i - 1, j)]);
-            }
-        for (int i = 0; i < Nx(); ++i)
-            for (int j = 1; j < Ny(); ++j)
-            {
-                int below = type[cellIndex(i, j - 1)];
-                int above = type[cellIndex(i, j)];
-                if (below == Solid || above == Solid)
-                    continue;
-                if (below == Fluid || above == Fluid)
-                    v_.Data()[vIndex(i, j)] -= scale * (p_.Data()[cellIndex(i, j)] - p_.Data()[cellIndex(i, j - 1)]);
-            }
+        // u faces: skip the outer faces (i = 0 and i = num_x) and faces that touch a wall;
+        // update only if one of the two neighbouring cells is fluid.
+        particle_for(uFaceRange(), [=](UnsignedInt f)
+                     {
+                         int k = static_cast<int>(f);
+                         int i = k / num_y, j = k % num_y;
+                         if (i < 1 || i > num_x - 1)
+                             return;
+                         int left = type[(i - 1) * num_y + j];
+                         int right = type[i * num_y + j];
+                         if (left == Solid || right == Solid)
+                             return;
+                         if (left == Fluid || right == Fluid)
+                             u[f] -= scale * (p[i * num_y + j] - p[(i - 1) * num_y + j]);
+                     });
+        // v faces: same idea, skipping the outer faces (j = 0 and j = num_y).
+        particle_for(vFaceRange(), [=](UnsignedInt f)
+                     {
+                         int k = static_cast<int>(f);
+                         int i = k / (num_y + 1), j = k % (num_y + 1);
+                         if (j < 1 || j > num_y - 1)
+                             return;
+                         int below = type[i * num_y + j - 1];
+                         int above = type[i * num_y + j];
+                         if (below == Solid || above == Solid)
+                             return;
+                         if (below == Fluid || above == Fluid)
+                             v[f] -= scale * (p[i * num_y + j] - p[i * num_y + j - 1]);
+                     });
     }
 
   private:
