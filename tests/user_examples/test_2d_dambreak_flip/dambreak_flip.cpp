@@ -81,7 +81,11 @@ class MacGrid
           v_old_("VelocityYOld", mesh_.AllCells()[0] * (mesh_.AllCells()[1] + 1)),
           sv_num_cells_("NumCells", mesh_.NumberOfCells()),
           sv_num_u_faces_("NumUFaces", (mesh_.AllCells()[0] + 1) * mesh_.AllCells()[1]),
-          sv_num_v_faces_("NumVFaces", mesh_.AllCells()[0] * (mesh_.AllCells()[1] + 1))
+          sv_num_v_faces_("NumVFaces", mesh_.AllCells()[0] * (mesh_.AllCells()[1] + 1)),
+          b_("PoissonRhs", mesh_.NumberOfCells()),
+          r_("PoissonResidual", mesh_.NumberOfCells()),
+          d_("PoissonDirection", mesh_.NumberOfCells()),
+          Ad_("PoissonProduct", mesh_.NumberOfCells())
     {
         // Mark the outer layer of cells as solid (the tank walls).
         for (int i = 0; i < Nx(); ++i)
@@ -227,13 +231,42 @@ class MacGrid
     // Direct access to the cell pressure array.
     Real *p() { return p_.Data(); }
 
-    // Divergence of cell (i, j): (u_right - u_left + v_top - v_bottom) / dx.
-    Real divergence(int i, int j)
+    // Poisson operator on the fluid cells: out = A * in (zero elsewhere).
+    // In a fluid cell, (A in)_c = n * in_c - sum(in of fluid neighbours), n = number of non-solid neighbours.
+    void applyPoisson(const Real *in, Real *out)
     {
-        return (u_.Data()[uIndex(i + 1, j)] - u_.Data()[uIndex(i, j)] +
-                v_.Data()[vIndex(i, j + 1)] - v_.Data()[vIndex(i, j)]) / dx_;
+        const int num_y = Ny();
+        const int *type = cell_type_.Data();
+        particle_for(cellRange(), [=](UnsignedInt c)
+                     {
+                         out[c] = 0.0;
+                         if (type[c] != Fluid)
+                             return;
+                         // Neighbours in the same order as before: left, right, below, above.
+                         const int offset[4] = {-num_y, num_y, -1, 1};
+                         int count = 0;
+                         Real sum = 0.0;
+                         for (int k = 0; k < 4; ++k)
+                         {
+                             int nb = static_cast<int>(c) + offset[k];
+                             if (type[nb] == Solid)
+                                 continue;
+                             ++count;
+                             if (type[nb] == Fluid)
+                                 sum += in[nb];
+                         }
+                         out[c] = count * in[c] - sum;
+                     });
     }
 
+    // Dot product of two cell vectors, as a parallel sum reduction over all cells.
+    Real dotCells(const Real *a, const Real *e)
+    {
+        return particle_reduce<ReduceSum<Real>>(
+            cellRange(), Real(0.0),
+            [=](UnsignedInt c) -> Real
+            { return a[c] * e[c]; });
+    }
 
     // Solve the pressure Poisson equation on the fluid cells with a matrix-free conjugate gradient (CG).
     // Wall: zero pressure gradient. Air: zero pressure. The discrete equation in a fluid cell is
@@ -241,91 +274,67 @@ class MacGrid
     // where n is the number of non-solid neighbours.
     // Returns the number of iterations used and, in relative_residual, the final residual
     // |b - A x| / |b| recomputed explicitly from scratch.
-    int solvePressure(Real dt, Real rho, Real tolerance, int max_iterations, Real &relative_residual)
+
+int solvePressure(Real dt, Real rho, Real tolerance, int max_iterations, Real &relative_residual)
     {
-        const UnsignedInt n = numberOfCells();
-        int *type = cell_type_.Data();
-        std::vector<Real> b(n, 0.0), x(n, 0.0), r(n, 0.0), d(n, 0.0), Ad(n, 0.0);
+        // Sizes and raw pointers copied into the kernels (the kernels must not touch the MacGrid object).
+        const int num_y = Ny();
+        const Real dx = dx_;
+        const int *type = cell_type_.Data();
+        const Real *u = u_.Data(), *v = v_.Data();
+        Real *p = p_.Data(), *b = b_.Data(), *r = r_.Data(), *d = d_.Data(), *Ad = Ad_.Data();
 
-        // Matrix-vector product of the Poisson operator: out = A * in (zero outside the fluid cells).
-        auto apply = [&](const std::vector<Real> &in, std::vector<Real> &out)
-        {
-            const int di[4] = {-1, 1, 0, 0};
-            const int dj[4] = {0, 0, -1, 1};
-            for (int i = 0; i < Nx(); ++i)
-                for (int j = 0; j < Ny(); ++j)
-                {
-                    UnsignedInt c = cellIndex(i, j);
-                    out[c] = 0.0;
-                    if (type[c] != Fluid)
-                        continue;
-                    int count = 0;
-                    Real sum = 0.0;
-                    for (int k = 0; k < 4; ++k)
-                    {
-                        UnsignedInt nb = cellIndex(i + di[k], j + dj[k]);
-                        if (type[nb] == Solid)
-                            continue;
-                        ++count;
-                        if (type[nb] == Fluid)
-                            sum += in[nb];
-                    }
-                    out[c] = count * in[c] - sum;
-                }
-        };
-        // Dot product of two cell vectors.
-        auto dot = [&](const std::vector<Real> &a, const std::vector<Real> &e)
-        {
-            Real s = 0.0;
-            for (UnsignedInt c = 0; c < n; ++c)
-                s += a[c] * e[c];
-            return s;
-        };
+        // Right-hand side b = -rho * dx^2 * divergence / dt in every fluid cell (0 elsewhere).
+        // We start from p = 0, so the initial residual is r = b and the first search direction is d = b.
+        particle_for(cellRange(), [=](UnsignedInt c)
+                     {
+                         Real rhs = 0.0;
+                         if (type[c] == Fluid)
+                         {
+                             int i = static_cast<int>(c) / num_y, j = static_cast<int>(c) % num_y;
+                             Real div = (u[(i + 1) * num_y + j] - u[i * num_y + j] +
+                                         v[i * (num_y + 1) + j + 1] - v[i * (num_y + 1) + j]) / dx;
+                             rhs = -rho * dx * dx * div / dt;
+                         }
+                         b[c] = rhs;
+                         p[c] = 0.0;
+                         r[c] = rhs;
+                         d[c] = rhs;
+                     });
 
-        // Right-hand side: -rho * dx^2 * divergence / dt in every fluid cell.
-        for (int i = 0; i < Nx(); ++i)
-            for (int j = 0; j < Ny(); ++j)
-            {
-                UnsignedInt c = cellIndex(i, j);
-                if (type[c] == Fluid)
-                    b[c] = -rho * dx_ * dx_ * divergence(i, j) / dt;
-            }
-
-        // Conjugate gradient: we start from x = 0, so the initial residual is b.
-        r = b;
-        d = r;
-        Real b_norm = std::sqrt(dot(b, b));
-        Real rr = dot(r, r);
+        // Conjugate gradient: the loop control runs on the host, every operation on cells is a kernel.
+        Real b_norm = std::sqrt(dotCells(b, b));
+        Real rr = dotCells(r, r);
         int iteration = 0;
         if (b_norm > 0.0)
         {
             while (iteration < max_iterations && std::sqrt(rr) > tolerance * b_norm)
             {
-                apply(d, Ad);
-                Real alpha = rr / dot(d, Ad);
-                for (UnsignedInt c = 0; c < n; ++c)
-                {
-                    x[c] += alpha * d[c];
-                    r[c] -= alpha * Ad[c];
-                }
-                Real rr_new = dot(r, r);
+                applyPoisson(d, Ad);
+                Real alpha = rr / dotCells(d, Ad);
+                // p += alpha * d and r -= alpha * A d.
+                particle_for(cellRange(), [=](UnsignedInt c)
+                             {
+                                 p[c] += alpha * d[c];
+                                 r[c] -= alpha * Ad[c];
+                             });
+                Real rr_new = dotCells(r, r);
                 Real beta = rr_new / rr;
-                for (UnsignedInt c = 0; c < n; ++c)
-                    d[c] = r[c] + beta * d[c];
+                // New search direction d = r + beta * d.
+                particle_for(cellRange(), [=](UnsignedInt c)
+                             { d[c] = r[c] + beta * d[c]; });
                 rr = rr_new;
                 ++iteration;
             }
         }
 
-        // Final residual recomputed explicitly: |b - A x| / |b|.
-        apply(x, Ad);
-        Real res = 0.0;
-        for (UnsignedInt c = 0; c < n; ++c)
-            res += (b[c] - Ad[c]) * (b[c] - Ad[c]);
+        // Final residual recomputed explicitly from scratch: |b - A p| / |b|.
+        applyPoisson(p, Ad);
+        Real res = particle_reduce<ReduceSum<Real>>(
+            cellRange(), Real(0.0),
+            [=](UnsignedInt c) -> Real
+            { return (b[c] - Ad[c]) * (b[c] - Ad[c]); });
         relative_residual = (b_norm > 0.0) ? std::sqrt(res) / b_norm : 0.0;
-
-        for (UnsignedInt c = 0; c < n; ++c)
-            p_.Data()[c] = x[c];
         return iteration;
     }
 
@@ -381,6 +390,9 @@ class MacGrid
     DiscreteVariable<Real> u_old_, v_old_;
         // Sizes of the flat loops (cells, u faces, v faces), used as loop ranges of the kernels.
     SingleVariable<UnsignedInt> sv_num_cells_, sv_num_u_faces_, sv_num_v_faces_;
+    // Work arrays of the conjugate gradient (one value per cell): right-hand side, residual,
+    // search direction and matrix-vector product. The solution is stored directly in p_.
+    DiscreteVariable<Real> b_, r_, d_, Ad_;
 };
 
 // Classify the cells: a non-solid cell that contains at least one particle becomes Fluid.
@@ -726,7 +738,8 @@ int main(int ac, char *av[])
 
         if (flip_step % 20 == 0)
             std::cout << "step=" << flip_step << " t=" << physical_time << " dt=" << dt
-                      << " poisson_iterations=" << iterations << " max|v|=" << v_max << std::endl;
+                      << " poisson_iterations=" << iterations << " max|v|=" << v_max
+                      << " residual=" << residual << std::endl;
         if (physical_time >= next_output_time)
         {
             // Update the internal system time so that the .vtp file name carries the physical time.
