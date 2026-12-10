@@ -85,7 +85,8 @@ class MacGrid
           b_("PoissonRhs", mesh_.NumberOfCells()),
           r_("PoissonResidual", mesh_.NumberOfCells()),
           d_("PoissonDirection", mesh_.NumberOfCells()),
-          Ad_("PoissonProduct", mesh_.NumberOfCells())
+          Ad_("PoissonProduct", mesh_.NumberOfCells()),
+          density_("ParticleCount", mesh_.NumberOfCells())
     {
         // Mark the outer layer of cells as solid (the tank walls).
         for (int i = 0; i < Nx(); ++i)
@@ -118,13 +119,15 @@ class MacGrid
     int *cellType() { return cell_type_.Data(); }
     DiscreteVariable<int> *dvCellType() { return &cell_type_; }
 
-    // Set every non-solid cell to Air (runs once per step on the host, before particles mark Fluid).
-        void resetCellTypes()
+    // Set every non-solid cell to Air and clear the particle count (runs once per step, before particles mark Fluid).
+    void resetCellTypes()
     {
-        // Raw pointer copied into the kernel (the kernel must not touch the MacGrid object).
+        // Raw pointers copied into the kernel (the kernel must not touch the MacGrid object).
         int *type = cell_type_.Data();
+        Real *density = density_.Data();
         particle_for(cellRange(), [=](UnsignedInt c)
                      {
+                         density[c] = 0.0;
                          if (type[c] != Solid)
                              type[c] = Air;
                      });
@@ -230,6 +233,29 @@ class MacGrid
 
     // Direct access to the cell pressure array.
     Real *p() { return p_.Data(); }
+
+    // Data variable of the particle count per cell (used by the kernel of ClassifyCellsCK).
+    DiscreteVariable<Real> *dvDensity() { return &density_; }
+
+    // Density correction: gain = fraction of the particle excess removed per step (0 = off),
+    // rest_count = number of particles per cell at rest, threshold = relative excess tolerated
+    // before the correction acts (dead band against the noise of the particle count).
+    void setDriftCorrection(Real gain, Real rest_count, Real threshold)
+    {
+        drift_gain_ = gain;
+        rest_count_ = rest_count;
+        drift_threshold_ = threshold;
+    }
+    
+    // Number of fluid cells, as a parallel sum reduction over all cells (used to monitor the water volume).
+    Real fluidCellCount()
+    {
+        const int *type = cell_type_.Data();
+        return particle_reduce<ReduceSum<Real>>(
+            cellRange(), Real(0.0),
+            [=](UnsignedInt c) -> Real
+            { return type[c] == Fluid ? Real(1.0) : Real(0.0); });
+    }
     
     // Pressure interpolated at a point (bilinear between the 4 nearest cell centres). Used only for output.
     // Cell centres are at lower + (i + 0.5) * dx, hence the shift of 0.5 cells.
@@ -304,6 +330,8 @@ int solvePressure(Real dt, Real rho, Real tolerance, int max_iterations, Real &r
         const int *type = cell_type_.Data();
         const Real *u = u_.Data(), *v = v_.Data();
         Real *p = p_.Data(), *b = b_.Data(), *r = r_.Data(), *d = d_.Data(), *Ad = Ad_.Data();
+        const Real *density = density_.Data();
+        const Real gain = drift_gain_, rest = rest_count_, threshold = drift_threshold_;
 
         // Right-hand side b = -rho * dx^2 * divergence / dt in every fluid cell (0 elsewhere).
         // We start from p = 0, so the initial residual is r = b and the first search direction is d = b.
@@ -316,6 +344,11 @@ int solvePressure(Real dt, Real rho, Real tolerance, int max_iterations, Real &r
                              Real div = (u[(i + 1) * num_y + j] - u[i * num_y + j] +
                                          v[i * (num_y + 1) + j + 1] - v[i * (num_y + 1) + j]) / dx;
                              rhs = -rho * dx * dx * div / dt;
+                             // Density correction: in cells holding more particles than at rest,
+                             // ask for a positive divergence so that the excess is pushed out.
+                             Real excess = density[c] / rest - 1.0 - threshold;
+                             if (excess > 0.0)
+                                 rhs += rho * dx * dx * gain * excess / (dt * dt);
                          }
                          b[c] = rhs;
                          p[c] = 0.0;
@@ -414,6 +447,12 @@ int solvePressure(Real dt, Real rho, Real tolerance, int max_iterations, Real &r
     // Work arrays of the conjugate gradient (one value per cell): right-hand side, residual,
     // search direction and matrix-vector product. The solution is stored directly in p_.
     DiscreteVariable<Real> b_, r_, d_, Ad_;
+    // Particle count per cell (cloud-in-cell weights), filled by ClassifyCellsCK, and the
+    // parameters of the density correction (gain 0 = off).
+    DiscreteVariable<Real> density_;
+    Real drift_gain_ = 0.0;
+    Real rest_count_ = 1.0;
+    Real drift_threshold_ = 0.0;
 };
 
 // Classify the cells: a non-solid cell that contains at least one particle becomes Fluid.
@@ -423,39 +462,66 @@ class ClassifyCellsCK : public LocalDynamics
     ClassifyCellsCK(SPHBody &sph_body, MacGrid &mac_grid)
         : LocalDynamics(sph_body), mac_grid_(mac_grid),
           dv_pos_(particles_->getVariableByName<Vecd>("Position")),
-          dv_cell_type_(mac_grid.dvCellType()) {}
+          dv_cell_type_(mac_grid.dvCellType()),
+          dv_density_(mac_grid.dvDensity()) {}
     virtual ~ClassifyCellsCK() {};
 
     // Before looping over the particles: reset every non-solid cell to Air.
     virtual void setupDynamics(Real dt = 0.0) override { mac_grid_.resetCellTypes(); }
 
-    // Kernel: executed for each particle, marks the cell that contains it as Fluid.
+    // Kernel: executed for each particle. It marks the cell that contains the particle as Fluid and
+    // spreads one unit of particle count over the 4 nearest cell centres (cloud-in-cell weights).
     class UpdateKernel
     {
       public:
         template <class ExecutionPolicy, class EncloserType>
         UpdateKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser)
             : mesh_(encloser.mac_grid_.mesh()),
+              lower_(encloser.mac_grid_.mesh().MeshLowerBound()),
+              dx_(encloser.mac_grid_.dx()), num_y_(encloser.mac_grid_.Ny()),
               pos_(encloser.dv_pos_->DelegatedData(ex_policy)),
-              cell_type_(encloser.dv_cell_type_->DelegatedData(ex_policy)) {}
+              cell_type_(encloser.dv_cell_type_->DelegatedData(ex_policy)),
+              density_(encloser.dv_density_->DelegatedData(ex_policy)) {}
 
         void update(size_t index_i, Real dt = 0.0)
         {
             UnsignedInt c = mesh_.LinearCellIndexFromPosition(pos_[index_i]);
             if (cell_type_[c] != MacGrid::Solid)
                 cell_type_[c] = MacGrid::Fluid;
+            // Cell centres sit at lower + (i + 0.5) * dx, hence the shift of 0.5 cells.
+            Real fx = (pos_[index_i][0] - lower_[0]) / dx_ - 0.5;
+            Real fy = (pos_[index_i][1] - lower_[1]) / dx_ - 0.5;
+            int i0 = static_cast<int>(std::floor(fx));
+            int j0 = static_cast<int>(std::floor(fy));
+            Real tx = fx - i0, ty = fy - j0;
+            for (int di = 0; di < 2; ++di)
+                for (int dj = 0; dj < 2; ++dj)
+                {
+                    UnsignedInt target = static_cast<UnsignedInt>((i0 + di) * num_y_ + (j0 + dj));
+                    // The weight that falls on a wall cell goes to the cell of the particle instead.
+                    if (cell_type_[target] == MacGrid::Solid)
+                        target = c;
+                    Real w = (di == 0 ? 1.0 - tx : tx) * (dj == 0 ? 1.0 - ty : ty);
+                    AtomicRef<Real> atomic_density(density_[target]);
+                    atomic_density.fetch_add(w);
+                }
         }
 
       protected:
         Mesh mesh_;
+        Vecd lower_;
+        Real dx_;
+        int num_y_;
         Vecd *pos_;
         int *cell_type_;
+        Real *density_;
     };
 
   protected:
     MacGrid &mac_grid_;
     DiscreteVariable<Vecd> *dv_pos_;
     DiscreteVariable<int> *dv_cell_type_;
+    DiscreteVariable<Real> *dv_density_;
 };
 
 // Particle-to-grid transfer (P2G): each particle adds its velocity, with bilinear weights,
@@ -740,6 +806,20 @@ int main(int ac, char *av[])
     //----------------------------------------------------------------------
     // MAC grid with cell size about twice the particle spacing (about 4 particles per cell in 2D).
     MacGrid mac_grid(DL, DH, 2.0 * particle_spacing_ref);
+    // Density correction. The gain is read from the environment variable FLIP_DRIFT_GAIN
+    // (temporary, for tuning); 0 = off. Rest value = particles per cell of the initial lattice.
+    Real drift_gain = 0.2;
+    if (const char *gain_text = std::getenv("FLIP_DRIFT_GAIN"))
+        drift_gain = std::atof(gain_text);
+    Real rest_count = (mac_grid.dx() / particle_spacing_ref) * (mac_grid.dx() / particle_spacing_ref);
+    Real drift_threshold = 0.2;
+    if (const char *threshold_text = std::getenv("FLIP_DRIFT_THRESHOLD"))
+        drift_threshold = std::atof(threshold_text);
+    mac_grid.setDriftCorrection(drift_gain, rest_count, drift_threshold);
+    // CFL number of the time step (temporary, for tuning): read from FLIP_CFL, default 0.25.
+    Real cfl = 0.25;
+    if (const char *cfl_text = std::getenv("FLIP_CFL"))
+        cfl = std::atof(cfl_text);
     // Classification of the cells (Air / Fluid / Solid) from the particle positions.
     auto &classify_cells = main_methods.addStateDynamics<ClassifyCellsCK>(water_block, mac_grid);
     // Particle-to-grid transfer.
@@ -773,18 +853,21 @@ int main(int ac, char *av[])
     // Validation output: time, total mechanical energy and wall pressure at height 0.2.
     // The pressure is taken at the centre of the cell next to the right wall (half a cell from the wall).
     std::ofstream validation_file("output/FlipValidation.dat");
-    validation_file << "# time   total_mechanical_energy   wall_pressure\n";
+    validation_file << "# time   total_mechanical_energy   wall_pressure   water_volume_estimate\n";
     auto write_validation = [&]()
     {
+        classify_cells.exec(); // refresh the cell types from the current particle positions
         Real wall_pressure = mac_grid.pressureAt(Vecd(DL - 0.5 * mac_grid.dx(), 0.2));
-        validation_file << physical_time << "   " << total_energy.exec() << "   " << wall_pressure << std::endl;
+        Real water_volume = mac_grid.fluidCellCount() * mac_grid.dx() * mac_grid.dx();
+        validation_file << physical_time << "   " << total_energy.exec() << "   " << wall_pressure
+                        << "   " << water_volume << std::endl;
     };
     write_validation(); // initial state, t = 0
     while (physical_time < flip_end_time)
     {
         // Time step from a CFL condition: no particle should cross more than half a cell per step.
         Real v_max = max_speed.exec();
-        Real dt = 0.5 * mac_grid.dx() / (v_max + std::sqrt(gravity_g * mac_grid.dx()));
+        Real dt = cfl * mac_grid.dx() / (v_max + std::sqrt(gravity_g * mac_grid.dx()));
 
         classify_cells.exec();                // 1. cells with water, from the particle positions
         particles_to_grid.exec();             // 2. particle velocities to the grid (keeps a copy)
