@@ -10,19 +10,28 @@
  * 			R_P = sum_j V_j grad W_ij               of the standard kernel gradient,
  * 			R_B = sum_j V_j (B_i + B_j) grad W_ij   of the corrected form, with the matrix B of
  * 			                                        LinearCorrectionMatrix.
- * 			Both are evaluated at the same particle positions. The standard relaxation reduces R_P. R_B is
- * 			only reported, it is not tested.
+ * 			Both are evaluated at the same particle positions. The standard relaxation reduces R_P, not R_B.
  * 			On the relaxed particles, the gradient of a constant, a linear and a quadratic field is computed
  * 			with LinearGradient and SecondOrderGradient and compared with the analytical gradient in a fixed
  * 			disk |x| <= 0.45 and in the interior. Expected accuracy: both operators are exact for constant and
  * 			linear fields. For the quadratic field LinearGradient is only first-order consistent, while
  * 			SecondOrderGradient is exact.
+ * 			Finally, the standard relaxation is continued to 5000 steps in total, so that R_P has levelled
+ * 			off, and from these particles the B relaxation of Zhang, Adams & Hu, Comput. Methods Appl. Mech.
+ * 			Eng. 433 (2025) 117484, Eq. 28, is started: the particles with |x| < 0.8 move by -0.2 dp^2 R_B,
+ * 			with B recomputed at every step, and the other particles are fixed. R_B is evaluated in the disk
+ * 			|x| <= 0.45. By default 2000 steps are taken, which reduce the RMS of h |R_B| in the disk by
+ * 			more than a factor of 10. The relaxation stops earlier if the maximum of h |R_B| in the disk
+ * 			falls below 1e-5. Reaching this value needs 10^4 steps or more, and the number depends on the
+ * 			particle arrangement at the start.
  * 			Optional environment variables: RELAX_DP (particle spacing, default 0.05),
- * 			RELAX_TARGET (target residual, default 1e-3) and RELAX_MAX_STEPS (step limit, default 3000).
- * 			The lines starting with "[setup]", "[relax]", "[result]" and "[gradient]" are also written to
- * 			relaxation_consistency_dp<spacing>.txt in the working directory. For plotting, the same results
- * 			are written to relaxation_consistency_dp<spacing>_history.csv (residuals at every check),
- * 			_gradient.csv (gradient errors) and _particles.csv (initial and final particle positions).
+ * 			RELAX_TARGET (target residual, default 1e-3), RELAX_MAX_STEPS (step limit, default 3000)
+ * 			and RELAX_B_STEPS (step limit of the B relaxation, default 2000).
+ * 			The lines starting with "[setup]", "[relax]", "[result]", "[gradient]" and "[relaxB]" are also
+ * 			written to relaxation_consistency_dp<spacing>.txt in the working directory. For plotting, the
+ * 			results of the standard relaxation are written to relaxation_consistency_dp<spacing>_history.csv
+ * 			(residuals at every check), _gradient.csv (gradient errors) and _particles.csv (initial and
+ * 			relaxed particle positions).
  */
 #include "sphinxsys.h"
 #include <algorithm>
@@ -48,6 +57,14 @@ constexpr unsigned jitter_seed = 1234;
 // The errors of the gradients are also evaluated in a fixed disk, the same for all resolutions.
 // All neighbors of its particles have their full kernel support inside the circle.
 constexpr Real core_radius = 0.45;
+// B relaxation: total steps of the standard relaxation before it, step size factor, radius of the moving particles, step limit, value of the
+// maximum of h |R_B| in the core disk at which it stops, and interval of the printed lines.
+constexpr int b_start_steps = 5000;
+constexpr Real b_alpha = 0.2;
+constexpr Real b_free_radius = 0.8;
+int b_relaxation_steps = 2000;
+constexpr Real b_tolerance = 1.0e-5;
+constexpr int b_report_interval = 500;
 using MainExecutionPolicy = execution::ParallelPolicy;
 //----------------------------------------------------------------------
 //	Shape of the body.
@@ -149,36 +166,6 @@ class ZeroOrderConsistency : public LocalDynamics, public DataDelegateInner
     Real *nearest_distance_;
     Real W0_;
 };
-// The zero-order residual of the corrected form, R_B = sum_j V_j (B_i + B_j) grad W_ij.
-// The matrix B is the one of LinearCorrectionMatrix, which must be executed before.
-class CorrectionMatrixResidual : public LocalDynamics, public DataDelegateInner
-{
-  public:
-    explicit CorrectionMatrixResidual(BaseInnerRelation &inner_relation)
-        : LocalDynamics(inner_relation.getSPHBody()), DataDelegateInner(inner_relation),
-          Vol_(particles_->getVariableDataByName<Real>("VolumetricMeasure")),
-          B_(particles_->getVariableDataByName<Matd>("LinearCorrectionMatrix")),
-          residual_(particles_->registerStateVariableData<Vecd>("CorrectionMatrixResidual")) {};
-    virtual ~CorrectionMatrixResidual() {};
-
-    void interaction(size_t index_i, Real dt = 0.0)
-    {
-        Vecd residual = Vecd::Zero();
-        const Neighborhood &neighborhood = inner_configuration_[index_i];
-        for (size_t n = 0; n != neighborhood.current_size_; ++n)
-        {
-            const size_t index_j = neighborhood.j_[n];
-            residual += (B_[index_i] + B_[index_j]) * neighborhood.e_ij_[n] *
-                        (neighborhood.dW_ij_[n] * Vol_[index_j]);
-        }
-        residual_[index_i] = residual;
-    };
-
-  protected:
-    Real *Vol_;
-    Matd *B_;
-    Vecd *residual_;
-};
 //----------------------------------------------------------------------
 //	Statistics and results.
 //----------------------------------------------------------------------
@@ -211,12 +198,18 @@ struct FieldErrors
 {
     OperatorErrors core, interior;
 };
+struct CoreResiduals
+{
+    Statistics residual_p, residual_b; // h |R_P| and h |R_B| in the core disk
+    Real nearest_min = 0.0;            // minimum nearest neighbor distance in the interior in spacings
+};
 struct RunResults
 {
     int steps = 0;
     bool converged = false;
     ConsistencyMetrics initial, final;
     FieldErrors constant, linear, quadratic;
+    CoreResiduals b_initial, b_final; // before and after the B relaxation
 } results;
 struct HistoryRow
 {
@@ -287,10 +280,16 @@ TEST(Relaxation, ParticleDistributionIsRegular)
 }
 TEST(Relaxation, ResidualsAreReported)
 {
-    // R_B is only reported: the standard relaxation reduces R_P, not R_B
+    // R_B is only reported here: the standard relaxation reduces R_P, not R_B
     EXPECT_TRUE(std::isfinite(results.final.residual_b_interior.rms()));
     EXPECT_TRUE(std::isfinite(results.final.residual_b_interior.max_value));
     EXPECT_GT(results.final.residual_b_interior.count, size_t(0));
+}
+TEST(BRelaxation, ReducesTheCorrectedResidual)
+{
+    EXPECT_GT(results.b_initial.residual_b.count, size_t(0));
+    EXPECT_LT(results.b_final.residual_b.rms(), 0.2 * results.b_initial.residual_b.rms());
+    EXPECT_GT(results.b_final.nearest_min, 0.8);
 }
 TEST(ConstantField, GradientIsZero)
 {
@@ -451,6 +450,7 @@ int main(int ac, char *av[])
     particle_spacing = readEnvironmentReal("RELAX_DP", particle_spacing, 0.005, 0.2);
     target_residual = readEnvironmentReal("RELAX_TARGET", target_residual, 1.0e-6, 1.0);
     max_relaxation_steps = int(readEnvironmentReal("RELAX_MAX_STEPS", Real(max_relaxation_steps), 1, 100000));
+    b_relaxation_steps = int(readEnvironmentReal("RELAX_B_STEPS", Real(b_relaxation_steps), 1, 100000));
     //----------------------------------------------------------------------
     //	Build up the SPHSystem, the body and the particles.
     //----------------------------------------------------------------------
@@ -467,9 +467,10 @@ int main(int ac, char *av[])
     particles.registerStateVariable<Real>("Linear");
     particles.registerStateVariable<Real>("Quadratic");
     //----------------------------------------------------------------------
-    //	Relations and the dynamics. The relaxation and the residual of the kernel gradient use the
-    //	standard relation, the correction matrix and the gradient operators use the relation of
-    //	the CK dynamics. Both are built from the same particle positions and kernel.
+    //	Relations and the dynamics. The standard relaxation and its residual R_P use the standard
+    //	relation. The correction matrix, the residual R_B and the gradient operators use the
+    //	relation of the CK dynamics, whose kernel is tabulated, so that B and the kernel gradient
+    //	in R_B are consistent. Both relations are built from the same particle positions.
     //----------------------------------------------------------------------
     InnerRelation circle_inner(circle);
     Inner<> circle_inner_ck(circle);
@@ -481,7 +482,8 @@ int main(int ac, char *av[])
     InteractionDynamicsCK<MainExecutionPolicy, LinearCorrectionMatrix<Inner<WithUpdate>>>
         linear_correction_matrix(DynamicsArgs(circle_inner_ck, 0.0));
     InteractionDynamics<ZeroOrderConsistency> consistency(circle_inner);
-    InteractionDynamics<CorrectionMatrixResidual> correction_residual(circle_inner);
+    InteractionDynamicsCK<MainExecutionPolicy, KernelGradientIntegral<Inner<LinearCorrectionCK>>>
+        correction_residual(circle_inner_ck);
     InteractionDynamicsCK<MainExecutionPolicy, DisplacementMatrixGradient<Inner<>>>
         displacement_matrix_gradient(circle_inner_ck);
     InteractionDynamicsCK<MainExecutionPolicy, HessianCorrectionMatrix<Inner<WithUpdate>>>
@@ -509,7 +511,7 @@ int main(int ac, char *av[])
     const Real *kernel_sum = particles.getVariableDataByName<Real>("KernelSum");
     const Real *neighbor_number = particles.getVariableDataByName<Real>("NeighborNumber");
     const Real *nearest_distance = particles.getVariableDataByName<Real>("NearestNeighborDistance");
-    const Vecd *correction_matrix_residual = particles.getVariableDataByName<Vecd>("CorrectionMatrixResidual");
+    const Vecd *minus_correction_residual = particles.getVariableDataByName<Vecd>("KernelGradientIntegral"); // -R_B
     const Real smoothing_length = circle.getSPHAdaptation().ReferenceSmoothingLength();
     const Real support_radius = circle.getSPHAdaptation().getKernel()->CutOffRadius();
     char line[512];
@@ -537,7 +539,7 @@ int main(int ac, char *av[])
         for (size_t i = 0; i != total_particles; ++i)
         {
             const Real residual_p = smoothing_length * kernel_gradient_sum[i].norm();
-            const Real residual_b = smoothing_length * correction_matrix_residual[i].norm();
+            const Real residual_b = smoothing_length * minus_correction_residual[i].norm();
             if (circle_radius - position[i].norm() >= support_radius)
             {
                 metrics.residual_p_interior.add(residual_p);
@@ -598,11 +600,73 @@ int main(int ac, char *av[])
 
     char file_stem[128];
     std::snprintf(file_stem, sizeof(file_stem), "relaxation_consistency_dp%g", double(particle_spacing));
-    std::ofstream file(std::string(file_stem) + ".txt");
-    file << output_text;
     writeHistoryCsv(std::string(file_stem) + "_history.csv");
     writeGradientCsv(std::string(file_stem) + "_gradient.csv");
     writeParticlesCsv(std::string(file_stem) + "_particles.csv", initial_position, position, support_radius);
+    //----------------------------------------------------------------------
+    //	B relaxation. It comes after the results above, since it moves the particles. The standard
+    //	relaxation is first continued to b_start_steps in total. The core disk and the moving
+    //	particles are chosen at the start of the B relaxation.
+    //----------------------------------------------------------------------
+    for (int p_step = results.steps; p_step < b_start_steps; ++p_step)
+        relaxation_step_inner.exec();
+    std::snprintf(line, sizeof(line), "[relaxB] start: standard_relaxation_steps=%d",
+                  SMAX(results.steps, b_start_steps));
+    emit(line);
+    StdVec<bool> in_core(total_particles), is_moving(total_particles);
+    for (size_t i = 0; i != total_particles; ++i)
+    {
+        in_core[i] = position[i].norm() <= core_radius;
+        is_moving[i] = position[i].norm() < b_free_radius;
+    }
+    auto measureCore = [&]() -> CoreResiduals
+    {
+        CoreResiduals core;
+        core.nearest_min = measure().nearest_min;
+        for (size_t i = 0; i != total_particles; ++i)
+        {
+            if (!in_core[i])
+                continue;
+            core.residual_p.add(smoothing_length * kernel_gradient_sum[i].norm());
+            core.residual_b.add(smoothing_length * minus_correction_residual[i].norm());
+        }
+        return core;
+    };
+    auto printCore = [&](int b_step, const CoreResiduals &core)
+    {
+        std::snprintf(line, sizeof(line),
+                      "[relaxB] step=%d core_n=%zu hR_B_rms=%.3e hR_B_max=%.3e hR_P_rms=%.3e hR_P_max=%.3e "
+                      "nearest_min=%.3f",
+                      b_step, core.residual_b.count, double(core.residual_b.rms()),
+                      double(core.residual_b.max_value), double(core.residual_p.rms()),
+                      double(core.residual_p.max_value), double(core.nearest_min));
+        emit(line);
+    };
+    results.b_initial = measureCore();
+    results.b_final = results.b_initial;
+    printCore(0, results.b_initial);
+    const Real displacement_factor = b_alpha * particle_spacing * particle_spacing;
+    int b_step = 0;
+    while (b_step != b_relaxation_steps && results.b_final.residual_b.max_value >= b_tolerance)
+    {
+        for (size_t i = 0; i != total_particles; ++i)
+        {
+            if (is_moving[i])
+                position[i] += displacement_factor * minus_correction_residual[i]; // -alpha dp^2 R_B
+        }
+        ++b_step;
+        results.b_final = measureCore();
+        if (b_step % b_report_interval == 0 || b_step == b_relaxation_steps ||
+            results.b_final.residual_b.max_value < b_tolerance)
+            printCore(b_step, results.b_final);
+    }
+    std::snprintf(line, sizeof(line), "[result] b_relaxation_steps=%d final_hR_B_max=%.3e initial_hR_B_max=%.3e",
+                  b_step, double(results.b_final.residual_b.max_value),
+                  double(results.b_initial.residual_b.max_value));
+    emit(line);
+
+    std::ofstream file(std::string(file_stem) + ".txt");
+    file << output_text;
     testing::InitGoogleTest(&ac, av);
     return RUN_ALL_TESTS();
 }
