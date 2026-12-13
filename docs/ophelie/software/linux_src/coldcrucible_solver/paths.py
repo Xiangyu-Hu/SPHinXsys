@@ -7,22 +7,39 @@ _MODULE_DIR = Path(__file__).resolve().parent
 
 
 def _find_repo_root(start: Path) -> Path:
-    """Walk up until CMakeLists.txt + tests/ look like SPHinXsys repo root."""
+    """Walk up until CMakeLists.txt + tests/ look like SPHinXsys repo root.
+
+    Also supports the Windows/Linux zip layout:
+      <pack>/share/coldcrucible_solver/  →  REPO_ROOT = <pack>
+    without requiring a full git checkout (no parents[5] IndexError).
+    """
     for p in [start, *start.parents]:
         if (p / "CMakeLists.txt").is_file() and (p / "tests").is_dir() and (p / "src").is_dir():
             return p
-    # Fallback: linux_src/coldcrucible_solver -> parents until docs/ophelie/software/linux_src then up to repo
+    # Packaged zip: .../share/coldcrucible_solver → pack root
+    if start.parent.name == "share":
+        return start.parent.parent
+    # Dev handoff: linux_src/coldcrucible_solver → repo (parents[5] when deep enough)
     # coldcrucible_solver(0)->linux_src(1)->software(2)->ophelie(3)->docs(4)->repo(5)
-    return start.parents[5]
+    if len(start.parents) > 5:
+        return start.parents[5]
+    # Last resort: treat pack/dev parent as root (export can still use client_templates)
+    return start.parent
 
 
 REPO_ROOT = Path(os.environ["OPHELIE_REPO_ROOT"]).resolve() if os.environ.get("OPHELIE_REPO_ROOT") else _find_repo_root(_MODULE_DIR)
 
 # Packaged under docs/ophelie/software/linux_src (dev handoff layout)
-LINUX_SRC_ROOT = _MODULE_DIR.parent  # .../linux_src
+LINUX_SRC_ROOT = _MODULE_DIR.parent  # .../linux_src or .../share
 IN_BUNDLE = (_MODULE_DIR.parent.name == "share")
 
-DEFAULT_BUILD = Path(os.environ.get("OPHELIE_BUILD", REPO_ROOT / "build"))
+_DEFAULT_BUILD_ENV = os.environ.get("OPHELIE_BUILD") or os.environ.get("OPHELIE_BUILD_ROOT")
+if _DEFAULT_BUILD_ENV:
+    DEFAULT_BUILD = Path(_DEFAULT_BUILD_ENV)
+elif IN_BUNDLE and (REPO_ROOT / "runtime").is_dir():
+    DEFAULT_BUILD = REPO_ROOT / "runtime"
+else:
+    DEFAULT_BUILD = REPO_ROOT / "build"
 EXTRA_3D = DEFAULT_BUILD / "tests/extra_source_and_tests/3d_examples"
 EXTRA_2D = DEFAULT_BUILD / "tests/extra_source_and_tests/2d_examples"
 
@@ -150,21 +167,32 @@ def examples_root() -> Path:
     return REPO_ROOT / "software/examples"
 
 
+def _with_platform_exe(path: Path) -> Path:
+    """On Windows, CMake emits *.exe; keep Linux paths suffix-free."""
+    if os.name == "nt" and path.suffix.lower() != ".exe":
+        exe = path.with_suffix(path.suffix + ".exe") if path.suffix else Path(str(path) + ".exe")
+        # Prefer existing .exe; otherwise return .exe path so MISSING_BINARY points at the real name.
+        if exe.is_file() or not path.is_file():
+            return exe
+    return path
+
+
 def resolve_binary(key: str) -> Path:
     env_key = f"OPHELIE_BIN_{key.upper()}"
     override = os.environ.get(env_key)
     if override:
-        return Path(override)
+        return _with_platform_exe(Path(override))
     if IN_BUNDLE:
         name = _BUNDLE_NAME_MAP.get(key)
         if name:
             bundled = REPO_ROOT / "solver" / name / name
+            bundled = _with_platform_exe(bundled)
             if bundled.is_file():
                 return bundled
-    path = TARGETS[key]
+    path = _with_platform_exe(TARGETS[key])
     # Zheng: fall back to default build tree if alt build missing.
     if key == "val_zheng" and not path.is_file():
-        alt = (
+        alt = _with_platform_exe(
             EXTRA_2D
             / "test_2d_ophelie_zheng_fig12_cht/bin/test_2d_ophelie_zheng_fig12_cht"
         )

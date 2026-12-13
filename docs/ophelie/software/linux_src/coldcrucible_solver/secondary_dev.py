@@ -15,12 +15,32 @@ from pathlib import Path
 from typing import Any
 
 from .events import emit, log
-from .paths import DEFAULT_BUILD, REPO_ROOT
+from .paths import DEFAULT_BUILD, IN_BUNDLE, LINUX_SRC_ROOT, REPO_ROOT
 
 SLOT_DIR = (
     REPO_ROOT
     / "tests/extra_source_and_tests/extra_src/shared/electromagnetic_ophelie"
 )
+
+
+def _official_template_candidates() -> list[Path]:
+    """Official exportable .h locations (dev slots first, then packaged client_templates)."""
+    return [
+        SLOT_DIR,
+        REPO_ROOT / "client_templates" / "secondary_dev",
+        REPO_ROOT / "share" / "client_templates" / "secondary_dev",
+        LINUX_SRC_ROOT / "client_templates" / "secondary_dev",
+        LINUX_SRC_ROOT.parent / "client_templates" / "secondary_dev",
+        LINUX_SRC_ROOT.parent / "windows" / "client_templates" / "secondary_dev",
+    ]
+
+
+def _resolve_template_src(filename: str) -> Path:
+    for root in _official_template_candidates():
+        cand = root / filename
+        if cand.is_file():
+            return cand
+    return SLOT_DIR / filename
 
 SLOTS: dict[str, dict[str, Any]] = {
     "buoyancy": {
@@ -70,26 +90,46 @@ def export_templates(out_dir: Path) -> dict[str, Any]:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     copied: list[str] = []
+    src_roots_used: list[str] = []
     for kind, meta in SLOTS.items():
-        src = slot_path(kind)
+        src = _resolve_template_src(str(meta["file"]))
         if not src.is_file():
-            raise FileNotFoundError(f"slot template missing: {src}")
+            tried = [str(p / str(meta["file"])) for p in _official_template_candidates()]
+            raise FileNotFoundError(
+                "slot template missing: "
+                + str(src)
+                + "; looked in: "
+                + " | ".join(tried)
+                + (f" (IN_BUNDLE={IN_BUNDLE}, REPO_ROOT={REPO_ROOT})" if IN_BUNDLE else "")
+            )
         dest = out_dir / src.name
         shutil.copy2(src, dest)
         copied.append(str(dest))
+        src_roots_used.append(str(src.parent))
+    readme_src = _resolve_template_src("README_secondary_dev.txt")
     readme = out_dir / "README_secondary_dev.txt"
-    readme.write_text(
-        "OPHELIE secondary-dev templates (buoyancy / paddle constitutive)\n"
-        "==============================================================\n"
-        "1. Edit only the CLIENT SECONDARY DEVELOPMENT regions.\n"
-        "2. In the desktop app: Secondary-dev… → Import & apply (overwrites slot headers).\n"
-        "3. Rebuild the solver; then select Custom in the case UI.\n"
-        "4. Not a Fluent hot-load UDF: you must rebuild nc_run / stir_f0 / stir_f1.\n"
-        f"Slot dir: {SLOT_DIR}\n"
-        f"Build dir: {DEFAULT_BUILD}\n",
-        encoding="utf-8",
-    )
-    return {"ok": True, "out_dir": str(out_dir), "files": copied, "readme": str(readme)}
+    if readme_src.is_file():
+        shutil.copy2(readme_src, readme)
+    else:
+        readme.write_text(
+            "OPHELIE secondary-dev templates (buoyancy / paddle constitutive)\n"
+            "==============================================================\n"
+            "1. Edit only the CLIENT SECONDARY DEVELOPMENT regions.\n"
+            "2. In the desktop app: Secondary-dev… → Import & apply (overwrites slot headers).\n"
+            "3. Rebuild the solver; then select Custom in the case UI.\n"
+            "4. Not a Fluent hot-load UDF: you must rebuild nc_run / stir_f0 / stir_f1.\n"
+            f"Slot dir: {SLOT_DIR}\n"
+            f"Build dir: {DEFAULT_BUILD}\n"
+            f"Source dirs used: {src_roots_used}\n",
+            encoding="utf-8",
+        )
+    return {
+        "ok": True,
+        "out_dir": str(out_dir),
+        "files": copied,
+        "readme": str(readme),
+        "source_dirs": sorted(set(src_roots_used)),
+    }
 
 
 def import_and_apply(kind: str, src_file: Path, *, backup: bool = True) -> dict[str, Any]:

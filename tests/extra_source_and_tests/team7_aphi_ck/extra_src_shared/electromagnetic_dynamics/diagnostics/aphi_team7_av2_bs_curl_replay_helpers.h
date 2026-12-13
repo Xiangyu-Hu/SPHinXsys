@@ -163,16 +163,17 @@ inline void replayTeam7Av2CoilBsAirCurl(AphiTeam7NativeReloadContactCase &case_s
     Vecd dummy_b_re, dummy_b_im;
     for (size_t i = 0; i != n_air; ++i)
     {
-        bool near = false;
+        // Avoid identifier `near`: Windows SDK defines it as an empty macro (minwindef.h).
+        bool near_focus = false;
         for (const Vecd &f : foci)
         {
             if ((pos[i] - f).squaredNorm() <= radius2)
             {
-                near = true;
+                near_focus = true;
                 break;
             }
         }
-        if (!near)
+        if (!near_focus)
         {
             continue;
         }

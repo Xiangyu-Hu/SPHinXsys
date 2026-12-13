@@ -21,7 +21,11 @@ BACKENDS: dict[str, dict[str, Any]] = {
     },
 }
 
-DEFAULT_BACKEND = "nvidia_sycl_gpu"
+# Linux product default remains NVIDIA SYCL GPU.
+# Windows product default is SYCL CPU (explicit product policy; not a silent GPU→CPU fallback).
+DEFAULT_BACKEND_LINUX = "nvidia_sycl_gpu"
+DEFAULT_BACKEND_WINDOWS = "sycl_cpu"
+DEFAULT_BACKEND = DEFAULT_BACKEND_WINDOWS if os.name == "nt" else DEFAULT_BACKEND_LINUX
 ALIASES = {
     "gpu": "nvidia_sycl_gpu",
     "cuda": "nvidia_sycl_gpu",
@@ -31,9 +35,17 @@ ALIASES = {
 }
 
 
+def platform_default_backend() -> str:
+    """Honor OPHELIE_DEFAULT_BACKEND, else Windows→CPU / Linux→GPU."""
+    env = os.environ.get("OPHELIE_DEFAULT_BACKEND", "").strip()
+    if env:
+        return normalize_backend(env)
+    return DEFAULT_BACKEND
+
+
 def normalize_backend(name: str | None) -> str:
     if not name:
-        return DEFAULT_BACKEND
+        return platform_default_backend()
     key = str(name).strip().lower()
     if key in BACKENDS:
         return key
@@ -46,7 +58,19 @@ def backend_from_case(case: dict[str, Any], override: str | None = None) -> str:
     if override:
         return normalize_backend(override)
     run = case.get("run") or {}
-    return normalize_backend(run.get("backend") or DEFAULT_BACKEND)
+    # On Windows product hosts: if case asks for GPU but none is enumerable, refuse silent
+    # fallback unless OPHELIE_ALLOW_CPU_FOR_GPU_CASES=1 (explicit Windows CPU product path).
+    requested = run.get("backend") or platform_default_backend()
+    name = normalize_backend(requested)
+    if (
+        os.name == "nt"
+        and name == "nvidia_sycl_gpu"
+        and os.environ.get("OPHELIE_ALLOW_CPU_FOR_GPU_CASES", "").strip() in ("1", "true", "TRUE", "yes")
+    ):
+        avail = describe_backend_availability()
+        if not avail.get("gpu_enumerable"):
+            return "sycl_cpu"
+    return name
 
 
 def selector_for(backend: str) -> str:

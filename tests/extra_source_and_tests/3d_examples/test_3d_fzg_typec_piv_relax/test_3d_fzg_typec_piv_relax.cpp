@@ -115,7 +115,8 @@ int main(int ac, char *av[])
     Inner<> wall_inner(wall);
     NearShapeSurface wall_near(wall);
 
-    auto add_relax = [&](SolidBody &body, Inner<> &inner, NearShapeSurface &near, LevelSetShape &ls) {
+    // Avoid identifier `near`: Windows SDK defines it as an empty macro (minwindef.h).
+    auto add_relax = [&](SolidBody &body, Inner<> &inner, NearShapeSurface &near_surface, LevelSetShape &ls) {
         reload_bodies.push_back(&body);
         relax_bodies.push_back(&body);
         host_methods.addStateDynamics<RandomizeParticlePositionCK>(body).exec();
@@ -123,7 +124,7 @@ int main(int ac, char *av[])
         relaxation_residual.add(
             &main_methods.addInteractionDynamics<KernelGradientIntegral, NoKernelCorrectionCK>(inner)
                  .addPostStateDynamics<LevelsetKernelGradientIntegral>(body, ls));
-        surface_bounding.add(&main_methods.addStateDynamics<LevelsetBounding>(near));
+        surface_bounding.add(&main_methods.addStateDynamics<LevelsetBounding>(near_surface));
     };
     add_relax(gear, gear_inner, gear_near, gear_ls);
     add_relax(pinion, pinion_inner, pinion_near, pinion_ls);

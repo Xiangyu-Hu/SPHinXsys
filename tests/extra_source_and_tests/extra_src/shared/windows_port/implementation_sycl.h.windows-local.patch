@@ -1,0 +1,40 @@
+﻿diff --git a/src/src_sycl/shared/particle_dynamics/implementation_sycl.h b/src/src_sycl/shared/particle_dynamics/implementation_sycl.h
+index ff787bfa8..7a121d80d 100644
+--- a/src/src_sycl/shared/particle_dynamics/implementation_sycl.h
++++ b/src/src_sycl/shared/particle_dynamics/implementation_sycl.h
+@@ -34,6 +34,8 @@
+ #include "execution_policy.h"
+ #include "implementation.h"
+ #include "ownership.h"
++#include <cstdlib>
++#include <iostream>
+ #include <sycl/sycl.hpp>
+ 
+ namespace SPH
+@@ -56,8 +58,25 @@ class ExecutionInstance
+     {
+         if (!sycl_queue_)
+         {
+-            sycl_queue_ = makeUnique<sycl::queue>(sycl::default_selector_v);
++            // Prefer explicit CPU/GPU via SPHINXSYS_SYCL_DEVICE={cpu|gpu|default}.
++            // Note: ONEAPI_DEVICE_SELECTOR=opencl:cpu is rejected by some oneAPI 2025.3 builds;
++            // use this env (or cpu_selector) instead of that string on Windows.
++            const char *device_pref = std::getenv("SPHINXSYS_SYCL_DEVICE");
++            if (device_pref != nullptr && (device_pref[0] == 'c' || device_pref[0] == 'C'))
++            {
++                sycl_queue_ = makeUnique<sycl::queue>(sycl::cpu_selector_v);
++            }
++            else if (device_pref != nullptr && (device_pref[0] == 'g' || device_pref[0] == 'G'))
++            {
++                sycl_queue_ = makeUnique<sycl::queue>(sycl::gpu_selector_v);
++            }
++            else
++            {
++                sycl_queue_ = makeUnique<sycl::queue>(sycl::default_selector_v);
++            }
+             auto device = sycl_queue_->get_device();
++            std::cout << "[sphinxsys][sycl] device=" << device.get_info<sycl::info::device::name>()
++                      << " is_cpu=" << device.is_cpu() << " is_gpu=" << device.is_gpu() << std::endl;
+             unsigned long max_workgroup_size = device.get_info<sycl::info::device::max_work_group_size>();
+             work_group_size_ = SMIN(max_workgroup_size, 64UL);
+         }

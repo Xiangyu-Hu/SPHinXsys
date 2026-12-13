@@ -1326,3 +1326,6 @@ docs/ophelie/software/linux_src/examples/natural-convection/assets/natural_conve
 docs/ophelie/software/linux_src/examples/natural-convection/assets/piston1.stl
 docs/ophelie/software/linux_src/examples/natural-convection/assets/piston1.igs
 docs/ophelie/software/linux_src/desktop/build/
+
+# Local vendored / scratch trees (never track)
+/3rd_party/

@@ -11,13 +11,15 @@ if(OPHELIE_OCCT_ROOT STREQUAL "")
     set(OPHELIE_OCCT_ROOT "$ENV{OPHELIE_OCCT_ROOT}")
   elseif(EXISTS "/home/ubuntu/vcpkg/installed/x64-linux/share/opencascade/OpenCASCADEConfig.cmake")
     set(OPHELIE_OCCT_ROOT "/home/ubuntu/vcpkg/installed/x64-linux")
+  elseif(EXISTS "D:/VCPKG/vcpkg/installed/x64-windows/share/opencascade/OpenCASCADEConfig.cmake")
+    set(OPHELIE_OCCT_ROOT "D:/VCPKG/vcpkg/installed/x64-windows")
   elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/occt/usr/include/opencascade/STEPControl_Reader.hxx")
     set(OPHELIE_OCCT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/occt/usr")
   endif()
 endif()
 
 if(OPHELIE_OCCT_ROOT STREQUAL "")
-  message(FATAL_ERROR "Set -DOPHELIE_OCCT_ROOT=... to an OCCT install (vcpkg x64-linux or third_party/occt/usr)")
+  message(FATAL_ERROR "Set -DOPHELIE_OCCT_ROOT=... to an OCCT install (vcpkg x64-linux/x64-windows or third_party/occt/usr)")
 endif()
 
 list(PREPEND CMAKE_PREFIX_PATH "${OPHELIE_OCCT_ROOT}")
@@ -59,21 +61,29 @@ set(_occt_link "")
 foreach(_lib IN LISTS _occt_candidates)
   if(EXISTS "${OpenCASCADE_LIBRARY_DIR}/lib${_lib}${CMAKE_SHARED_LIBRARY_SUFFIX}"
      OR EXISTS "${OpenCASCADE_LIBRARY_DIR}/lib${_lib}.a"
-     OR EXISTS "${OpenCASCADE_LIBRARY_DIR}/lib${_lib}.so")
+     OR EXISTS "${OpenCASCADE_LIBRARY_DIR}/lib${_lib}.so"
+     OR EXISTS "${OpenCASCADE_LIBRARY_DIR}/${_lib}.lib"
+     OR EXISTS "${OpenCASCADE_LIBRARY_DIR}/${_lib}${CMAKE_SHARED_LIBRARY_SUFFIX}")
     list(APPEND _occt_link "${_lib}")
   endif()
 endforeach()
 
 # Deduplicate while preserving order
 list(REMOVE_DUPLICATES _occt_link)
+if(_occt_link STREQUAL "")
+  message(FATAL_ERROR "No OCCT toolkit libraries found under ${OpenCASCADE_LIBRARY_DIR}")
+endif()
+message(STATUS "  linking: ${_occt_link}")
 
 target_link_directories(ophelie-cad-import PRIVATE "${OpenCASCADE_LIBRARY_DIR}")
 target_link_libraries(ophelie-cad-import PRIVATE
   ${_occt_link}
   Freetype::Freetype
   ${CMAKE_DL_LIBS}
-  pthread
 )
+if(UNIX AND NOT APPLE)
+  target_link_libraries(ophelie-cad-import PRIVATE pthread)
+endif()
 
 # Static OCCT may need fontconfig / zlib via freetype's interface; pull common deps.
 find_package(ZLIB)

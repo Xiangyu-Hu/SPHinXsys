@@ -1,0 +1,41 @@
+diff --git a/src/for_2D_build/geometries/multi_polygon_shape.h b/src/for_2D_build/geometries/multi_polygon_shape.h
+index 05ab0ae4a..91984db9a 100644
+--- a/src/for_2D_build/geometries/multi_polygon_shape.h
++++ b/src/for_2D_build/geometries/multi_polygon_shape.h
+@@ -40,6 +40,36 @@
+ #pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+ #endif
+ 
++// Windows SDK empties `near`/`far` macros; Boost.Geometry identifiers collide.
++#if defined(_WIN32)
++#ifdef near
++#undef near
++#endif
++#ifdef far
++#undef far
++#endif
++#endif
++
++// Under -fsycl, Boost.Math sets BOOST_MATH_NO_EXCEPTIONS and omits
++// boost::math::rounding_error, while Boost.Multiprecision (pulled in by
++// Boost.Geometry) still catches that type. Provide it before geometry headers.
++#if defined(SYCL_LANGUAGE_VERSION) && !defined(SPHINXSYS_BOOST_MATH_ROUNDING_ERROR_STUB)
++#define SPHINXSYS_BOOST_MATH_ROUNDING_ERROR_STUB
++#include <stdexcept>
++#include <string>
++namespace boost
++{
++namespace math
++{
++class rounding_error : public std::runtime_error
++{
++  public:
++    explicit rounding_error(const std::string &s) : std::runtime_error(s) {}
++};
++} // namespace math
++} // namespace boost
++#endif
++
+ #include <boost/geometry.hpp>
+ #include <boost/geometry/geometries/adapted/boost_tuple.hpp>
+ #include <boost/geometry/geometries/point_xy.hpp>

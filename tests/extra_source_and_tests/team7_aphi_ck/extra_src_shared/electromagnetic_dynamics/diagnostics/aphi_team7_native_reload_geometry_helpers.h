@@ -177,20 +177,28 @@ inline AphiTeam7NativeReloadBoundingBox hostParticleBoundingBox(SPHBody &body)
 inline bool team7NativeReloadXmlHasSmoothingLengthRatio(const std::string &body_name,
                                                         const std::string &reload_dir = team7NativeWorkingReloadDirectory())
 {
-    std::ifstream input(reload_dir + "/" + body_name + "_rld.xml");
-    if (!input)
-    {
-        return false;
-    }
-    std::string line;
-    while (std::getline(input, line))
-    {
-        if (line.find("SmoothingLengthRatio") != std::string::npos)
+    auto scan_file = [](const std::string &path) {
+        std::ifstream input(path);
+        if (!input)
         {
-            return true;
+            return false;
         }
+        std::string line;
+        while (std::getline(input, line))
+        {
+            if (line.find("SmoothingLengthRatio") != std::string::npos)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    // EM-Biot particle_generation_em writes unified Reload.xml; older kits use *_rld.xml.
+    if (scan_file(reload_dir + "/Reload.xml"))
+    {
+        return true;
     }
-    return false;
+    return scan_file(reload_dir + "/" + body_name + "_rld.xml");
 }
 
 inline bool nativeReloadXmlExists(const std::string &body_name,
@@ -202,6 +210,10 @@ inline bool nativeReloadXmlExists(const std::string &body_name,
 
 inline bool allNativeReloadXmlExist()
 {
+    if (std::filesystem::exists(team7NativeWorkingReloadDirectory() + "/Reload.xml"))
+    {
+        return true;
+    }
     return nativeReloadXmlExists("Coil") && nativeReloadXmlExists("Plate") && nativeReloadXmlExists("Air");
 }
 

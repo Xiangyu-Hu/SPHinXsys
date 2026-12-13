@@ -583,6 +583,16 @@ inline AphiTeam7NativeBzReferenceProbeSummary runTeam7NativeBzReferenceProbe(int
                                                                              const AphiTeam7NativeBzReferenceProbeSpec &spec)
 {
     AphiTeam7NativeBzReferenceProbeSummary summary;
+    // Stage ./reload_cases/<id>/ → ./reload before the presence check. Case construction
+    // also stages, but an empty ./reload used to abort here with reload_files_present=0.
+    if (!stageTeam7NativeReloadCaseFromCli(ac, av))
+    {
+        summary.reload_files_present = false;
+        summary.reference_data_present =
+            std::filesystem::exists("./reference_data/team7/TEAM7_Bz_A1_B1_reference_mT.csv") &&
+            std::filesystem::exists("./reference_data/team7/TEAM7_Bz_A2_B2_reference_mT.csv");
+        return summary;
+    }
     summary.reload_files_present = allNativeReloadXmlExist();
     summary.reference_data_present =
         std::filesystem::exists("./reference_data/team7/TEAM7_Bz_A1_B1_reference_mT.csv") &&
