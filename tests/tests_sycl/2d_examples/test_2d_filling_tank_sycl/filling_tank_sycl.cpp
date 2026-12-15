@@ -74,7 +74,6 @@ int main(int ac, char *av[])
 {
     /** Build up a SPHSystem */
     SPHSystem sph_system(system_domain_bounds, global_resolution);
-    sph_system.setNumberOfSubdomains(2);
     sph_system.handleCommandlineOptions(ac, av);
     //----------------------------------------------------------------------
     //	Creating body, materials and particles.
@@ -186,11 +185,11 @@ int main(int ac, char *av[])
     //----------------------------------------------------------------------
     auto &advection_step = time_stepper.addTriggerByInterval(fluid_advection_time_step.exec());
     int screening_interval = 100;
-    int observation_interval = screening_interval * 2;
     int restart_output_interval = screening_interval * 10;
     auto &state_recording = time_stepper.addTriggerByInterval(0.1);
+    // The regression references record the observables every 0.1 s of physical time.
+    auto &observation = time_stepper.addTriggerByInterval(0.1);
     time_stepper.setScreeningInterval(screening_interval);
-    time_stepper.setObservationInterval(observation_interval);
     time_stepper.setRestartWriteInterval(restart_output_interval);
     //----------------------------------------------------------------------
     //	Prepare for the time integration loop.
@@ -251,7 +250,7 @@ int main(int ac, char *av[])
                           << "	acoustic_dt = " << time_stepper.getGlobalTimeStepSize() << "\n";
             }
 
-            if (time_stepper.isObservationStep())
+            if (observation())
             {
                 record_water_mechanical_energy.writeToFile(time_stepper.getIterationStep());
                 fluid_observer_contact_relation.exec();

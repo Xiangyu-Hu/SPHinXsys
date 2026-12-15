@@ -44,8 +44,9 @@ template <class ExecutionPolicy>
 class LoopRangeCK<ExecutionPolicy, SPHBody>
 {
   public:
-    LoopRangeCK(SPHBody &sph_body)
-        : loop_bound_(sph_body.getBaseParticles().svTotalRealParticles()->DelegatedData(ExecutionPolicy{})) {};
+    template <class DataPolicy = ExecutionPolicy>
+    LoopRangeCK(SPHBody &sph_body, const DataPolicy &data_policy = DataPolicy{})
+        : loop_bound_(sph_body.getBaseParticles().svTotalRealParticles()->DelegatedData(data_policy)) {};
     LoopRangeCK(SingleVariable<UnsignedInt> *sv_total_particles)
         : loop_bound_(sv_total_particles->DelegatedData(ExecutionPolicy{})) {};
     template <class UnaryFunc>
@@ -64,9 +65,10 @@ class LoopRangeCK<ExecutionPolicy, BodyPartByParticle>
     using MaskKernel = typename GroupManager::MaskKernel;
 
   public:
-    LoopRangeCK(BodyPartByParticle &body_part)
-        : body_part_mask_(ExecutionPolicy{}, body_part.getParticleGroupManager(), body_part.getPartMask()),
-          loop_bound_(body_part.getBaseParticles().svTotalRealParticles()->DelegatedData(ExecutionPolicy{})) {};
+    template <class DataPolicy = ExecutionPolicy>
+    LoopRangeCK(BodyPartByParticle &body_part, const DataPolicy &data_policy = DataPolicy{})
+        : body_part_mask_(data_policy, body_part.getParticleGroupManager(), body_part.getPartMask()),
+          loop_bound_(body_part.getBaseParticles().svTotalRealParticles()->DelegatedData(data_policy)) {};
 
     template <class UnaryFunc>
     void computeUnit(const UnaryFunc &f, UnsignedInt i) const
@@ -100,11 +102,12 @@ class LoopRangeCK<ExecutionPolicy, BodyPartByCell>
     using MaskKernel = typename GroupManager::MaskKernel;
 
   public:
-    LoopRangeCK(BodyPartByCell &body_part)
-        : body_part_mask_(ExecutionPolicy{}, body_part.getCellGroupManager(), body_part.getPartMask()),
+    template <class DataPolicy = ExecutionPolicy>
+    LoopRangeCK(BodyPartByCell &body_part, const DataPolicy &data_policy = DataPolicy{})
+        : body_part_mask_(data_policy, body_part.getCellGroupManager(), body_part.getPartMask()),
           loop_bound_(body_part.getTotalNumberOfCells()),
-          particle_index_(body_part.dvParticleIndex()->DelegatedData(ExecutionPolicy{})),
-          cell_offset_(body_part.dvCellOffset()->DelegatedData(ExecutionPolicy{})) {};
+          particle_index_(body_part.dvParticleIndex()->DelegatedData(data_policy)),
+          cell_offset_(body_part.dvCellOffset()->DelegatedData(data_policy)) {};
 
     template <class UnaryFunc>
     void computeUnit(const UnaryFunc &uf, UnsignedInt i) const
@@ -162,7 +165,9 @@ class DeferredLoopRangeCK
     explicit DeferredLoopRangeCK(Identifier &identifier) : identifier_(identifier) {};
     LoopRangeCK<PolicyType, Identifier> onCurrentSubdomain() const
     {
-        return LoopRangeCK<PolicyType, Identifier>(identifier_);
+        // Loop with the base policy, but take the data (particle count, body-part mask)
+        // from the replica of the current subdomain, not from the host copy.
+        return LoopRangeCK<PolicyType, Identifier>(identifier_, DecomposedExecution<PolicyType>{});
     };
 
   protected:
