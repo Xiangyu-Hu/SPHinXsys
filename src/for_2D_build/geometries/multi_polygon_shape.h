@@ -126,7 +126,8 @@ class MultiPolygonShape : public Shape
     virtual bool checkContain(const Vecd &probe_point, bool BOUNDARY_INCLUDED = true) override;
     virtual Vecd findClosestPoint(const Vecd &probe_point) override;
     virtual BoundingBoxd findBounds() override;
-    void writeMultiPolygonShapeToVtp(Real scaling_factor = 1.0);
+    const MultiPolygon &getMultiPolygon() const { return multi_polygon_; }
+    void writeMultiPolygonShapeToVtp(Real scaling_factor = 1.0, const std::string &file_path = "");
 
   protected:
     MultiPolygon multi_polygon_;
