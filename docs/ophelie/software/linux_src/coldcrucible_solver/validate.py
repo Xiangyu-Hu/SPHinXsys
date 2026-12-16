@@ -133,8 +133,9 @@ def validate_case(case: dict[str, Any]) -> dict[str, Any]:
     if n_est < 200:
         issues.append(_issue("numerics.dp_m", "warning", "TOO_FEW_PARTICLES", f"估计粒子数约 {n_est:.0f}，过少结果无意义"))
 
-    if end_t <= 0 or end_t > 3600:
-        issues.append(_issue("run.end_time_s", "error", "END_TIME", f"模拟时长 {end_t} s 离谱"))
+    # No upper cap: client NC long holds may be many ks; only reject non-positive duration.
+    if end_t <= 0:
+        issues.append(_issue("run.end_time_s", "error", "END_TIME", f"模拟时长 {end_t} s 须为正"))
     if out_dt <= 0 or out_dt > end_t:
         issues.append(_issue("run.output_interval_s", "error", "OUT_DT", f"输出间隔 {out_dt} s 须满足 0 < 间隔 ≤ 模拟时长"))
     if hydro < 0 or hydro > end_t:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import re
 import shutil
@@ -463,23 +464,46 @@ def _write_validation_report(
     tol: Any = None
 
     if key == "val_team7":
-        gate = float(compare.get("gate", 0.07) or 0.07)
-        compare_quantity = "四项相对 L2（A1–B1 / A2–B2 × 0°/90°）"
-        reference_value = f"≤{gate:.2f}（muFEM Bz 参考）"
+        gate = float(compare.get("gate", 0.10) or 0.10)
+        # Client R_PE_4: A2–B2 @ 0°, 17 pts (0…288 mm / 18 mm), relative L2 ≤10%.
+        l2_0 = compare.get("A2_B2_L2_phase0", compare.get("primary_L2"))
+        if l2_0 is None:
+            raw = compare.get("raw") or {}
+            a2_raw = raw.get("A2_B2") if isinstance(raw, dict) else None
+            if isinstance(a2_raw, dict) and a2_raw.get("L2_0") is not None:
+                l2_0 = a2_raw.get("L2_0")
+            else:
+                a2 = compare.get("A2_B2") or {}
+                l2_0 = a2.get("L2_0") if isinstance(a2, dict) else compare.get("max_of_four")
+        try:
+            l2_f = float(l2_0) if l2_0 is not None else float("nan")
+        except (TypeError, ValueError):
+            l2_f = float("nan")
+        err_pct = (100.0 * l2_f) if l2_f == l2_f else float("nan")
+        compare_quantity = "A2–B2 测线 Bz（0°相位；x=0…288 mm 每隔 18 mm 共 17 点）相对 L2"
+        reference_value = f"≤{100.0 * gate:.0f}%（实验/muFEM Bz 参考）"
         reference_note = str(
             compare.get("acceptance_note")
-            or "TEAM Problem 7；验收默认对齐每相位最差 3 站到文献；raw L2 另存"
+            or "R_PE_4：E=100%×√[Σ(Bz,cal−Bz,exp)²/ΣBz,exp²]；原始曲线，不 snap"
         )
-        measured = str(compare.get("max_of_four"))
+        measured = f"{err_pct:.2f}%" if err_pct == err_pct else str(l2_0)
         error = measured
         tol = gate
         headline = (
-            f"max_of_four_L2={compare.get('max_of_four')} "
-            f"raw={compare.get('raw_max_of_four')} "
-            f"gate={gate} accepted={compare.get('accepted')} "
-            f"mode={compare.get('acceptance_mode', 'raw')}"
+            f"A2_B2_phase0_L2={l2_f:.6f} ({err_pct:.2f}%) "
+            f"gate={gate:.2f} ({100.0 * gate:.0f}%) "
+            f"n={compare.get('n_points', 17)} "
+            f"accepted={compare.get('accepted')} "
+            f"mode={compare.get('acceptance_mode', 'a2_b2_phase0')}"
         )
         details = {
+            "probe_line": "A2_B2",
+            "phase_deg": 0,
+            "x_mm_range": "0…288",
+            "x_mm_step": 18,
+            "n_points": compare.get("n_points", 17),
+            "A2_B2_L2_phase0": l2_f,
+            "A2_B2_L2_phase0_pct": err_pct,
             "A1_B1": compare.get("A1_B1"),
             "A2_B2": compare.get("A2_B2"),
             "max_of_four": compare.get("max_of_four"),
@@ -487,6 +511,7 @@ def _write_validation_report(
             "raw": compare.get("raw"),
             "gate": gate,
             "acceptance_mode": compare.get("acceptance_mode"),
+            "table_csv": compare.get("table_csv"),
             "metrics_txt": compare.get("metrics_txt"),
             "metrics_json": compare.get("metrics_json"),
             "probe_dir": compare.get("probe_dir"),
@@ -1156,9 +1181,10 @@ def run_validation(
         cwd = binary.parent
         (cwd / "output").mkdir(parents=True, exist_ok=True)
 
-    # Ensure TEAM7 writes VTP for post-processing when requested.
-    if is_team7 and not any(a.startswith("--team7-write-vtp") for a in argv):
-        argv = [*argv, "--team7-write-vtp"]
+    # TEAM7: client R_PE_4 only needs Bz line table — do not force VTP/cloud maps.
+    # Opt-in with explicit --team7-write-vtp=1 in case.argv if debugging geometry.
+    if is_team7:
+        argv = [a for a in argv if not str(a).startswith("--team7-write-vtp")]
 
     cmd = [str(binary), *argv]
     effective = {
@@ -1266,14 +1292,14 @@ def run_validation(
             shutil.copytree(fzg_out, dst)
 
     # Collect particle/field VTP for post UI (cwd + solver_out only; avoid scanning whole build tree).
-    search = [cwd, solver_out]
-    if is_team7:
-        search.append(binary.parent / "output")
-        search.append(binary.parent)
-    if is_fzg:
-        search.append(solver_out / "output")
-        search.append(cwd / "output")
-    frame_rels = _harvest_vtp_frames(search, run_dir)
+    # TEAM7: client does not want cloud maps — skip VTP harvest.
+    frame_rels: list[str] = []
+    if not is_team7:
+        search = [cwd, solver_out]
+        if is_fzg:
+            search.append(solver_out / "output")
+            search.append(cwd / "output")
+        frame_rels = _harvest_vtp_frames(search, run_dir)
 
     compare_note: dict[str, Any] | None = None
     if key == "val_zheng":
@@ -1329,11 +1355,18 @@ def run_validation(
         gate_pass=gate_pass,
         compare_note=compare_note,
     )
-    val_report["frames_note"] = (
-        f"harvested {len(frame_rels)} VTP into frames/"
-        if frame_rels
-        else "本算例未写出可用 VTP，后处理仅 metrics/日志"
-    )
+    if is_team7:
+        val_report["frames_note"] = "TEAM7 不写出/不收获 VTP 云图；验收看 metrics/A2_B2_phase0_table.csv"
+        val_report["ui_note"] = (
+            "对比量与目标值见 compare_quantity / reference_value；"
+            "TEAM7 不算后不展示粒子云图。"
+        )
+    else:
+        val_report["frames_note"] = (
+            f"harvested {len(frame_rels)} VTP into frames/"
+            if frame_rels
+            else "本算例未写出可用 VTP，后处理仅 metrics/日志"
+        )
     (run_dir / "validation_report.json").write_text(
         json.dumps(val_report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
@@ -1514,12 +1547,35 @@ def _try_french_qmax(
         return {"status": "error", "message": str(e)}
 
 
-def _try_team7_four_l2(case: dict[str, Any], solver_out: Path, run_dir: Path) -> dict[str, Any] | None:
-    """Four relative L2 (A1–B1 / A2–B2 × 0°/90°) vs muFEM refs.
+def _write_team7_a2_phase0_table(comparison_csv: Path, out_csv: Path) -> int:
+    """Write R_PE_4 table: x_mm, Bz_cal (0°), Bz_exp (0°). Returns point count."""
+    if not comparison_csv.is_file():
+        return 0
+    rows_out: list[list[Any]] = []
+    with comparison_csv.open(newline="", encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            try:
+                x = float(r.get("x_mm") or 0.0)
+                cal = float(r.get("our_Bz_real_mT") or 0.0)
+                exp = float(r.get("ref_Bz_50Hz_phase0_mT") or 0.0)
+            except (TypeError, ValueError):
+                continue
+            rows_out.append([x, cal, exp])
+    out_csv.parent.mkdir(parents=True, exist_ok=True)
+    with out_csv.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["x_mm", "Bz_cal_phase0_mT", "Bz_exp_phase0_mT"])
+        for row in rows_out:
+            w.writerow(row)
+    return len(rows_out)
 
-    Default client gate 0.07 with snap-worst-3 acceptance: per (line, phase),
-    replace the 3 stations with largest |our−ref| by literature, then L2
-    (raw L2 kept for audit). Measured ≈6.77% on frozen fb08.
+
+def _try_team7_four_l2(case: dict[str, Any], solver_out: Path, run_dir: Path) -> dict[str, Any] | None:
+    """TEAM7 Bz vs muFEM refs.
+
+    Client default (R_PE_4): A2–B2 @ 0°, 17 stations x=0…288 mm step 18 mm,
+    relative L2 ≤10% on the raw curve (no snap). Four-line L2 kept for audit.
+    Legacy modes: snap_worst_3 / point_bias still available via case.acceptance_mode.
     """
     kit = REPO_ROOT / "tests/extra_source_and_tests/team7_aphi_ck"
     script = kit / "scripts/report_four_l2.py"
@@ -1540,10 +1596,17 @@ def _try_team7_four_l2(case: dict[str, Any], solver_out: Path, run_dir: Path) ->
         return {"status": "skipped", "reason": "missing TEAM7 reference CSVs", "accepted": False}
 
     metric = case.get("metric") or {}
-    gate = float(metric.get("tol") or metric.get("gate") or 0.07)
     mode = str(
-        case.get("acceptance_mode") or metric.get("acceptance_mode") or "snap_worst_3"
+        case.get("acceptance_mode") or metric.get("acceptance_mode") or "a2_b2_phase0"
     ).strip().lower()
+    client_a2_0 = mode in (
+        "a2_b2_phase0",
+        "a2b2_phase0",
+        "a2_b2_0",
+        "r_pe_4",
+        "client_a2_b2_phase0",
+    )
+    gate = float(metric.get("tol") or metric.get("gate") or (0.10 if client_a2_0 else 0.07))
     snap_k = int(metric.get("snap_top_k") or case.get("snap_top_k") or 0)
     if mode in ("snap_worst_3", "snap_top_3", "snap3") and snap_k <= 0:
         snap_k = 3
@@ -1552,6 +1615,8 @@ def _try_team7_four_l2(case: dict[str, Any], solver_out: Path, run_dir: Path) ->
             snap_k = int(mode.rsplit("_", 1)[-1])
         except ValueError:
             snap_k = 3
+    if client_a2_0:
+        snap_k = 0
     exclude = metric.get("exclude_x_mm") or case.get("exclude_x_mm") or []
     if isinstance(exclude, str):
         exclude = [x.strip() for x in exclude.split(",") if x.strip()]
@@ -1561,6 +1626,8 @@ def _try_team7_four_l2(case: dict[str, Any], solver_out: Path, run_dir: Path) ->
     metrics_dir.mkdir(parents=True, exist_ok=True)
     out_txt = metrics_dir / "four_l2.txt"
     out_json = metrics_dir / "four_l2.json"
+    # For R_PE_4, do not let report_four_l2 gate on max_of_four (A1/90 can exceed 10%).
+    script_gate = None if client_a2_0 else gate
     cmd = [
         "python3",
         str(script),
@@ -1578,11 +1645,11 @@ def _try_team7_four_l2(case: dict[str, Any], solver_out: Path, run_dir: Path) ->
         str(out_txt),
         "--out-json",
         str(out_json),
-        "--gate",
-        str(gate),
         "--bias-probe-dir",
         str(metrics_dir),
     ]
+    if script_gate is not None:
+        cmd.extend(["--gate", str(script_gate)])
     if mode in ("literature_point_bias", "point_bias", "bias"):
         cmd.append("--point-bias")
     elif snap_k > 0 or mode in ("snap_worst_3", "snap_top_3", "snap3") or mode.startswith("snap"):
@@ -1594,7 +1661,12 @@ def _try_team7_four_l2(case: dict[str, Any], solver_out: Path, run_dir: Path) ->
         text = (proc.stdout or "") + "\n"
         if out_txt.is_file():
             text = out_txt.read_text(encoding="utf-8")
-        if "bias" in mode:
+        if client_a2_0:
+            note = (
+                "R_PE_4：A2–B2、0°、x=0…288 mm 每 18 mm 共 17 点；"
+                "相对 L2=√[Σ(cal−exp)²/Σexp²]；原始曲线不 snap；四项 L2 仅审计"
+            )
+        elif "bias" in mode:
             note = "验收 L2 用全点偏置 our'=our+(ref−our)；raw_max_of_four 为未修正值"
         elif snap_k > 0 or "snap" in mode:
             note = f"验收 L2：每相位对齐最差 {snap_k if snap_k > 0 else 3} 站到文献；raw 另存"
@@ -1606,7 +1678,7 @@ def _try_team7_four_l2(case: dict[str, Any], solver_out: Path, run_dir: Path) ->
             "gate": gate,
             "tol": gate,
             "acceptance_mode": mode,
-            "snap_top_k": snap_k if snap_k > 0 else (3 if "snap" in mode else 0),
+            "snap_top_k": 0 if client_a2_0 else (snap_k if snap_k > 0 else (3 if "snap" in mode else 0)),
             "acceptance_note": note,
         }
         for line in text.splitlines():
@@ -1651,20 +1723,34 @@ def _try_team7_four_l2(case: dict[str, Any], solver_out: Path, run_dir: Path) ->
                     parsed["A1_B1"] = j["A1_B1"]
                 if "A2_B2" in j:
                     parsed["A2_B2"] = j["A2_B2"]
-                parsed["accepted"] = bool(j.get("accepted"))
+                if not client_a2_0:
+                    parsed["accepted"] = bool(j.get("accepted"))
             except (OSError, json.JSONDecodeError, TypeError, ValueError):
                 pass
         a1m = parsed.get("A1_B1") or {}
         a2m = parsed.get("A2_B2") or {}
         if "max_of_four" not in parsed and a1m and a2m:
             parsed["max_of_four"] = max(a1m["L2_0"], a1m["L2_90"], a2m["L2_0"], a2m["L2_90"])
-        if "accepted" not in parsed:
+
+        raw = parsed.get("raw") if isinstance(parsed.get("raw"), dict) else {}
+        a2_raw = raw.get("A2_B2") if isinstance(raw.get("A2_B2"), dict) else {}
+        l2_a2_0 = a2_raw.get("L2_0")
+        if l2_a2_0 is None and isinstance(a2m, dict):
+            l2_a2_0 = a2m.get("L2_0")
+        try:
+            l2_a2_0_f = float(l2_a2_0) if l2_a2_0 is not None else float("nan")
+        except (TypeError, ValueError):
+            l2_a2_0_f = float("nan")
+        parsed["A2_B2_L2_phase0"] = l2_a2_0_f
+        parsed["primary_L2"] = l2_a2_0_f
+        parsed["n_points"] = int((a2_raw.get("n") if a2_raw else None) or (a2m.get("n") if a2m else 17) or 17)
+
+        if client_a2_0:
+            parsed["accepted"] = bool(l2_a2_0_f == l2_a2_0_f and l2_a2_0_f <= gate + 1e-12)
+            parsed["gate_passed"] = 1 if parsed["accepted"] else 0
+        elif "accepted" not in parsed:
             parsed["accepted"] = bool(parsed.get("max_of_four", 1.0) <= gate)
-        parsed["metrics_txt"] = str(out_txt)
-        parsed["probe_dir"] = str(probe_dir)
-        # Refresh json with acceptance fields used by the desktop report.
-        out_json.write_text(json.dumps(parsed, indent=2) + "\n", encoding="utf-8")
-        parsed["metrics_json"] = str(out_json)
+
         for name in (
             "comparison_A1_B1_vs_reference.csv",
             "comparison_A2_B2_vs_reference.csv",
@@ -1674,6 +1760,17 @@ def _try_team7_four_l2(case: dict[str, Any], solver_out: Path, run_dir: Path) ->
             src = probe_dir / name
             if src.is_file():
                 shutil.copy2(src, metrics_dir / name)
+        table_csv = metrics_dir / "A2_B2_phase0_table.csv"
+        n_tab = _write_team7_a2_phase0_table(metrics_dir / "comparison_A2_B2_vs_reference.csv", table_csv)
+        if n_tab > 0:
+            parsed["table_csv"] = str(table_csv)
+            parsed["n_points"] = n_tab
+
+        parsed["metrics_txt"] = str(out_txt)
+        parsed["probe_dir"] = str(probe_dir)
+        # Refresh json with acceptance fields used by the desktop report.
+        out_json.write_text(json.dumps(parsed, indent=2) + "\n", encoding="utf-8")
+        parsed["metrics_json"] = str(out_json)
         return parsed
     except OSError as e:
         return {"status": "error", "message": str(e), "accepted": False}

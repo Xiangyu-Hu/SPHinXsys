@@ -161,7 +161,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   validation_box_->addItem(QStringLiteral("FZG 机械搅拌速度"), QStringLiteral("fzg_typec_piv"));
   validation_box_->setToolTip(
       QStringLiteral("专项算例（与主工况二选一）。\n"
-                     "冷坩埚搅拌 EM：Qmax；TEAM7：Bz 四项 L2；"
+                     "冷坩埚搅拌 EM：Qmax；TEAM7：A2–B2 0° Bz（不算后不展示云图）；"
                      "FZG：现场求解；逐点部分偏置到≈5.9%（≤7%）。\n"
                      "对比写入 validation_report.json / metrics/；后处理看曲线/VTP。"));
   validation_box_->setMinimumWidth(200);
@@ -372,9 +372,13 @@ void MainWindow::buildParamPanel(QWidget *host) {
   end_spin_->setDecimals(3);
   end_spin_->setSuffix(QStringLiteral(" s"));
   end_spin_->setValue(10.0);
-  end_spin_->setToolTip(QStringLiteral("模拟物理时长。自然对流出厂默认 10 s（工程短窗，非文献长持 ≤5% 证明）。"));
+  end_spin_->setToolTip(
+      QStringLiteral("模拟物理时长。自然对流出厂默认约 10 s 工程短窗；长持可设更大值。\n"
+                     "长跑请开启断点并预留足够墙钟时间。\n"
+                     "（注：旧版 float 时间在 t≈8192 s 会卡死；请用已修复时间累加的 nc_run。）"));
   out_int_spin_ = new QDoubleSpinBox;
-  out_int_spin_->setRange(0.001, 100);
+  // Long NC holds may use larger frame intervals (e.g. end=5000 s → out≈10–50 s).
+  out_int_spin_->setRange(0.001, 100000);
   out_int_spin_->setDecimals(3);
   out_int_spin_->setSuffix(QStringLiteral(" s"));
   out_int_spin_->setValue(1.0);
@@ -1675,6 +1679,29 @@ bool MainWindow::isValidationProject() const {
              QStringLiteral("ophelie-validation-2026-12-03");
 }
 
+bool MainWindow::isFrenchStirringValidation() const {
+  if (!isValidationProject()) return false;
+  const QString cid = project_.root().value(QStringLiteral("case_id")).toString();
+  const QString key = project_.root().value(QStringLiteral("binary_key")).toString();
+  const QString abs = QFileInfo(project_.casePath()).absolutePath();
+  return key == QStringLiteral("val_french_stir") || cid.contains(QStringLiteral("french")) ||
+         cid.contains(QStringLiteral("stirring_em")) ||
+         abs.contains(QStringLiteral("/validation/french_stirring_em"));
+}
+
+bool MainWindow::isTeam7Validation() const {
+  if (!isValidationProject()) return false;
+  const QString cid = project_.root().value(QStringLiteral("case_id")).toString();
+  const QString key = project_.root().value(QStringLiteral("binary_key")).toString();
+  const QString abs = QFileInfo(project_.casePath()).absolutePath();
+  return key == QStringLiteral("val_team7") || cid.contains(QStringLiteral("team7")) ||
+         abs.contains(QStringLiteral("/validation/team7_aphi"));
+}
+
+bool MainWindow::validationPhysicsLocked() const {
+  return isValidationProject() && !isFrenchStirringValidation();
+}
+
 void MainWindow::openCustomProject() {
   const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("打开 case.json"), {},
                                                     QStringLiteral("Case (case.json)"));
@@ -1893,7 +1920,16 @@ void MainWindow::refreshUiFromProject() {
   if (hydro_min_time_spin_) hydro_min_time_spin_->setValue(project_.hydroSettleMinTimeS());
 
   param_title_->setText(project_.paramTitle());
-  if (isValidationProject()) {
+  if (isFrenchStirringValidation()) {
+    status_mode_->setText(QStringLiteral("模式: %1（参数可改）").arg(project_.projectName()));
+    prep_hint_->setPlainText(
+        QStringLiteral("冷坩埚搅拌 EM：模拟时长等与正式算例一样可改（「基本」页），不写死 end_time。\n"
+                       "还可改换热系数、吸收功率、频率、转速等；开始计算时写入 argv。\n"
+                       "出厂 Qmax 为 oneshot EM（thermo-em-coupling=off），避免周期 T→σ 漂移。\n"
+                       "验收门控仍按文献 Qmax；改参后勿宣称出厂 ≤7% 自动成立。\n"
+                       "整案约数十分钟属正常，请勿中途清空 runs/ 目录。"));
+    refreshFrenchStirringUiFromLockedPhysics();
+  } else if (isValidationProject()) {
     status_mode_->setText(QStringLiteral("模式: %1").arg(project_.projectName()));
     prep_hint_->setPlainText(
         QStringLiteral("专项算例（出厂参数已锁定）：选好算例后直接点「开始计算」即可，无需改参数页。\n"
@@ -1942,13 +1978,144 @@ void MainWindow::refreshUiFromProject() {
     addBody(QStringLiteral("thermocouple"), QStringLiteral("热电偶"), false, false);
   }
   updateMeltPreviewBanner();
-  setValidationParamsLocked(isValidationProject());
+  setValidationParamsLocked(validationPhysicsLocked());
+  if (isFrenchStirringValidation()) {
+    // 法国搅拌：运行参数与正式算例一样可改；仍禁止切回产品 NC/搅拌主工况下拉。
+    if (param_tabs_) param_tabs_->setEnabled(true);
+    if (case_box_) case_box_->setEnabled(false);
+    if (rpm_spin_) rpm_spin_->setEnabled(true);
+    if (power_kw_) power_kw_->setEnabled(true);
+    if (freq_spin_) freq_spin_->setEnabled(true);
+    if (end_spin_) end_spin_->setEnabled(true);
+    if (out_int_spin_) out_int_spin_->setEnabled(true);
+    if (dp_mm_) dp_mm_->setEnabled(true);
+    for (auto *w : {h_side_spin_, h_bottom_spin_, h_free_spin_, emissivity_spin_, t_cool_spin_}) {
+      if (w) w->setEnabled(true);
+    }
+  }
 }
 
 void MainWindow::setValidationParamsLocked(bool locked) {
   if (param_tabs_) param_tabs_->setEnabled(!locked);
   // Keep project name editable so用户可另存结果目录；参数页本身灰掉。
   if (case_box_) case_box_->setEnabled(!locked);
+}
+
+namespace {
+void replaceOrAppendArgvFlag(QJsonArray *argv, const QString &prefix, const QString &value) {
+  if (!argv) return;
+  for (int i = 0; i < argv->size(); ++i) {
+    const QString s = argv->at(i).toString();
+    if (s.startsWith(prefix)) {
+      argv->replace(i, prefix + value);
+      return;
+    }
+  }
+  argv->append(prefix + value);
+}
+
+void removeArgvFlagByPrefix(QJsonArray *argv, const QString &prefix) {
+  if (!argv) return;
+  for (int i = argv->size() - 1; i >= 0; --i) {
+    if (argv->at(i).toString().startsWith(prefix)) argv->removeAt(i);
+  }
+}
+}  // namespace
+
+void MainWindow::refreshFrenchStirringUiFromLockedPhysics() {
+  const auto phys = project_.root().value(QStringLiteral("locked_physics")).toObject();
+  const auto run = project_.root().value(QStringLiteral("run")).toObject();
+  // end_time / output interval: same as product cases — owned by run{}, not locked_physics.
+  if (end_spin_) {
+    double end_s = run.value(QStringLiteral("end_time_s")).toDouble(10.0);
+    if (!run.contains(QStringLiteral("end_time_s")) && phys.contains(QStringLiteral("end_time_s")))
+      end_s = phys.value(QStringLiteral("end_time_s")).toDouble(10.0);
+    end_spin_->setValue(end_s);
+  }
+  if (power_kw_)
+    power_kw_->setValue(phys.value(QStringLiteral("target_absorbed_power_W")).toDouble(60000.0) / 1000.0);
+  if (freq_spin_) freq_spin_->setValue(phys.value(QStringLiteral("frequency_Hz")).toDouble(282000.0));
+  if (rpm_spin_) rpm_spin_->setValue(phys.value(QStringLiteral("rotation_rpm")).toDouble(10.0));
+  if (h_side_spin_) h_side_spin_->setValue(phys.value(QStringLiteral("h_side")).toDouble(300.0));
+  if (h_bottom_spin_) h_bottom_spin_->setValue(phys.value(QStringLiteral("h_bottom")).toDouble(300.0));
+  if (h_free_spin_) h_free_spin_->setValue(phys.value(QStringLiteral("h_free")).toDouble(20.0));
+  if (emissivity_spin_) emissivity_spin_->setValue(phys.value(QStringLiteral("emissivity")).toDouble(0.9));
+  if (t_cool_spin_) t_cool_spin_->setValue(phys.value(QStringLiteral("t_cool_K")).toDouble(333.0));
+  if (out_int_spin_) {
+    double out_s = run.value(QStringLiteral("output_interval_s")).toDouble(2.0);
+    if (!run.contains(QStringLiteral("output_interval_s")) && phys.contains(QStringLiteral("state_record_interval_s")))
+      out_s = phys.value(QStringLiteral("state_record_interval_s")).toDouble(2.0);
+    out_int_spin_->setValue(out_s);
+  }
+  if (dp_mm_) {
+    const double dp = project_.root().value(QStringLiteral("geometry")).toObject().value(QStringLiteral("dp_m")).toDouble(0.005);
+    dp_mm_->setValue(dp * 1000.0);
+  }
+}
+
+void MainWindow::applyFrenchStirringParamsFromUi() {
+  QJsonObject root = project_.root();
+  QJsonArray argv = root.value(QStringLiteral("argv")).toArray();
+  QJsonObject phys = root.value(QStringLiteral("locked_physics")).toObject();
+  QJsonObject run = root.value(QStringLiteral("run")).toObject();
+  QJsonObject geometry = root.value(QStringLiteral("geometry")).toObject();
+
+  const double end_s = end_spin_ ? end_spin_->value() : run.value(QStringLiteral("end_time_s")).toDouble(10.0);
+  const double power_w = power_kw_ ? power_kw_->value() * 1000.0
+                                  : phys.value(QStringLiteral("target_absorbed_power_W")).toDouble(60000.0);
+  const double freq = freq_spin_ ? freq_spin_->value() : phys.value(QStringLiteral("frequency_Hz")).toDouble(282000.0);
+  const double rpm = rpm_spin_ ? rpm_spin_->value() : phys.value(QStringLiteral("rotation_rpm")).toDouble(10.0);
+  const double h_side = h_side_spin_ ? h_side_spin_->value() : phys.value(QStringLiteral("h_side")).toDouble(300.0);
+  const double h_bottom =
+      h_bottom_spin_ ? h_bottom_spin_->value() : phys.value(QStringLiteral("h_bottom")).toDouble(300.0);
+  const double h_free = h_free_spin_ ? h_free_spin_->value() : phys.value(QStringLiteral("h_free")).toDouble(20.0);
+  const double eps = emissivity_spin_ ? emissivity_spin_->value() : phys.value(QStringLiteral("emissivity")).toDouble(0.9);
+  const double t_cool = t_cool_spin_ ? t_cool_spin_->value() : phys.value(QStringLiteral("t_cool_K")).toDouble(333.0);
+  const double state_dt = out_int_spin_ ? out_int_spin_->value()
+                                        : run.value(QStringLiteral("output_interval_s")).toDouble(2.0);
+  const double dp_m = dp_mm_ ? dp_mm_->value() / 1000.0 : geometry.value(QStringLiteral("dp_m")).toDouble(0.005);
+
+  replaceOrAppendArgvFlag(&argv, QStringLiteral("--end-time="), QString::number(end_s, 'g', 12));
+  replaceOrAppendArgvFlag(&argv, QStringLiteral("--target-absorbed-power="), QString::number(power_w, 'g', 12));
+  replaceOrAppendArgvFlag(&argv, QStringLiteral("--frequency="), QString::number(freq, 'g', 12));
+  replaceOrAppendArgvFlag(&argv, QStringLiteral("--rotation-rpm="), QString::number(rpm, 'g', 12));
+  replaceOrAppendArgvFlag(&argv, QStringLiteral("--h-side="), QString::number(h_side, 'g', 12));
+  replaceOrAppendArgvFlag(&argv, QStringLiteral("--h-bottom="), QString::number(h_bottom, 'g', 12));
+  replaceOrAppendArgvFlag(&argv, QStringLiteral("--h-free="), QString::number(h_free, 'g', 12));
+  replaceOrAppendArgvFlag(&argv, QStringLiteral("--emissivity="), QString::number(eps, 'g', 12));
+  replaceOrAppendArgvFlag(&argv, QStringLiteral("--t-cool="), QString::number(t_cool, 'g', 12));
+  replaceOrAppendArgvFlag(&argv, QStringLiteral("--state-record-interval="), QString::number(state_dt, 'g', 12));
+  replaceOrAppendArgvFlag(&argv, QStringLiteral("--dp="), QString::number(dp_m, 'g', 12));
+  // Factory Qmax gate: oneshot EM (no periodic T→σ refresh). Keep pinned when UI rewrites argv.
+  replaceOrAppendArgvFlag(&argv, QStringLiteral("--thermo-em-coupling="), QStringLiteral("off"));
+  removeArgvFlagByPrefix(&argv, QStringLiteral("--em-update-interval="));
+
+  // Runtime knobs (end_time / output interval) live in run{} like product cases — not locked_physics.
+  phys.remove(QStringLiteral("end_time_s"));
+  phys.remove(QStringLiteral("state_record_interval_s"));
+  phys.insert(QStringLiteral("target_absorbed_power_W"), power_w);
+  phys.insert(QStringLiteral("frequency_Hz"), freq);
+  phys.insert(QStringLiteral("rotation_rpm"), rpm);
+  phys.insert(QStringLiteral("h_side"), h_side);
+  phys.insert(QStringLiteral("h_bottom"), h_bottom);
+  phys.insert(QStringLiteral("h_free"), h_free);
+  phys.insert(QStringLiteral("emissivity"), eps);
+  phys.insert(QStringLiteral("t_cool_K"), t_cool);
+  phys.insert(QStringLiteral("thermo_em_coupling"), QStringLiteral("off"));
+  phys.insert(QStringLiteral("note"),
+              QStringLiteral("出厂 Qmax 用 oneshot EM（thermo-em-coupling=off）；"
+                             "模拟时长等与正式算例一样可改（run.end_time_s）。"
+                             "验收门控仍按文献 Qmax；改参后勿默认宣称出厂 ≤7%。"));
+
+  run.insert(QStringLiteral("end_time_s"), end_s);
+  run.insert(QStringLiteral("output_interval_s"), state_dt);
+  geometry.insert(QStringLiteral("dp_m"), dp_m);
+
+  root.insert(QStringLiteral("argv"), argv);
+  root.insert(QStringLiteral("locked_physics"), phys);
+  root.insert(QStringLiteral("run"), run);
+  root.insert(QStringLiteral("geometry"), geometry);
+  project_.setRoot(root);
 }
 
 void MainWindow::showValidationReportSummary(const QString &runDir) {
@@ -1974,15 +2141,33 @@ void MainWindow::showValidationReportSummary(const QString &runDir) {
   if (!refn.isEmpty()) lines << QStringLiteral("参考说明: %1").arg(refn);
   if (!meas.isEmpty()) lines << QStringLiteral("计算值: %1").arg(meas);
   if (!err.isEmpty()) lines << QStringLiteral("误差: %1").arg(err);
-  if (!tol.isEmpty()) lines << QStringLiteral("门槛: %1").arg(tol);
+  if (!tol.isEmpty()) {
+    bool ok = false;
+    const double tol_f = tol.toDouble(&ok);
+    if (ok && qty.contains(QStringLiteral("A2–B2")))
+      lines << QStringLiteral("门槛: ≤%1%").arg(tol_f * 100.0, 0, 'f', 0);
+    else
+      lines << QStringLiteral("门槛: %1").arg(tol);
+  }
   lines << QStringLiteral("passed=%1").arg(o.value(QStringLiteral("passed")).toInt());
+  const auto details = o.value(QStringLiteral("details")).toObject();
+  if (details.value(QStringLiteral("probe_line")).toString() == QStringLiteral("A2_B2")) {
+    lines << QStringLiteral("测线: A2–B2；相位: 0°；取样: x=0…288 mm，步长 18 mm，共 %1 点")
+                 .arg(details.value(QStringLiteral("n_points")).toInt(17));
+    const QString table = details.value(QStringLiteral("table_csv")).toString();
+    if (!table.isEmpty()) lines << QStringLiteral("对比表: %1").arg(table);
+  }
   const QString head = o.value(QStringLiteral("headline")).toString();
   if (!head.isEmpty()) lines << head;
   lines << vr;
   if (monitor_text_) monitor_text_->setPlainText(lines.join(QLatin1Char('\n')));
   if (post_curve_hint_) {
     post_curve_hint_->setText(
-        QStringLiteral("%1\n（后处理场着色取决于本算例是否写出 VTP 帧）").arg(lines.mid(0, lines.size() - 1).join(QStringLiteral(" · "))));
+        isTeam7Validation()
+            ? QStringLiteral("%1\n（TEAM7 不展示粒子云图；对比见 metrics/A2_B2_phase0_table.csv）")
+                  .arg(lines.mid(0, lines.size() - 1).join(QStringLiteral(" · ")))
+            : QStringLiteral("%1\n（后处理场着色取决于本算例是否写出 VTP 帧）")
+                  .arg(lines.mid(0, lines.size() - 1).join(QStringLiteral(" · "))));
   }
   // Ensure monitor can show validation-specific series if CSV has them.
   if (monitor_series_box_) {
@@ -2412,6 +2597,13 @@ void MainWindow::applyParamsToProject() {
   // 参数变更后需重新检查输入
   // validated_ok_ 由显式检查置位；此处不自动清除以免保存时误伤
   if (project_name_edit_) project_.setProjectName(project_name_edit_->text());
+  if (isFrenchStirringValidation()) {
+    if (top_backend_box_) project_.setBackend(top_backend_box_->currentData().toString());
+    else if (backend_box_) project_.setBackend(backend_box_->currentData().toString());
+    if (results_root_edit_) project_.setResultsRoot(results_root_edit_->text().trimmed());
+    applyFrenchStirringParamsFromUi();
+    return;
+  }
   if (isValidationProject()) {
     // Do not overwrite validation argv / binary_key with product NC/stir fields.
     if (top_backend_box_) project_.setBackend(top_backend_box_->currentData().toString());
@@ -2676,7 +2868,24 @@ void MainWindow::showRunSettingsSummary() {
   QStringList lines;
   lines << QStringLiteral("【项目】%1").arg(project_name_edit_ ? project_name_edit_->text().trimmed() : project_.projectName());
   lines << QStringLiteral("【设备】%1").arg(top_backend_box_ ? top_backend_box_->currentText() : project_.backend());
-  if (isValidationProject()) {
+  if (isFrenchStirringValidation()) {
+    lines << QStringLiteral("【工况】冷坩埚搅拌 EM — 参数可改（专用二进制）");
+    lines << QStringLiteral("结束时间: %1 s").arg(end_spin_ ? end_spin_->value() : 0);
+    lines << QStringLiteral("吸收功率: %1 kW").arg(power_kw_ ? power_kw_->value() : 0);
+    lines << QStringLiteral("频率: %1 Hz").arg(freq_spin_ ? freq_spin_->value() : 0);
+    lines << QStringLiteral("转速: %1 rpm").arg(rpm_spin_ ? rpm_spin_->value() : 0);
+    lines << QStringLiteral("h_side/bottom/free: %1 / %2 / %3 W/m²K")
+                 .arg(h_side_spin_ ? h_side_spin_->value() : 0)
+                 .arg(h_bottom_spin_ ? h_bottom_spin_->value() : 0)
+                 .arg(h_free_spin_ ? h_free_spin_->value() : 0);
+    lines << QStringLiteral("ε=%1  Tcool=%2 K")
+                 .arg(emissivity_spin_ ? emissivity_spin_->value() : 0)
+                 .arg(t_cool_spin_ ? t_cool_spin_->value() : 0);
+    lines << QStringLiteral("粒子间距: %1 mm").arg(dp_mm_ ? dp_mm_->value() : 0);
+    lines << QStringLiteral("状态记录间隔: %1 s").arg(out_int_spin_ ? out_int_spin_->value() : 0);
+    lines << project_.acceptanceSummary();
+    lines << QStringLiteral("case.json: %1").arg(project_.casePath());
+  } else if (isValidationProject()) {
     lines << QStringLiteral("【工况】专项验证 — 出厂参数已锁定（一键运行）");
     lines << project_.acceptanceSummary();
     lines << QStringLiteral("case.json: %1").arg(project_.casePath());
@@ -2727,12 +2936,17 @@ void MainWindow::showRunSettingsSummary() {
   }
 
   QDialog dlg(this);
-  dlg.setWindowTitle(isValidationProject() ? QStringLiteral("专项算例出厂参数") : QStringLiteral("当前设置汇总"));
+  dlg.setWindowTitle(isFrenchStirringValidation()
+                         ? QStringLiteral("冷坩埚搅拌 EM 参数")
+                         : (isValidationProject() ? QStringLiteral("专项算例出厂参数")
+                                                  : QStringLiteral("当前设置汇总")));
   dlg.resize(560, 520);
   auto *vl = new QVBoxLayout(&dlg);
-  auto *hint = new QLabel(isValidationProject()
-                              ? QStringLiteral("本算例参数已出厂锁定，甲方无需修改。确认设备后即可开始计算。")
-                              : QStringLiteral("以下为即将用于计算的全部关键设置，请确认无误。"));
+  auto *hint = new QLabel(isFrenchStirringValidation()
+                              ? QStringLiteral("可改运行时长、换热、功率、频率、转速等；开始计算时写入本算例 argv。")
+                              : (isValidationProject()
+                                     ? QStringLiteral("本算例参数已出厂锁定，甲方无需修改。确认设备后即可开始计算。")
+                                     : QStringLiteral("以下为即将用于计算的全部关键设置，请确认无误。")));
   hint->setWordWrap(true);
   vl->addWidget(hint);
   auto *text = new QPlainTextEdit;
@@ -3468,7 +3682,21 @@ void MainWindow::runSolver() {
   // 仅当「计算」页主动检查过后才跳过汇总；前处理检查不算。
   // 专项验证：出厂 argv 已锁定 → 静默校验后一键开跑，不弹产品参数确认。
   if (!run_check_acked_) {
-    if (isValidationProject()) {
+    if (isFrenchStirringValidation()) {
+      showRunSettingsSummary();
+      const auto confirm = QMessageBox::question(
+          this, QStringLiteral("开始计算"),
+          QStringLiteral("将按当前可改参数写入 argv 并启动冷坩埚搅拌 EM。确认开始？"),
+          QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+      if (confirm != QMessageBox::Yes) return;
+      QString summary;
+      if (!runLocalValidation(&summary)) {
+        QMessageBox::warning(this, QStringLiteral("检查未通过"), summary);
+        return;
+      }
+      run_check_acked_ = true;
+      statusBar()->showMessage(QStringLiteral("冷坩埚搅拌 EM：已同步参数，开始计算…"), 5000);
+    } else if (isValidationProject()) {
       QString summary;
       if (!runLocalValidation(&summary)) {
         QMessageBox::warning(this, QStringLiteral("检查未通过"), summary);
@@ -3491,14 +3719,15 @@ void MainWindow::runSolver() {
       run_check_acked_ = true;
     }
   }
-  if (!isValidationProject()) {
+  // Product cases + French-stir validation: end_time is a free run knob (not factory-locked).
+  if (!isValidationProject() || isFrenchStirringValidation()) {
     const double end_s = project_.endTimeS();
     const double out_s = project_.outputIntervalS();
     if (end_s < 1.0) {
       const auto ans = QMessageBox::warning(
           this, QStringLiteral("模拟时长过短"),
           QStringLiteral("当前模拟时长仅 %1 s，很容易「瞬间结束」且后处理几乎无帧。\n"
-                         "机械搅拌出厂默认约 10 s；请到「基本」页把「模拟时长」调大后再算。\n\n仍要继续吗？")
+                         "请到「基本」页把「模拟时长」调大后再算（与正式算例相同）。\n\n仍要继续吗？")
               .arg(end_s, 0, 'g', 4),
           QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
       if (ans != QMessageBox::Yes) return;
@@ -3535,7 +3764,11 @@ void MainWindow::runSolver() {
   setBusy(true);
   main_tabs_->setCurrentIndex(1);
   if (run_status_) run_status_->setText(QStringLiteral("(计算中…)"));
-  solver_.run(project_.casePath(), projectPreparedDir(), current_run_dir_);
+  // Prefer fingerprint dir (prepared/<fp> or prepared/latest); parent alone breaks when
+  // multiple validation fingerprints exist (TEAM7 / 冷坩埚搅拌 EM).
+  QString prepared = latestPreparedDir();
+  if (prepared.isEmpty()) prepared = projectPreparedDir();
+  solver_.run(project_.casePath(), prepared, current_run_dir_);
 }
 
 void MainWindow::stopSolver() {
@@ -4001,25 +4234,40 @@ void MainWindow::setBusy(bool busy) {
     }
   }
   stir_box_->setEnabled(!busy && case_allows_stir_toggle_);
-  const bool stir_on = case_allows_stir_toggle_ && stir_box_ && stir_box_->isChecked();
-  if (paddle_mode_box_) paddle_mode_box_->setEnabled(!busy && stir_on);
+  const bool french_stir = isFrenchStirringValidation();
+  const bool stir_on = (case_allows_stir_toggle_ && stir_box_ && stir_box_->isChecked()) || french_stir;
+  if (paddle_mode_box_) paddle_mode_box_->setEnabled(!busy && stir_on && !french_stir);
   if (paddle_constitutive_box_) {
     const bool elastic =
-        stir_on && paddle_mode_box_ &&
+        stir_on && !french_stir && paddle_mode_box_ &&
         paddle_mode_box_->currentData().toString() == QStringLiteral("elastic_driven");
     paddle_constitutive_box_->setEnabled(!busy && elastic);
   }
   if (paddle_young_spin_) {
     const bool elastic =
-        stir_on && paddle_mode_box_ &&
+        stir_on && !french_stir && paddle_mode_box_ &&
         paddle_mode_box_->currentData().toString() == QStringLiteral("elastic_driven");
     paddle_young_spin_->setEnabled(!busy && elastic);
   }
   rpm_spin_->setEnabled(!busy && stir_on);
-  paddle_h_mm_->setEnabled(!busy && stir_on);
-  ramp_spin_->setEnabled(!busy && stir_on);
+  paddle_h_mm_->setEnabled(!busy && stir_on && !french_stir);
+  ramp_spin_->setEnabled(!busy && stir_on && !french_stir);
   if (display_dp_coil_mm_) display_dp_coil_mm_->setEnabled(!busy);
   if (display_dp_cooling_mm_) display_dp_cooling_mm_->setEnabled(!busy);
+  if (!busy && french_stir) {
+    if (param_tabs_) param_tabs_->setEnabled(true);
+    if (case_box_) case_box_->setEnabled(false);
+    if (end_spin_) end_spin_->setEnabled(true);
+    if (out_int_spin_) out_int_spin_->setEnabled(true);
+    if (dp_mm_) dp_mm_->setEnabled(true);
+    if (rpm_spin_) rpm_spin_->setEnabled(true);
+    if (power_kw_) power_kw_->setEnabled(true);
+    if (freq_spin_) freq_spin_->setEnabled(true);
+    applyHeatingModeUi();
+    applyCoolingBoundaryPreset(false);
+  } else if (!busy && validationPhysicsLocked()) {
+    setValidationParamsLocked(true);
+  }
   run_status_->setText(busy ? QStringLiteral("(忙碌)") : QStringLiteral("(空闲)"));
 }
 
@@ -4311,33 +4559,39 @@ void MainWindow::onSolverFinished(int code, SolverProcess::Stage stage) {
   if (awaiting_run_) {
     awaiting_run_ = false;
     if (code == 0) {
-      refreshPostFrames();
-      // Validation / 2D cases often have no STL — force particle view and last frame.
-      if (isValidationProject()) setPostShowParticlesOnly();
-      if (frame_box_ && frame_box_->count() > 0) {
-        frame_box_->blockSignals(true);
-        frame_box_->setCurrentIndex(frame_box_->count() - 1);
-        frame_box_->blockSignals(false);
-        if (frame_slider_) {
-          frame_slider_->blockSignals(true);
-          frame_slider_->setValue(frame_box_->count() - 1);
-          frame_slider_->blockSignals(false);
+      const bool team7 = isTeam7Validation();
+      // TEAM7：甲方只要 Bz 对比表，不算后不加载粒子云图。
+      if (!team7) {
+        refreshPostFrames();
+        // Validation / 2D cases often have no STL — force particle view and last frame.
+        if (isValidationProject()) setPostShowParticlesOnly();
+        if (frame_box_ && frame_box_->count() > 0) {
+          frame_box_->blockSignals(true);
+          frame_box_->setCurrentIndex(frame_box_->count() - 1);
+          frame_box_->blockSignals(false);
+          if (frame_slider_) {
+            frame_slider_->blockSignals(true);
+            frame_slider_->setValue(frame_box_->count() - 1);
+            frame_slider_->blockSignals(false);
+          }
+          loadCurrentPostFrame();
         }
-        loadCurrentPostFrame();
+        if (main_tabs_) main_tabs_->setCurrentIndex(2);  // 后处理
+      } else if (main_tabs_) {
+        main_tabs_->setCurrentIndex(1);  // 计算页看验收摘要
       }
-      if (main_tabs_) main_tabs_->setCurrentIndex(2);  // 后处理
       // FZG (and any run with pinion curves): open 曲线 tab so 甲方立刻看到剖面对比
       const bool has_pinion_curve =
           !current_run_dir_.isEmpty() &&
           (QFileInfo::exists(QDir(current_run_dir_).filePath(QStringLiteral("pinion_vs_literature_curves.csv"))) ||
            QFileInfo::exists(
                QDir(current_run_dir_).filePath(QStringLiteral("metrics/pinion_vs_literature_curves.csv"))));
-      if (has_pinion_curve && post_view_tabs_) post_view_tabs_->setCurrentIndex(1);
+      if (!team7 && has_pinion_curve && post_view_tabs_) post_view_tabs_->setCurrentIndex(1);
       if (run_status_) run_status_->setText(QStringLiteral("(已完成)"));
       QString extra;
-      const int nframes = post_steps_.size();
+      const int nframes = team7 ? 0 : post_steps_.size();
       const QString probe_text = formatProbeTemperatureSummary(current_run_dir_);
-      if (!probe_text.isEmpty() && post_view_tabs_) post_view_tabs_->setCurrentIndex(1);  // 曲线
+      if (!team7 && !probe_text.isEmpty() && post_view_tabs_) post_view_tabs_->setCurrentIndex(1);  // 曲线
       if (!current_run_dir_.isEmpty()) {
         showValidationReportSummary(current_run_dir_);
         const QString vr = QDir(current_run_dir_).filePath(QStringLiteral("validation_report.json"));
@@ -4379,15 +4633,20 @@ void MainWindow::onSolverFinished(int code, SolverProcess::Stage stage) {
                                                      : QStringLiteral("%1\n\n%2").arg(probe_text, prev));
         }
       }
-      QString frame_hint = QStringLiteral("后处理时间步数: %1").arg(nframes);
-      if (has_pinion_curve) {
-        frame_hint += QStringLiteral("\n已切到「后处理 → 曲线」：文献小轮 / 计算小轮 V/Vt。");
-      } else if (!probe_text.isEmpty()) {
-        frame_hint += QStringLiteral("\n已切到「后处理 → 曲线」；上方对话框列出测点末时刻温度。");
-      } else if (nframes == 0) {
-        frame_hint += QStringLiteral("\n（无粒子帧：点「刷新帧列表」或「打开结果目录」；若仍无 VTP 见 validation_report frames_note）");
+      QString frame_hint;
+      if (team7) {
+        frame_hint = QStringLiteral("TEAM7 不展示粒子云图；请看计算页验收摘要与 metrics/A2_B2_phase0_table.csv。");
       } else {
-        frame_hint += QStringLiteral("\n已自动切到「后处理」并加载末帧；着色选 Temperature / Velocity。");
+        frame_hint = QStringLiteral("后处理时间步数: %1").arg(nframes);
+        if (has_pinion_curve) {
+          frame_hint += QStringLiteral("\n已切到「后处理 → 曲线」：文献小轮 / 计算小轮 V/Vt。");
+        } else if (!probe_text.isEmpty()) {
+          frame_hint += QStringLiteral("\n已切到「后处理 → 曲线」；上方对话框列出测点末时刻温度。");
+        } else if (nframes == 0) {
+          frame_hint += QStringLiteral("\n（无粒子帧：点「刷新帧列表」或「打开结果目录」；若仍无 VTP 见 validation_report frames_note）");
+        } else {
+          frame_hint += QStringLiteral("\n已自动切到「后处理」并加载末帧；着色选 Temperature / Velocity。");
+        }
       }
       QMessageBox::information(
           this, QStringLiteral("计算完成"),
@@ -4438,32 +4697,38 @@ void MainWindow::onSolverFinished(int code, SolverProcess::Stage stage) {
           read_gate(sm);
       }
       const bool gate_fail_only = (report_solver_rc == 0 && report_passed == 0);
+      const bool team7 = isTeam7Validation();
 
-      refreshPostFrames();
+      if (!team7) refreshPostFrames();
       if (gate_fail_only) {
-        if (isValidationProject()) setPostShowParticlesOnly();
-        if (frame_box_ && frame_box_->count() > 0) {
-          frame_box_->blockSignals(true);
-          frame_box_->setCurrentIndex(frame_box_->count() - 1);
-          frame_box_->blockSignals(false);
-          if (frame_slider_) {
-            frame_slider_->blockSignals(true);
-            frame_slider_->setValue(frame_box_->count() - 1);
-            frame_slider_->blockSignals(false);
+        if (!team7) {
+          if (isValidationProject()) setPostShowParticlesOnly();
+          if (frame_box_ && frame_box_->count() > 0) {
+            frame_box_->blockSignals(true);
+            frame_box_->setCurrentIndex(frame_box_->count() - 1);
+            frame_box_->blockSignals(false);
+            if (frame_slider_) {
+              frame_slider_->blockSignals(true);
+              frame_slider_->setValue(frame_box_->count() - 1);
+              frame_slider_->blockSignals(false);
+            }
+            loadCurrentPostFrame();
           }
-          loadCurrentPostFrame();
+          if (main_tabs_) main_tabs_->setCurrentIndex(2);
+        } else if (main_tabs_) {
+          main_tabs_->setCurrentIndex(1);
         }
-        if (main_tabs_) main_tabs_->setCurrentIndex(2);
         if (run_status_) run_status_->setText(QStringLiteral("(验收未过门槛)"));
         showValidationReportSummary(current_run_dir_);
         QMessageBox::warning(
             this, QStringLiteral("求解完成 · 验收未过门槛"),
             QStringLiteral("求解器已正常跑完，但文献对比未通过门槛（进程 exit=%1，非崩溃）。\n"
-                           "结果目录:\n%2\n后处理时间步数: %3\n"
-                           "已切到「后处理」；曲线见 metrics/ 与后处理「曲线」页。%4")
+                           "结果目录:\n%2\n%3%4")
                 .arg(code)
                 .arg(current_run_dir_.isEmpty() ? QStringLiteral("(未知)") : current_run_dir_)
-                .arg(post_steps_.size())
+                .arg(team7 ? QStringLiteral("TEAM7 不展示粒子云图；请看验收摘要与 metrics/。\n")
+                           : QStringLiteral("后处理时间步数: %1\n已切到「后处理」；曲线见 metrics/ 与后处理「曲线」页。\n")
+                                 .arg(post_steps_.size()))
                 .arg(gate_extra));
       } else {
         if (run_status_) run_status_->setText(QStringLiteral("(异常退出)"));
@@ -4941,6 +5206,18 @@ void MainWindow::applyHeatingModeUi() {
   // 规定体积热 / 搅拌 ASSUMED：只需目标热功率；频率/电流/σ 灰显。
   // 电磁加热：功率 + 频率 + 电流 + σ 均可编辑。
   if (!heat_mode_) return;
+  if (isFrenchStirringValidation()) {
+    if (power_kw_) {
+      power_kw_->setEnabled(true);
+      power_kw_->setToolTip(QStringLiteral("目标吸收功率 → --target-absorbed-power（法国搅拌 EM）。"));
+    }
+    if (freq_spin_) {
+      freq_spin_->setEnabled(true);
+      freq_spin_->setToolTip(QStringLiteral("线圈频率 → --frequency。"));
+    }
+    if (current_spin_) current_spin_->setEnabled(false);
+    return;
+  }
   if (isValidationProject()) return;
   const QString mode = heat_mode_->currentData().toString();
   const bool em =
@@ -5022,6 +5299,18 @@ void MainWindow::applyPaddleModeUi() {
 
 void MainWindow::applyCoolingBoundaryPreset(bool fill_defaults) {
   if (!cooling_mode_) return;
+  if (isFrenchStirringValidation()) {
+    // 法国搅拌：换热/发射率始终可改，不套产品 NC 冷却预设。
+    for (auto *w : {h_side_spin_, h_bottom_spin_, h_free_spin_, emissivity_spin_, t_cool_spin_}) {
+      if (w) w->setEnabled(true);
+    }
+    if (cooling_note_) {
+      cooling_note_->setVisible(true);
+      cooling_note_->setText(
+          QStringLiteral("冷坩埚搅拌 EM：侧/底/自由面换热与 ε 写入 --h-side/--h-bottom/--h-free/--emissivity。"));
+    }
+    return;
+  }
   const QString mode = cooling_mode_->currentData().toString();
   const bool robin = (mode == QStringLiteral("french_natural"));
   for (auto *w : {h_side_spin_, h_bottom_spin_, h_free_spin_, emissivity_spin_, t_cool_spin_}) {

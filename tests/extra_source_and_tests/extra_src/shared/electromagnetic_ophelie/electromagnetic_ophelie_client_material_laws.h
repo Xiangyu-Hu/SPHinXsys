@@ -229,6 +229,37 @@ inline void logClientMaterialIdentity(const char *material_id, const OphelieFren
               << " k=[" << laws.k_source_ << "]" << std::endl;
 }
 
+/**
+ * Display-only conductivity on the fluid body (VTP field name "Sigma").
+ * Does NOT feed EM: keep lit.constant_sigma / AssignOphelieGlassSigmaCK for the solve.
+ * Formula: Doc229 client ln-exp σ=exp(4.5-8500/T).
+ */
+inline constexpr const char *kOphelieClientSigmaDisplayField = "Sigma";
+
+inline void hostRegisterClientSigmaDisplayField(BaseParticles &particles, Real initial_sigma = Real(0.1))
+{
+    particles.registerStateVariable<Real>(kOphelieClientSigmaDisplayField, initial_sigma);
+    particles.addEvolvingVariable<Real>(kOphelieClientSigmaDisplayField);
+}
+
+/** Fill fluid "Sigma" from Temperature for post only; leaves EM particle Sigma untouched. */
+inline void hostFillClientSigmaDisplayFromTemperature(
+    BaseParticles &particles, const char *temperature_field = "Temperature")
+{
+    syncVariableToHost<Real>(particles, temperature_field);
+    syncVariableToHost<Real>(particles, kOphelieClientSigmaDisplayField);
+    const Real *T = particles.getVariableDataByName<Real>(temperature_field);
+    Real *sigma = particles.getVariableDataByName<Real>(kOphelieClientSigmaDisplayField);
+    const size_t n = particles.TotalRealParticles();
+    for (size_t i = 0; i < n; ++i)
+    {
+        const Real Ti = T[i];
+        const Real s = std::isfinite(Ti) && Ti > TinyReal ? clientConductivityLnExpSm(Ti) : TinyReal;
+        sigma[i] = std::max(s, TinyReal);
+    }
+    syncVariableToDevice<Real>(particles, kOphelieClientSigmaDisplayField);
+}
+
 } // namespace ophelie
 } // namespace electromagnetics
 } // namespace SPH

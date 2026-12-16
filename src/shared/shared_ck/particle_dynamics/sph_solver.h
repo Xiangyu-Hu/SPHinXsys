@@ -146,6 +146,12 @@ class TimeStepper
     StdVec<TriggerByPhysicalTime *> physical_time_executers_;
     Real global_dt_;
     SingleVariable<Real> *sv_physical_time_;
+    /**
+     * Double accumulator for physical time.
+     * When Real==float, sv_physical_time_ += dt stalls near powers of two (e.g. t=8192)
+     * once dt < ULP(t); long NC holds then spin forever. Keep truth in double.
+     */
+    double physical_time_accum_{0.0};
     UnsignedInt iteration_step_{0};
     UnsignedInt first_computing_step_{0};
     UnsignedInt screening_interval_{100};

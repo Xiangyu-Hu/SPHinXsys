@@ -152,9 +152,16 @@ def _copy_particle_vtps(work: Path, prepared: Path, bodies: list[str]) -> dict[s
 def prepare(case: dict[str, Any], output_dir: Path, *, backend_override: str | None = None) -> int:
     if is_validation_case(case):
         # One fingerprint dir so desktop projectPreparedDir() still resolves.
+        # Always write prepared/latest — desktop run passes the parent prepared/ root,
+        # and multiple old fingerprints must not block _resolve_prepared.
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
         fp = _fingerprint(case)
-        prepared = Path(output_dir) / fp
-        return prepare_validation(case, prepared)
+        prepared = output_dir / fp
+        rc = prepare_validation(case, prepared)
+        if rc == 0:
+            (output_dir / "latest").write_text(fp + "\n", encoding="utf-8")
+        return rc
 
     report = validate_case(case)
     if not report["ok"]:

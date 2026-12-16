@@ -71,7 +71,10 @@ void TimeStepper::TriggerByInterval::incrementPresentTime(Real dt)
 Real TimeStepper::incrementPhysicalTime(Real global_time_step)
 {
     global_dt_ = global_time_step;
-    sv_physical_time_->incrementValue(global_dt_);
+    // Accumulate in double, then publish to Real (may be float). Avoids float32
+    // stalls at large t (classic symptom: UI/log stuck at t=8192 while N keeps rising).
+    physical_time_accum_ += static_cast<double>(global_dt_);
+    sv_physical_time_->setValue(static_cast<Real>(physical_time_accum_));
     for (auto &interval_executor : interval_executers_)
     {
         interval_executor->incrementPresentTime(global_dt_);
@@ -120,17 +123,19 @@ TimeStepper::TriggerByPhysicalTime &TimeStepper::addTriggerByPhysicalTime(Real t
 //=================================================================================================//
 bool TimeStepper::isEndTime(Real end_time)
 {
-    return (sv_physical_time_->getValue() >= end_time);
+    return physical_time_accum_ >= static_cast<double>(end_time);
 }
 //=================================================================================================//
 void TimeStepper::setPhysicalTime(Real time)
 {
+    physical_time_accum_ = static_cast<double>(time);
     sv_physical_time_->setValue(time);
 }
 //=================================================================================================//
 Real TimeStepper::getPhysicalTime()
 {
-    return sv_physical_time_->getValue();
+    // Prefer accumulator so callers see monotonic progress under float Real.
+    return static_cast<Real>(physical_time_accum_);
 }
 //=================================================================================================//
 Real TimeStepper::getGlobalTimeStepSize()

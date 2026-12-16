@@ -384,9 +384,13 @@ def _resolve_prepared(prepared_dir: Path) -> Path:
         cand = prep / fp
         if (cand / "prepared.json").is_file():
             return cand
-    # maybe user passed parent and only one fingerprint exists
+    # Parent prepared/ with one or more fingerprint dirs (desktop passes this root).
     kids = [p for p in prep.iterdir() if p.is_dir() and (p / "prepared.json").is_file()] if prep.is_dir() else []
     if len(kids) == 1:
+        return kids[0]
+    if len(kids) > 1:
+        # Prefer newest fingerprint when latest pointer is missing (legacy validation prepares).
+        kids.sort(key=lambda p: p.stat().st_mtime, reverse=True)
         return kids[0]
     raise FileNotFoundError(f"prepared.json not found under {prepared_dir}")
 
@@ -510,6 +514,9 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
             str(binary),
             "--client-nc-geometry",
             "--client-nc-material",
+            # Product NC: μ(T) in hydro; EM keeps borrowed σ=16; fluid VTP "Sigma" is σ(T) display-only.
+            "--client-nc-mu-mode=formula",
+            "--client-nc-sigma-display=formula",
             f"--dp={dp}",
             f"--melt-height={melt_h}",
             f"--reload-dir={reload_dir}",
@@ -970,26 +977,58 @@ def run(case: dict[str, Any], prepared_dir: Path, run_dir: Path, *, backend_over
                 payload["residual"] = float(m_res.group(1))
             return _annotate_phase(payload, "em")
         if "[ophelie][doc224][numerical-abort]" in line:
-            m_u = re.search(r"\bU_max=([-+eE0-9.]+)", line)
+            m_u = re.search(r"\bU_max=([-+eE0-9.naninfNANINF]+)", line)
             m_g = re.search(r"\bgate=([-+eE0-9.]+)", line)
             m_t = re.search(r"\bt=([-+eE0-9.]+)", line)
-            umax = float(m_u.group(1)) if m_u else None
-            gate = float(m_g.group(1)) if m_g else 0.05
+            m_reason = re.search(
+                r"\[numerical-abort\]\s+(?:exiting early:\s+)?([A-Za-z0-9_]+)",
+                line,
+            )
+            reason = m_reason.group(1) if m_reason else ""
+            umax = None
+            if m_u:
+                try:
+                    umax = float(m_u.group(1))
+                except ValueError:
+                    umax = None
+            gate = float(m_g.group(1)) if m_g else None
             t_now = float(m_t.group(1)) if m_t else None
-            detail = f"U_max={umax}, gate={gate}"
+            parts: list[str] = []
             if t_now is not None:
-                detail = f"t={t_now}, " + detail
+                parts.append(f"t={t_now}")
+            if reason:
+                parts.append(f"reason={reason}")
+            if umax is not None:
+                parts.append(f"U_max={umax}")
+            if gate is not None:
+                parts.append(f"gate={gate}")
+            detail = ", ".join(parts) if parts else "见日志"
+            if reason == "non_finite_P_heat_or_P_sample_in_spatial_q":
+                advice = (
+                    "加热功率采样出现 NaN（P_heat/P_sample），不是界面卡死。"
+                    "常见于加热自然对流长跑温场/流场发散后热源重映射失败。"
+                    "甲方演示建议先把结束时间收到约 10 s 工程窗；"
+                    "更长时长需查中止前 T_max/U_max 与 q-map 日志，勿当作软件崩溃。"
+                )
+            elif reason.startswith("U_max_above") or reason == "non_finite_U_or_T_at_monitor":
+                advice = (
+                    "不是卡死：速度/温度门控触发，求解器已主动退出。"
+                    "短演示可把结束时间设短；长演示需确认 run.u_blowup_gate_mps "
+                    "或降低吸收功率/检查初场。"
+                )
+            else:
+                advice = (
+                    "不是卡死：求解器 Doc224 数值中止后主动退出。"
+                    "请根据 reason 查时间步日志；勿清空 runs/ 目录。"
+                )
             return _annotate_phase(
                 {
                     "event": "error",
                     "milestone": "flow_aborted",
                     "U_max": umax,
+                    "abort_reason": reason or None,
                     "message": (
-                        f"[流体] Doc224 数值中止（{detail}）。"
-                        f"不是卡死：求解器已主动退出。"
-                        f"短演示请把结束时间设为 ≤0.04 s；"
-                        f"更长时长需等物理侧放宽加热 NC 的 U_max 门。"
-                        f" | {line}"
+                        f"[流体] Doc224 数值中止（{detail}）。{advice} | {line}"
                     ),
                 },
                 "flow",

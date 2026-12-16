@@ -1233,9 +1233,15 @@ struct LocalCli
     bool client_nc_material = false;
     /**
      * Doc249 M0/M1: frozen (default) | formula.
-     * formula installs mu=exp(-4+8500/T); pair with --doc226-local-particle-viscosity --doc226-mu-T-only.
+     * formula installs mu=exp(-4+8500/T); auto-enables doc226 particle μ(T) (+ mu-T-only).
      */
     std::string client_nc_mu_mode = "frozen";
+    /**
+     * Client NC product viz: off | formula.
+     * formula → write fluid VTP field "Sigma" from Doc229 σ=exp(4.5-8500/T) for display only.
+     * EM solve keeps borrowed constant σ16 (lit.constant_sigma); do not feed display into EM.
+     */
+    std::string client_nc_sigma_display = "off";
     /**
      * Doc249: if client-nc and free-surface discrete area ratio < this, FATAL (default 0.95).
      * Set 0 to disable (historical short Reload debugging only).
@@ -1301,6 +1307,10 @@ inline int applyLocalCli(int ac, char *av[], OphelieFrenchReducedCaseParams &fre
         else if (std::strncmp(av[i], "--client-nc-mu-mode=", 20) == 0)
         {
             cli.client_nc_mu_mode = std::string(av[i] + 20);
+        }
+        else if (std::strncmp(av[i], "--client-nc-sigma-display=", 26) == 0)
+        {
+            cli.client_nc_sigma_display = std::string(av[i] + 26);
         }
         else if (std::strncmp(av[i], "--client-nc-min-free-area-ratio=", 32) == 0)
         {
@@ -6893,8 +6903,29 @@ int main(int ac, char *av[])
         {
             // Live mu(T) table is installed; particle viscosity path must refresh from T.
             local_cli.literature.constant_thermal_rheology = false;
+            local_cli.doc226_local_particle_viscosity = true;
+            local_cli.doc226_mu_T_only = true;
             std::cout << "[ophelie][client-nc] mu_mode=formula (Doc229 exp(-4+8500/T)); "
-                         "prefer --doc226-local-particle-viscosity --doc226-mu-T-only\n";
+                         "auto --doc226-local-particle-viscosity --doc226-mu-T-only\n";
+        }
+        if (local_cli.client_nc_sigma_display != "off" && local_cli.client_nc_sigma_display != "formula")
+        {
+            std::cerr << "[ophelie][client-nc] FATAL: --client-nc-sigma-display= must be off|formula, got "
+                      << local_cli.client_nc_sigma_display << "\n";
+            return 2;
+        }
+        if (local_cli.client_nc_sigma_display == "formula")
+        {
+            // Keep EM on borrowed constant σ16; display field is filled later on fluid VTP only.
+            if (!local_cli.literature.constant_sigma)
+            {
+                std::cerr << "[ophelie][client-nc] FATAL: sigma-display=formula requires constant EM sigma "
+                             "(do not combine with live σ(T) EM coupling)\n";
+                return 2;
+            }
+            std::cout << "[ophelie][client-nc] sigma_display=formula (Doc229 exp(4.5-8500/T) → fluid VTP "
+                         "\"Sigma\" only; EM keeps constant sigma="
+                      << local_cli.literature.material.sigma.evaluate(preset.t_initial_k) << ")\n";
         }
         local_cli.beta = preset.beta;
         french.sigma_glass = local_cli.literature.material.sigma.evaluate(preset.t_initial_k);
@@ -6921,9 +6952,10 @@ int main(int ac, char *av[])
         }
         std::cout << "[ophelie][client-nc] material: id=" << preset.material_id
                   << " mu_mode=" << local_cli.client_nc_mu_mode
+                  << " sigma_display=" << local_cli.client_nc_sigma_display
                   << " T0_K=" << preset.t_initial_k
                   << " mu=" << local_cli.literature.material.mu.evaluate(preset.t_initial_k)
-                  << " sigma=" << french.sigma_glass
+                  << " sigma_em=" << french.sigma_glass
                   << " rho=" << local_cli.literature.material.rho.evaluate(preset.t_initial_k)
                   << " boussinesq=" << (local_cli.literature.enable_boussinesq ? 1 : 0)
                   << " generator_input_W=" << local_cli.literature.generator_power_w
@@ -7937,6 +7969,15 @@ int main(int ac, char *av[])
 
     glass_particles.registerStateVariable<Real>("DensSumSigma0");
     glass_particles.addEvolvingVariable<Real>("DensSumSigma0");
+    const bool client_sigma_display =
+        local_cli.client_nc_material && local_cli.client_nc_sigma_display == "formula";
+    if (client_sigma_display)
+    {
+        hostRegisterClientSigmaDisplayField(glass_particles,
+                                            clientConductivityLnExpSm(local_cli.literature.t_initial_k));
+        std::cout << "[ophelie][client-nc] registered fluid display field \"" << kOphelieClientSigmaDisplayField
+                  << "\" (σ(T) viz only; EM uses constant sigma)\n";
+    }
     glass_particles.registerStateVariable<Real>("DensSumZ0");
     glass_particles.addEvolvingVariable<Real>("DensSumZ0");
     // Doc222 B: tip ForcePrior channel (ForcePriorCK-style current/previous); sorted with particles.
@@ -8654,7 +8695,16 @@ int main(int ac, char *av[])
     glass_state_recorder.addToWrite<Real>(glass, kCurrentDensityRmsField);
     glass_state_recorder.addToWrite<Real>(glass, kLorentzForceMagField);
     glass_state_recorder.addToWrite<Vecd>(glass, kLorentzForceDensityField);
+    if (client_sigma_display)
+        glass_state_recorder.addToWrite<Real>(glass, kOphelieClientSigmaDisplayField);
+    if (use_particle_mu)
+        glass_state_recorder.addToWrite<Real>(glass, kOphelieDynamicViscosityField);
     const bool write_vtp = local_cli.state_record_interval > TinyReal;
+    auto write_glass_vtp = [&](size_t step_tag) {
+        if (client_sigma_display)
+            hostFillClientSigmaDisplayFromTemperature(glass_particles, kOphelieTemperatureField);
+        glass_state_recorder.writeToFile(step_tag);
+    };
 
     // RestartIOCK mid-run checkpoint (Reload ≠ Restart). Construct after setRestartStep.
     auto &restart_io = main_methods.addIODynamics<RestartIOCK>(sph_system);
@@ -11396,7 +11446,7 @@ int main(int ac, char *av[])
     }
     if (write_vtp)
     {
-        glass_state_recorder.writeToFile(0);
+        write_glass_vtp(0);
     }
 
     if (local_cli.diag_hard_lid)
@@ -12565,7 +12615,7 @@ int main(int ac, char *av[])
             }
             if (write_vtp && state_recording())
             {
-                glass_state_recorder.writeToFile(advection_steps);
+                write_glass_vtp(advection_steps);
             }
             if (advection_steps % 20 == 0)
             {
@@ -12830,7 +12880,7 @@ int main(int ac, char *av[])
     }
     if (write_vtp)
     {
-        glass_state_recorder.writeToFile(advection_steps + 1);
+        write_glass_vtp(advection_steps + 1);
     }
     monitor.close();
 

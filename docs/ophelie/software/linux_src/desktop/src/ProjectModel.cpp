@@ -719,6 +719,15 @@ QString ProjectModel::paramTitle() const {
       root_.value(QStringLiteral("schema_version")).toString() == QStringLiteral("ophelie-validation-2026-12-03");
   if (validation) {
     const QString name = projectName().trimmed();
+    const QString key = root_.value(QStringLiteral("binary_key")).toString();
+    const QString cid = root_.value(QStringLiteral("case_id")).toString();
+    const bool french =
+        key == QStringLiteral("val_french_stir") || cid.contains(QStringLiteral("french")) ||
+        cid.contains(QStringLiteral("stirring_em"));
+    if (french) {
+      return name.isEmpty() ? QStringLiteral("仿真参数 — 冷坩埚搅拌 EM（可改）")
+                            : QStringLiteral("仿真参数 — %1（可改）").arg(name);
+    }
     return name.isEmpty() ? QStringLiteral("仿真参数（只读）") : QStringLiteral("仿真参数 — %1（只读）").arg(name);
   }
   if (stirringEnabled()) {
@@ -735,27 +744,62 @@ QString ProjectModel::acceptanceSummary() const {
       root_.value(QStringLiteral("case_kind")).toString() == QStringLiteral("validation") ||
       root_.value(QStringLiteral("schema_version")).toString() == QStringLiteral("ophelie-validation-2026-12-03");
   if (validation) {
-    lines << QStringLiteral("模式: 专项验证（出厂参数已锁定，一键开始计算）");
-    lines << QStringLiteral("binary_key: %1").arg(root_.value(QStringLiteral("binary_key")).toString());
+    const QString key = root_.value(QStringLiteral("binary_key")).toString();
+    const QString cid = root_.value(QStringLiteral("case_id")).toString();
+    const bool french =
+        key == QStringLiteral("val_french_stir") || cid.contains(QStringLiteral("french")) ||
+        cid.contains(QStringLiteral("stirring_em"));
+    if (french) {
+      lines << QStringLiteral("模式: 冷坩埚搅拌 EM（参数可改；专用二进制）");
+    } else {
+      lines << QStringLiteral("模式: 专项验证（出厂参数已锁定，一键开始计算）");
+    }
+    lines << QStringLiteral("binary_key: %1").arg(key);
     const auto argv = root_.value(QStringLiteral("argv")).toArray();
     if (!argv.isEmpty()) {
       QStringList av;
       for (const auto &v : argv) av << v.toString();
-      lines << QStringLiteral("冻结 argv: %1").arg(av.join(QLatin1Char(' ')));
+      lines << QStringLiteral("%1 argv: %2")
+                   .arg(french ? QStringLiteral("当前") : QStringLiteral("冻结"), av.join(QLatin1Char(' ')));
+    }
+    if (french) {
+      const auto run = root_.value(QStringLiteral("run")).toObject();
+      lines << QStringLiteral("结束时间: %1 s（可改，同正式算例）")
+                   .arg(run.value(QStringLiteral("end_time_s")).toDouble(endTimeS()));
+      lines << QStringLiteral("后处理帧间隔: %1 s（可改）")
+                   .arg(run.value(QStringLiteral("output_interval_s")).toDouble(outputIntervalS()));
     }
     const auto phys = root_.value(QStringLiteral("locked_physics")).toObject();
     if (!phys.isEmpty()) {
       if (phys.contains(QStringLiteral("n")))
         lines << QStringLiteral("分辨率 n: %1").arg(phys.value(QStringLiteral("n")).toInt());
-      if (phys.contains(QStringLiteral("end_time_s")))
+      if (!french && phys.contains(QStringLiteral("end_time_s")))
         lines << QStringLiteral("结束时间: %1 s").arg(phys.value(QStringLiteral("end_time_s")).toDouble());
+      if (phys.contains(QStringLiteral("target_absorbed_power_W")))
+        lines << QStringLiteral("吸收功率: %1 kW")
+                     .arg(phys.value(QStringLiteral("target_absorbed_power_W")).toDouble() / 1000.0);
+      if (phys.contains(QStringLiteral("frequency_Hz")))
+        lines << QStringLiteral("频率: %1 Hz").arg(phys.value(QStringLiteral("frequency_Hz")).toDouble());
+      if (phys.contains(QStringLiteral("rotation_rpm")))
+        lines << QStringLiteral("转速: %1 rpm").arg(phys.value(QStringLiteral("rotation_rpm")).toDouble());
+      if (phys.contains(QStringLiteral("h_side")))
+        lines << QStringLiteral("h_side/bottom/free: %1 / %2 / %3")
+                     .arg(phys.value(QStringLiteral("h_side")).toDouble())
+                     .arg(phys.value(QStringLiteral("h_bottom")).toDouble())
+                     .arg(phys.value(QStringLiteral("h_free")).toDouble());
       if (phys.contains(QStringLiteral("mu")))
         lines << QStringLiteral("μ=%1  kf=%2  ks=%3")
                      .arg(phys.value(QStringLiteral("mu")).toDouble())
                      .arg(phys.value(QStringLiteral("kf")).toDouble())
                      .arg(phys.value(QStringLiteral("ks")).toDouble());
     }
-    lines << QStringLiteral("说明: 勿改自然对流/搅拌产品页参数；本算例直跑专用二进制。");
+    if (french) {
+      lines << QStringLiteral("说明: 出厂 Qmax 为 oneshot EM（thermo-em-coupling=off）；"
+                              "模拟时长等运行参数与正式算例一样可改，开始计算时写入 argv。"
+                              "验收门控仍按文献 Qmax；改参后勿默认宣称出厂 ≤7%。");
+    } else {
+      lines << QStringLiteral("说明: 勿改自然对流/搅拌产品页参数；本算例直跑专用二进制。");
+    }
     return lines.join(QLatin1Char('\n'));
   }
   lines << QStringLiteral("模式: %1").arg(stirringEnabled() ? QStringLiteral("机械搅拌") : QStringLiteral("自然对流"));

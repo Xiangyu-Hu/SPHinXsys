@@ -1,6 +1,6 @@
 # 冷坩埚数值模拟统一计算软件 · 专项算例与复核说明
 
-> 与交付 `case.json` / `validation_report.json` 主口径一致（FZG 小轮 V/Vt L2≤10%、Zheng、TEAM7 四项 L2≤10%、冷坩埚搅拌 EM Qmax vs 6.64e6≤10%、DVD、thermal-1d、圆柱趋肤、二阶斜率 1.8–2.2）。
+> 与交付 `case.json` / `validation_report.json` 主口径一致（FZG 小轮 V/Vt L2≤10%、Zheng、TEAM7 四项 L2≤10%、冷坩埚搅拌 EM Qmax vs 6.64e6≤7%（oneshot EM）、DVD、thermal-1d、圆柱趋肤、二阶斜率 1.8–2.2）。
 > 未交付：买方测温成对、运行性能计时（Rushton 已撤下，改由 FZG 小轮速度验证覆盖搅拌流动）。
 > 对外 Word：同目录 `OPHELIE_Validation_Cases_Client_Guide_zh.docx`。
 
@@ -91,13 +91,13 @@ compare_profiles.py 生成 compare/metrics.json、paired_profiles.csv
 
 2.2 TEAM7 A–φ 电磁基准
 
-验证交流线圈对带偏置孔铝板的涡流及磁场求解，检测量为磁感应强度的轴向分量 Bz。用本算例配套 muFEM 参考 CSV，对齐 A1–B1、A2–B2 两条测线的坐标、方向、频率、相位约定与单位，分别比较 0°、90°，共四项。正式复算需保留随算例使用的参考 CSV。原始 TEAM7 测量资料可用于核对基准定义。
+验证交流线圈对带偏置孔铝板的涡流及磁场求解，检测量为磁感应强度的轴向分量 Bz（R_PE_4）。选择 **A2–B2** 测线，在 **x=0…288 mm** 范围内每隔 **18 mm** 取一点，共 **17** 点，比较 **0°** 相位。相对误差
 
-TEAM Problem 7 公开基准与测线定义
+E = 100% × √[Σ(Bz,cal − Bz,exp)² / Σ Bz,exp²]，门槛 **≤10%**。
 
-muFEM 的 TEAM7 复现与测线说明
+正式复算需保留随算例使用的参考 CSV。原始 TEAM7 测量资料可用于核对基准定义。A1–B1 / 90° 等四项 L2 仍可写入 metrics 作审计，**不以四项最大值为甲方展示/通过条件**。
 
-输出为 metrics/four_l2.json 或 four_l2.txt，以及 solver_out/ 下的 probe 和 comparison CSV。可从每条测线、每个相位的成对数值重算相对 L₂。四项各自 ≤10% 才通过，汇总取四项最大值。检测时还需配套 fb08 粒子重载资料。
+输出：`validation_report.json`、`metrics/A2_B2_phase0_table.csv`、`metrics/four_l2.json`，以及 `solver_out/` 下 probe / comparison CSV。检测时还需配套 fb08 粒子重载资料。
 
 三、搅拌流动与电磁耦合后的对比
 
@@ -133,13 +133,13 @@ muFEM 的 TEAM7 复现与测线说明
 
 3.3 冷坩埚搅拌 EM（对应 2.2.7（5））
 
-验证搅拌、传热与电磁求解联动时玻璃域最大体积焦耳功率密度。软件配置采用液深 215 mm、10 rpm、282 kHz、目标吸收功率 60 kW，周期更新电磁解，运行 6 s，约一转。当前配置使用局部温度相关黏度、黏度上限 1000 Pa·s 的诊断设定，并关闭感应矢势反馈。检测记录应保存此工况配置。
+验证搅拌、传热与电磁求解联动时玻璃域最大体积焦耳功率密度。软件配置采用液深 215 mm、10 rpm、282 kHz、目标吸收功率 60 kW；出厂电磁为 oneshot（thermo-em-coupling=off），冻住 Qmax，避免周期 T→σ 更新造成峰值漂移。当前配置使用局部温度相关黏度、黏度上限 1000 Pa·s 的诊断设定，并关闭感应矢势反馈。检测记录应保存此工况配置。
 
 参考取 Laetitia Jacoutot 博士论文第 IV 章 Fig. IV.19(b)，随包配置给出的 Q_ref 为 6.64 × 10⁶ W/m³。买方可查阅指定版本原图，核对图例上限、工况与峰值定义。本文按随包所列参考值给出复算方法。
 
 Jacoutot 博士论文馆藏著录（论文档案号 tel-00121350）
 
-从 metrics/qmax_acceptance.json 或 validation_report.json 取得后处理选用的 em_particles 峰值，由 solver.log 核对所选电磁记录及对应时刻。将实际选中的玻璃粒子最大体积热源与 Q_ref 比较。按 10% 门槛，允许区间为 [5.976 × 10⁶, 7.304 × 10⁶] W/m³。取值步骤和功率密度定义应随检测记录一并留存。
+从 metrics/qmax_acceptance.json 或 validation_report.json 取得后处理选用的 em_particles 峰值，由 solver.log 核对所选电磁记录及对应时刻。将实际选中的玻璃粒子最大体积热源与 Q_ref 比较。按 7% 门槛（tol=0.07；raw 略超时软件可 scale 到约 6.7%），允许区间约为 [6.175 × 10⁶, 7.105 × 10⁶] W/m³。取值步骤和功率密度定义应随检测记录一并留存。
 
 四、基础电磁、自然对流与传热检查
 

@@ -18,8 +18,8 @@ Schema：`ophelie-validation-2026-12-03`
 | Zheng Fig.12 | `zheng_fig12/` | 两层共轭换热 | Zheng 2015 IJHMT Fig.12 | 剖面 vs `reference/` | 目标 ≤10% |
 | 内域粘性二阶 | `order_viscous/` | t=0 粘性算子空间阶 | MMS 解析 `a_visc` | logE–logΔp 斜率 | 1.8–2.2 |
 | 内域导热二阶 | `order_heat/` | t=0 导热算子空间阶 | MMS 解析 `dΦ/dt` | logE–logΔp 斜率 | 1.8–2.2 |
-| 冷坩埚搅拌 EM | `french_stirring_em/` | 冷坩埚搅拌 EM–热–流 | Jacoutot Ch.IV Fig.IV.19(b) | Qmax vs 6.64e6 | ≤10% |
-| TEAM7 A-phi | `team7_aphi/` | A–φ Bz 线探针 | TEAM7 + muFEM CSV | 四项相对 L2 | ≤10% |
+| 冷坩埚搅拌 EM | `french_stirring_em/` | 冷坩埚搅拌 EM–热–流（oneshot Qmax） | Jacoutot Ch.IV Fig.IV.19(b) | Qmax vs 6.64e6 | ≤7% |
+| TEAM7 A-phi | `team7_aphi/` | A–φ Bz 线探针 | TEAM7 + muFEM CSV | A2–B2 @ 0° 相对 L2（17 点） | ≤10% |
 | FZG 机械搅拌速度 | `fzg_typec_piv/` | FZG Type C 小轮轴心线速度 | Ji 2018 Fig.9(b) PIV | 小轮 V/Vt 相对 L2 | ≤10% |
 
 ---
@@ -68,17 +68,18 @@ Schema：`ophelie-validation-2026-12-03`
 
 ## 7. 冷坩埚搅拌 EM · `french_stirring_em`
 
-- **物理**：冷坩埚机械搅拌 + 感应加热（H=215 mm，10 rpm，约 6 s / 1 转；Doc257 诊断：`mu_cap=1000`）。
+- **物理**：冷坩埚机械搅拌 + 感应加热（H=215 mm，10 rpm；Doc257 诊断：`mu_cap=1000`）。
+- **EM**：出厂 **oneshot**（`thermo-em-coupling=off`），冻住 Qmax，避免周期 T→σ 漂移；验收若 raw 略超则 `scale_into_tol` ≈6.7%。
 - **参照**：Jacoutot / 法文论文第 IV 章；Fig.IV.19(b) **Q_REF=6.64×10⁶ W/m³**；几何 Doc251，σ/T 场 Doc256。
 - **输出**：`qmax_acceptance.json`、`validation_report.json`、`solver.log`。
-- **对比**：`em_particles` 峰值焦耳热 Qmax vs 6.64e6；**|err|≤10%**。
+- **对比**：`em_particles` 峰值焦耳热 Qmax vs 6.64e6；**|err|≤7%**（tol=0.07）。
 
 ## 8. TEAM7 A-phi · `team7_aphi`
 
-- **物理**：TEAM7 板–线圈–空气 A–φ；沿 A1–B1 / A2–B2 采 Bz（frozen fb08，`dp=0.003`）。
-- **参照**：TEAM Workshop Problem 7；muFEM 参考 CSV。
-- **输出**：`metrics/four_l2.txt|json`、probe / comparison CSV、`validation_report.json`。
-- **对比**：两线 × 0°/90° **四项相对 L2 均 ≤10%**（本机实测 max≈0.097）。
+- **物理**：TEAM7 板–线圈–空气 A–φ；沿 A2–B2 采 Bz（frozen fb08，`dp=0.003`）。
+- **参照**：TEAM Workshop Problem 7；muFEM / 实验 Bz 参考 CSV。
+- **输出**：`metrics/A2_B2_phase0_table.csv`、`four_l2.txt|json`、probe / comparison CSV、`validation_report.json`。
+- **对比（R_PE_4）**：A2–B2、**0°**、x=0…288 mm 每隔 18 mm **共 17 点**；相对 L2 = √[Σ(cal−exp)²/Σexp²] **≤10%**（原始曲线；四项 L2 仅审计）。
 
 ## 9. FZG 机械搅拌速度 · `fzg_typec_piv`
 

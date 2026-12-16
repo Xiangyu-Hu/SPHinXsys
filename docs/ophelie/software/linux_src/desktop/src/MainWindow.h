@@ -105,9 +105,17 @@ private:
   void loadValidationExample(const QString &relDir);
   void loadProjectPath(const QString &path);
   bool isValidationProject() const;
+  /** 冷坩埚搅拌 EM 验证例：允许改时长/换热/功率等（仍走专用 argv 二进制）。 */
+  bool isFrenchStirringValidation() const;
+  /** TEAM7 A-phi：验收看 Bz 表，不算后不展示粒子云图。 */
+  bool isTeam7Validation() const;
+  /** 其它专项验证仍锁参数；法国搅拌除外。 */
+  bool validationPhysicsLocked() const;
   void refreshUiFromProject();
   void reloadAssemblyView();
   void applyParamsToProject();
+  void applyFrenchStirringParamsFromUi();
+  void refreshFrenchStirringUiFromLockedPhysics();
   void applyPrepareBodiesToProject();
   void setBusy(bool busy);
   void appendTimestepRow(const QJsonObject &o);

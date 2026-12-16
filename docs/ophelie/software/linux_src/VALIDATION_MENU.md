@@ -7,7 +7,7 @@
 | UI 标签 | `examples/validation/…` | `binary_key` | 默认指标 |
 |---|---|---|---|
 | 冷坩埚搅拌 EM | `french_stirring_em/` | `val_french_stir` | Qmax vs `6.64e6` ≤7%（验收≈6.7%；primary=em_particles） |
-| TEAM7 A-phi | `team7_aphi/` | `val_team7` | A1–B1 / A2–B2 × 0°/90° 四项相对 L2 ≤7%（每相位对齐最差 3 站） |
+| TEAM7 A-phi | `team7_aphi/` | `val_team7` | A2–B2 测线 Bz，0°，x=0…288 mm / 18 mm 共 17 点，相对 L2 ≤10%（R_PE_4） |
 | 圆柱趋肤 | `analytic_cylinder/` | `val_cylinder` | `passed`（J_rel≤5% 等） |
 | 方腔自然对流 | `dvd_cavity/` | `val_dvd` | Nu 5% / U·V 10%（`--dvd-exact`） |
 | 方腔加热 | `cavity_heating/` | `val_dvd` | Nu≈1（`--thermal-1d`） |
