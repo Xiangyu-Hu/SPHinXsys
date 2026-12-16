@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 重连后快速查看 GPU 论文跑点状态。不启动新任务。
+# Quick status of GPU paper runs after reconnect. Does not start new jobs.
 set -euo pipefail
 
 ROOT="/home/yongchuan/SPHinXsys-gpu-paper/docs/gpu_paper_discussion"

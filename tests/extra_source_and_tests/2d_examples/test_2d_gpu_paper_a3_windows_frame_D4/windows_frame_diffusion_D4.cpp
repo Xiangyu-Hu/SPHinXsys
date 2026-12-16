@@ -7,7 +7,10 @@
 #include "sphinxsys.h"
 #include "gpu_paper_local_isotropic_diffusion.h"
 #include "gpu_paper_diffusion_robin.h"
+#include "gpu_paper_diffusion_transfer_from.h"
+#include "gpu_paper_host_sync.h"
 #include "gpu_paper_recording.h"
+#include "gpu_paper_sycl_group.h"
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -32,9 +35,13 @@ void applyResolutionFromEnv()
 
 int main(int ac, char *av[])
 {
+    assertGpuPaperBackendIdentity();
+    applyGpuPaperSyclGroupFromEnv();
+    const size_t num_threads = gpuPaperNumThreadsFromEnv();
+
     applyResolutionFromEnv();
 
-    SPHSystem sph_system(system_domain_bounds, global_resolution);
+    SPHSystem sph_system(system_domain_bounds, global_resolution, num_threads);
 #ifdef BOOST_AVAILABLE
     sph_system.handleCommandlineOptions(ac, av);
 #endif
@@ -91,12 +98,12 @@ int main(int ac, char *av[])
         MainExecutionPolicy,
         DiffusionRelaxationCK<
             Inner<OneLevel, RungeKutta1stStage, GpuPaperLocalIsotropicDiffusion, NoKernelCorrectionCK>,
-            Contact<InteractionOnly, Robin<GpuPaperLocalIsotropicDiffusion>, NoKernelCorrectionCK>,
-            Contact<InteractionOnly, Robin<GpuPaperLocalIsotropicDiffusion>, NoKernelCorrectionCK>>,
+            Contact<InteractionOnly, Robin<GpuPaperLocalIsotropicDiffusion>, NoKernelCorrectionCK, GpuPaperTransferFromNaming>,
+            Contact<InteractionOnly, Robin<GpuPaperLocalIsotropicDiffusion>, NoKernelCorrectionCK, GpuPaperTransferFromNaming>>,
         DiffusionRelaxationCK<
             Inner<OneLevel, RungeKutta2ndStage, GpuPaperLocalIsotropicDiffusion, NoKernelCorrectionCK>,
-            Contact<InteractionOnly, Robin<GpuPaperLocalIsotropicDiffusion>, NoKernelCorrectionCK>,
-            Contact<InteractionOnly, Robin<GpuPaperLocalIsotropicDiffusion>, NoKernelCorrectionCK>>>>
+            Contact<InteractionOnly, Robin<GpuPaperLocalIsotropicDiffusion>, NoKernelCorrectionCK, GpuPaperTransferFromNaming>,
+            Contact<InteractionOnly, Robin<GpuPaperLocalIsotropicDiffusion>, NoKernelCorrectionCK, GpuPaperTransferFromNaming>>>>
         diffusion_relaxation_rk2(DynamicsArgs(diffusion_body_inner, &diffusion_body.getMaterialProperty<GpuPaperLocalIsotropicDiffusion>()),
                                  DynamicsArgs(contact_robin_in, &diffusion_body.getMaterialProperty<GpuPaperLocalIsotropicDiffusion>()),
                                  DynamicsArgs(contact_robin_ex, &diffusion_body.getMaterialProperty<GpuPaperLocalIsotropicDiffusion>()));
@@ -180,6 +187,8 @@ int main(int ac, char *av[])
     recorder.setMeta("api", "DiffusionRelaxationCK_Robin_GpuPaperLocalIsotropicDiffusion");
     recorder.setMeta("end_time", std::to_string(End_Time));
     recorder.setMeta("schedule_json", schedule_path);
+    recorder.setMeta("tbb_max_allowed_parallelism", std::to_string(num_threads));
+    recorder.setMeta("time_unit_note", "End_Time_is_pseudo_time_not_physical_seconds");
     recorder.writeHeaders();
     recorder.addTransfer("solver", "unresolved", "na", 0, 0, 0, 0, "not_collected",
                          "ck_device_path", "seeded_at_start");
@@ -187,8 +196,8 @@ int main(int ac, char *av[])
     recorder.addKernelProfilePlaceholder("na", "suite_default", "not_collected", "");
     recorder.addEnergyPlaceholder("gpu_window", "not_collected", "");
     recorder.registerMissing({"COMSOL_reference_L2D_Uf", "not_collected",
-                              "reference table not bound into this run",
-                              "case_a3", "post-process vs COMSOL/ISO after formal runs"});
+                              "COMSOL/ISO table not bound; heat flux + domain temp change are measured",
+                              "case_a3", "optional post-process vs COMSOL after host acceptance of 0.02"});
 
     std::vector<double> probe_times = loadProbeTimesFromBoundSchedule(schedule_path);
     std::vector<double> field_times = loadFieldTimesFromBoundSchedule(schedule_path);
@@ -205,9 +214,15 @@ int main(int ac, char *av[])
     {
         observer_contact_relation.exec();
         write_solid_temperature.writeToFile(ite);
-        auto *Tobs = temperature_observer.getBaseParticles().getVariableDataByName<Real>(species_name);
+        // Transfer* live on device under CK; host Average reduce needs D2H first.
+        const std::string heat_in_name = species_name + "TransferFromInternalConvectionBoundary";
+        const std::string heat_ex_name = species_name + "TransferFromExternalConvectionBoundary";
+        prepareNamedRealForHost(diffusion_body.getBaseParticles(), heat_in_name);
+        prepareNamedRealForHost(diffusion_body.getBaseParticles(), heat_ex_name);
         Real q_in = heat_in_sum.exec();
         Real q_ex = heat_ex_sum.exec();
+        prepareNamedRealForHost(temperature_observer.getBaseParticles(), species_name);
+        auto *Tobs = temperature_observer.getBaseParticles().getVariableDataByName<Real>(species_name);
         Real res_l2 = 0.0;
         Real res_linf = 0.0;
         for (size_t i = 0; i < obs_pts.size(); ++i)

@@ -1,39 +1,39 @@
-# GPU 论文实验讨论区
+# GPU paper experiment discussion area
 
-本目录存放相对 V2 设备任务书的**本地重规划、讨论结论与执行进度**。  
-原始任务包仍保留在：`../GPU_PAPER_DEVICE_TASKS_V2_2026-11-02.zip`。
+This directory holds **local replanning, discussion conclusions, and execution progress** relative to the V2 device task pack.  
+The original task pack remains at: `../GPU_PAPER_DEVICE_TASKS_V2_2026-11-02.zip`.
 
-## 文件索引
+## File index
 
-| 文件 / 目录 | 用途 |
+| File / directory | Purpose |
 |---|---|
-| [01_TEST_PLAN_V3.md](01_TEST_PLAN_V3.md) | 修订测试计划（测什么） |
-| [02_PROGRESS.md](02_PROGRESS.md) | 执行进度、阻塞项 |
-| [03_RUN_CONVENTIONS.md](03_RUN_CONVENTIONS.md) | **强制运行约定**（谁跑、GPU、路径、tmux） |
-| [04_SAMPLING_POLICY.md](04_SAMPLING_POLICY.md) | 早期粗采样讨论（**频率以 V4 为准**） |
-| [05_V4_REVIEW_NOTES.md](05_V4_REVIEW_NOTES.md) | V4 通读笔记与本地对齐讨论 |
-| [06_PRE_RUN_INSTRUMENTATION_GATE.md](06_PRE_RUN_INSTRUMENTATION_GATE.md) | **开跑前门禁**：字段/observer/missing 一次就绪 |
-| [07_USER_COMMANDS.md](07_USER_COMMANDS.md) | **请你执行的命令**（编译/短测/tmux） |
-| [GPU_PAPER_CASE_DURATION_AND_PHYSICAL_OUTPUTS_V2_2026-11-03.md](GPU_PAPER_CASE_DURATION_AND_PHYSICAL_OUTPUTS_V2_2026-11-03.md) | **物理时长/监测/VTP 权威表** |
-| [08_DURATION_OUTPUTS_V2_ALIGNMENT.md](08_DURATION_OUTPUTS_V2_ALIGNMENT.md) | 与本地执行的对齐说明 |
-| `GPU_PAPER_DEVICE_TASKS_V4_2026-11-03.zip` | 权威任务包（采样/case 卡/模板） |
-| `results/` | 各 case 归档数据（权威副本） |
-| `logs/` / `sessions/` | 长跑日志与 tmux 元数据 |
-| `scripts/check_runs.sh` | 重连后查看跑点状态 |
+| [01_TEST_PLAN_V3.md](01_TEST_PLAN_V3.md) | Revised test plan (what to measure) |
+| [02_PROGRESS.md](02_PROGRESS.md) | Execution progress, blockers |
+| [03_RUN_CONVENTIONS.md](03_RUN_CONVENTIONS.md) | **Mandatory run conventions** (who runs, GPU, paths, tmux) |
+| [04_SAMPLING_POLICY.md](04_SAMPLING_POLICY.md) | Early coarse sampling discussion (**frequencies per V4**) |
+| [05_V4_REVIEW_NOTES.md](05_V4_REVIEW_NOTES.md) | V4 read-through notes and local alignment discussion |
+| [06_PRE_RUN_INSTRUMENTATION_GATE.md](06_PRE_RUN_INSTRUMENTATION_GATE.md) | **Pre-run gate**: fields / observers / missing one-shot readiness |
+| [07_USER_COMMANDS.md](07_USER_COMMANDS.md) | **Commands for you to run** (build / short tests / tmux) |
+| [GPU_PAPER_CASE_DURATION_AND_PHYSICAL_OUTPUTS_V2_2026-11-03.md](GPU_PAPER_CASE_DURATION_AND_PHYSICAL_OUTPUTS_V2_2026-11-03.md) | **Authoritative table** for physical duration / monitoring / VTP |
+| [08_DURATION_OUTPUTS_V2_ALIGNMENT.md](08_DURATION_OUTPUTS_V2_ALIGNMENT.md) | Alignment notes vs local execution |
+| `GPU_PAPER_DEVICE_TASKS_V4_2026-11-03.zip` | Authoritative task pack (sampling / case cards / templates) |
+| `results/` | Per-case archived data (authoritative copies) |
+| `logs/` / `sessions/` | Long-run logs and tmux metadata |
+| `scripts/check_runs.sh` | Check run status after reconnect |
 
-## 当前机器（本讨论默认主执行机）
+## Current machine (default primary executor for this discussion)
 
-- GPU：**只用 1 号卡** RTX 4090（UUID `GPU-6d9732cb-5aed-bfad-6d66-736689de9900`）；0 号常被占用
-- CPU：AMD Ryzen Threadripper PRO 5995WX，64 物理核 / 128 逻辑线程
-- 角色：主开发 + 本机 CPU/GPU 配对；助手给命令，**用户执行**
+- GPU: **GPU 1 only** — RTX 4090 (UUID `GPU-6d9732cb-5aed-bfad-6d66-736689de9900`); GPU 0 is often busy
+- CPU: AMD Ryzen Threadripper PRO 5995WX, 64 physical cores / 128 logical threads
+- Role: main development + on-machine CPU/GPU pairing; assistant supplies commands, **user executes**
 
-## 相对 V2 的关键变更（摘要）
+## Key changes vs V2 (summary)
 
-1. 主开发与本机 CPU/GPU 配对改在本机完成；3090 服务器不稳定，降为可选跨卡点。
-2. 工业 case（C1/C2/C3）不在本分支执行，另开分支处理。
-3. A5（FSI2 GPU 移植）排到其余内容完成后再做。
-4. B1 复杂几何待做到该 case 时由用户提供 STL/几何资产。
-5. 论文 case 一律放在 `tests/extra_source_and_tests/.../test_*_gpu_paper_*`，不改原始 `tests` 主算例当跑点。
-6. 跑完数据归档到本目录 `results/<CASE>/`；长跑用 tmux `gp_*` + 日志，断线可续看。
+1. Main development and on-machine CPU/GPU pairing are done on this host; the 3090 server is unstable and demoted to optional cross-device checkpoint.
+2. Industrial cases (C1/C2/C3) are not executed on this branch; use a separate branch.
+3. A5 (FSI2 GPU port) is scheduled after the rest is complete.
+4. B1 complex geometry: user provides STL/geometry assets when that case is reached.
+5. Paper cases live only under `tests/extra_source_and_tests/.../test_*_gpu_paper_*`; do not repurpose original `tests` main cases as run points.
+6. After runs, archive data under this directory `results/<CASE>/`; long runs use tmux `gp_*` + logs so disconnects can resume viewing.
 
-更新日期：2026-11-03。
+Last updated: 2026-11-03.

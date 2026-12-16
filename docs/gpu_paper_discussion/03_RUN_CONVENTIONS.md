@@ -1,125 +1,125 @@
-# 运行与协作约定（强制）
+# Run and collaboration conventions (mandatory)
 
-日期：2026-11-03  
-适用于本仓库 GPU 论文测试（本分支 A/B 组）。违反任一条前先改约定文档，不要 silently 绕过。
-
----
-
-## 1. 谁执行仿真
-
-- **助手只改代码、写配置、给出完整可复制命令，不自行启动正式/长跑 case。**
-- 用户在终端执行；执行后把关键输出路径或退出码反馈即可。
-- 短测命令同样发给用户执行（除非用户当次明确说“你直接跑这个短测”）。
+Date: 2026-11-03  
+Applies to GPU paper testing in this repo (A/B group on this branch). Before violating any rule, update this document; do not silently bypass.
 
 ---
 
-## 2. GPU 绑定（本机双 4090）
+## 1. Who runs simulations
 
-| 项 | 值 |
+- **The assistant only edits code, writes config, and supplies complete copy-paste commands; it does not start formal or long-run cases on its own.**
+- The user runs in a terminal; after execution, report key output paths or exit codes.
+- Short-test commands are also sent to the user (unless the user explicitly says “you may run this short test” for that session).
+
+---
+
+## 2. GPU binding (dual 4090 on this machine)
+
+| Item | Value |
 |---|---|
-| 使用设备 | **GPU 1**（不要用 0） |
-| 型号 | NVIDIA GeForce RTX 4090 |
+| Device to use | **GPU 1** (not 0) |
+| Model | NVIDIA GeForce RTX 4090 |
 | UUID | `GPU-6d9732cb-5aed-bfad-6d66-736689de9900` |
-| 原因 | GPU 0 常被占用 |
+| Reason | GPU 0 is often busy |
 
-每条运行命令必须包含其一（优先环境变量，简单明确）：
+Every run command must include one of (prefer env var — simple and explicit):
 
 ```bash
 export CUDA_VISIBLE_DEVICES=1
-# 或单行：
-CUDA_VISIBLE_DEVICES=1 <你的可执行文件与参数>
+# or one line:
+CUDA_VISIBLE_DEVICES=1 <your executable and arguments>
 ```
 
-启动后应在日志中能核对实际 device（打印 GPU name / UUID / SYCL device）。若误落到 GPU 0，该次 run 作废重跑。
+After start, logs should allow checking the actual device (print GPU name / UUID / SYCL device). If the run lands on GPU 0, void and rerun.
 
-CPU-only 精度/性能跑点：**不要**设置占满两张卡的可见性；GPU 相关进程一律 `CUDA_VISIBLE_DEVICES=1`。
+CPU-only accuracy/performance runs: **do not** expose both cards; all GPU-related processes use `CUDA_VISIBLE_DEVICES=1`.
 
 ---
 
-## 3. Case 源码位置（禁止改原始 tests 主算例当论文跑点）
+## 3. Case source location (do not use original main `tests` cases as paper run points)
 
-| 用途 | 路径 |
+| Purpose | Path |
 |---|---|
-| 论文专用 case 根目录 | `/home/yongchuan/SPHinXsys-gpu-paper/tests/extra_source_and_tests` |
+| Paper case root | `/home/yongchuan/SPHinXsys-gpu-paper/tests/extra_source_and_tests` |
 | 2D | `.../2d_examples/test_2d_gpu_paper_<slug>/` |
 | 3D | `.../3d_examples/test_3d_gpu_paper_<slug>/` |
-| 共享实验工具（若需要） | `.../extra_src/` 下新增，名称带 `gpu_paper` |
+| Shared experiment utilities (if needed) | new under `.../extra_src/`, names include `gpu_paper` |
 
-约定：
+Conventions:
 
-1. 从 `tests/` 或 `tests/tests_sycl/` **复制**出独立目录，再加论文所需记录/计时/输出；**不在原始 case 上堆论文插桩。**
-2. 目录名、目标名、源文件头注释标明：`GPU paper experiment (docs/gpu_paper_discussion)`。
-3. CMake 目标名与文件夹一致，便于 `ninja`/`make` 单目标编译。
-4. 已有 `extra_source_and_tests` 里非 `gpu_paper` 前缀的算例视为历史/其他用途，论文矩阵不直接当最终跑点（可参考，但要再复制一份 `gpu_paper` 版）。
+1. **Copy** from `tests/` or `tests/tests_sycl/` into a standalone directory, then add paper recording/timing/output; **do not pile paper instrumentation onto original cases.**
+2. Directory name, target name, and file headers mark: `GPU paper experiment (docs/gpu_paper_discussion)`.
+3. CMake target name matches folder for single-target `ninja`/`make` builds.
+4. Non-`gpu_paper` cases already under `extra_source_and_tests` are historical/other use; the paper matrix does not use them as final run points directly (may reference, but copy a `gpu_paper` variant).
 
-建议命名对照：
+Suggested naming:
 
-| 计划 ID | 文件夹名（拟定） |
+| Plan ID | Folder name (proposed) |
 |---|---|
 | A1 | `test_2d_gpu_paper_a1_poiseuille` |
 | A2 | `test_2d_gpu_paper_a2_oscillating_beam` |
 | A3 | `test_2d_gpu_paper_a3_window_frame` |
 | A4 | `test_2d_gpu_paper_a4_two_phase_dambreak` |
-| A5 | `test_2d_gpu_paper_a5_fsi2`（后置） |
+| A5 | `test_2d_gpu_paper_a5_fsi2` (deferred) |
 | B1 | `test_3d_gpu_paper_b1_particle_relaxation` |
 | B2 | `test_3d_gpu_paper_b2_dambreak` |
 | B3 | `test_3d_gpu_paper_b3_twisting_column` |
 
 ---
 
-## 4. 结果归档
+## 4. Result archiving
 
-每个 run 结束后，把该次运行目录（或约定导出物）归档到：
+After each run, archive that run directory (or agreed exports) to:
 
 ```text
 /home/yongchuan/SPHinXsys-gpu-paper/docs/gpu_paper_discussion/results/<CASE_ID>/
 ```
 
-建议结构：
+Suggested layout:
 
 ```text
 results/
   A1_poiseuille/
-    runs/<run_id>/          # manifest、summary、logs、diagnostics…
-    figures/                # 后处理图
-    NOTES.md                # 该 case 备注
+    runs/<run_id>/          # manifest, summary, logs, diagnostics…
+    figures/                # post-processed plots
+    NOTES.md                # case notes
   A2_oscillating_beam/
   ...
   _registry/
-    run_registry.csv        # 一行一次运行
+    run_registry.csv        # one row per run
 sessions/
-  <tmux_session>.meta.md    # 会话名、启动命令、日志路径
+  <tmux_session>.meta.md    # session name, start command, log path
 logs/
-  <run_id>.stdout.log       # 可选：与 runs 内日志二选一或软链
+  <run_id>.stdout.log       # optional: duplicate or symlink vs logs in runs
 ```
 
-规则：
+Rules:
 
-- **不覆盖**：同 case 新跑用新 `run_id` 子目录。
-- 失败/中断同样归档 `exit_status` 与日志。
-- 原始 build 目录里的输出可以保留；**讨论区 `results/` 才是论文用权威副本。**
-- 工业 C 组结果不进本分支该树（另分支）。
+- **No overwrite**: new runs get new `run_id` subdirectories.
+- Failures/interrupts still archive `exit_status` and logs.
+- Build-dir output may remain; **`results/` under discussion is the authoritative copy for the paper.**
+- Industrial C group results do not enter this branch’s tree (separate branch).
 
 ---
 
-## 5. 断线可续看：tmux + 日志
+## 5. Disconnect-safe viewing: tmux + logs
 
-本机已有 `tmux`。正式/长跑统一：
+This machine has `tmux`. Formal/long runs uniformly:
 
-1. 固定会话名：`gp_<case>_<tag>`，例如 `gp_a1_l1_gpu32`。
-2. 日志同时写入文件（便于不 attach 也能看）。
-3. 在 `sessions/` 留下一行元数据（谁启动、命令、日志路径、GPU）。
+1. Fixed session names: `gp_<case>_<tag>`, e.g. `gp_a1_l1_gpu32`.
+2. Logs also written to files (view without attach).
+3. One line of metadata in `sessions/` (who started, command, log path, GPU).
 
-### 5.1 推荐启动模板（发给用户的命令形态）
+### 5.1 Recommended start template (command shape for the user)
 
 ```bash
-# ---- 用户执行：示例模板 ----
+# ---- user runs: example template ----
 CASE=A1
 TAG=l1_gpu32
 SESSION=gp_${CASE}_${TAG}
 ROOT=/home/yongchuan/SPHinXsys-gpu-paper
 LOGDIR=$ROOT/docs/gpu_paper_discussion/logs
-RUNDIR=$ROOT/docs/gpu_paper_discussion/results/${CASE}_*/runs   # 实际给出绝对路径
+RUNDIR=$ROOT/docs/gpu_paper_discussion/results/${CASE}_*/runs   # give actual absolute path
 mkdir -p "$LOGDIR" "$RUNDIR_ACTUAL"
 
 tmux new-session -d -s "$SESSION" "
@@ -129,52 +129,52 @@ tmux new-session -d -s "$SESSION" "
   echo EXIT:\$? | tee -a $LOGDIR/${SESSION}.log
 "
 
-# 元数据（可复制为 sessions/${SESSION}.meta.md）
+# metadata (copy to sessions/${SESSION}.meta.md)
 ```
 
-### 5.2 重连后查看状态
+### 5.2 Status after reconnect
 
 ```bash
-# 列出论文相关会话
+# list paper-related sessions
 tmux ls | grep '^gp_'
 
-# 进入查看（只读看可用 attach；不影响进程）
+# attach to view (read-only viewing is fine)
 tmux attach -t gp_A1_l1_gpu32
-# 分离：Ctrl-b d
+# detach: Ctrl-b d
 
-# 不进入会话，只看尾部日志
+# tail log without attach
 tail -n 80 /home/yongchuan/SPHinXsys-gpu-paper/docs/gpu_paper_discussion/logs/gp_A1_l1_gpu32.log
 
-# GPU 是否在 1 号卡上跑
+# whether GPU 1 is in use
 nvidia-smi -i 1
 
-# 辅助脚本
+# helper script
 bash /home/yongchuan/SPHinXsys-gpu-paper/docs/gpu_paper_discussion/scripts/check_runs.sh
 ```
 
-SSH 断开 **不会** 杀掉 tmux 内进程；重新登录后用上面命令即可。
+SSH disconnect **does not** kill tmux processes; after re-login use the commands above.
 
-若用户更习惯 `screen`，会话名同样用 `gp_*`，但默认文档与助手给的命令以 **tmux** 为准。
+If the user prefers `screen`, still use `gp_*` session names, but default docs and assistant commands use **tmux**.
 
 ---
 
-## 6. 助手交付命令时的检查清单
+## 6. Checklist when the assistant delivers run commands
 
-发给用户的每条运行说明应包含：
+Each run instruction for the user should include:
 
 1. `CUDA_VISIBLE_DEVICES=1`
-2. 工作目录（绝对路径）
-3. 可执行文件与参数
-4. tmux 会话名
-5. 日志文件绝对路径
-6. 预期结果归档目录
-7. 如何确认仍在跑 / 已结束（`tmux ls`、`tail`、`EXIT:` 行）
+2. Working directory (absolute path)
+3. Executable and arguments
+4. tmux session name
+5. Log file absolute path
+6. Expected results archive directory
+7. How to confirm still running / finished (`tmux ls`, `tail`, `EXIT:` line)
 
 ---
 
-## 7. 与计划文档的关系
+## 7. Relation to plan documents
 
-- 测什么：`01_TEST_PLAN_V3.md`
-- 做到哪：`02_PROGRESS.md`
-- 怎么跑/放哪：本文  
-原始 V2 数据契约（计时字段、manifest）仍然适用；路径与执行权以本文为准。
+- What to measure: `01_TEST_PLAN_V3.md`
+- Progress: `02_PROGRESS.md`
+- How to run / where to put data: this document  
+Original V2 data contract (timing fields, manifest) still applies; path and execution rights follow this document.

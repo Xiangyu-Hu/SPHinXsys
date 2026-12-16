@@ -1,35 +1,35 @@
-# 时长与物理输出 V2 对齐笔记
+# Duration and physical outputs — V2 alignment notes
 
-来源：`GPU_PAPER_CASE_DURATION_AND_PHYSICAL_OUTPUTS_V2_2026-11-03.md`  
-日期：2026-11-03
+Source: `GPU_PAPER_CASE_DURATION_AND_PHYSICAL_OUTPUTS_V2_2026-11-03.md`  
+Date: 2026-11-03
 
-## 权威层级（已对齐）
+## Authority hierarchy (aligned)
 
-1. **物理时长 / 必收物理量 / 时间采样 / 代表 VTP 时刻** → 以本 V2 时长表为准  
-2. **构建、性能计时账本、282 字段、设备分工、missing 口径** → 仍用 V4  
-3. **本机运维**（GPU1、用户执行、`gpu_paper` 副本、tmux、结果归档）→ `03_RUN_CONVENTIONS.md`
+1. **Physical duration / required physical quantities / time sampling / representative VTP times** → this V2 duration table  
+2. **Build, performance timing ledger, 282 fields, device split, missing policy** → still V4  
+3. **Local operations** (GPU1, user execution, `gpu_paper` copies, tmux, result archiving) → `03_RUN_CONVENTIONS.md`
 
-## 各算例完整终点（执行用）
+## Full end time per case (for execution)
 
-| 算例（全称） | 完整终点 | 备注 |
+| Case (full name) | Full end | Notes |
 |---|---|---|
-| 二维 mixed Poiseuille | **4 s** | 源码默认 2 s；4 s 为稳态更保守；3–4 s 做稳态核查 |
-| 二维梁振动 | **2 s** | 0.8–1.9 s 另开幅频窗 100 点 |
-| 窗框传热 D4/D7 | 先 **0.02 伪时间** | 不是真实秒；未收敛再延到 0.04/0.08 后冻结共同终点 |
-| 二维两相溃坝 | **tau=10**（当前 H=g=1 → 代码 10） | 几何与文献不完全一致，定量外比前须对齐配置 |
-| 圆柱+柔性尾板 FSI2 | **t\*=200** | **后置**；175–200 幅频窗 |
-| 复杂几何粒子松弛 | **1000 迭代起点** | 非物理秒；质量目标另冻结 |
-| 三维溃坝 | **代码 10** | 正式性能窗也是 0–10，×3 |
-| 三维扭转柱 | **0.5 s** | 性能窗同；nu=0.45 与部分论文不同须声明 |
-| 工业三例 | 本地配置未核完 | **另分支**；不猜秒数 |
+| 2D mixed Poiseuille | **4 s** | Source default 2 s; 4 s is more conservative for steady state; check steady state at 3–4 s |
+| 2D oscillating beam | **2 s** | Separate 100-point amplitude/frequency window at 0.8–1.9 s |
+| Window heat transfer D4/D7 | **0.02 pseudo-time** first | Not real seconds; extend to 0.04/0.08 if not converged, then freeze a common end |
+| 2D two-phase dam break | **tau=10** (current H=g=1 → code 10) | Geometry not fully literature-matched; align config before quantitative external comparison |
+| Cylinder + flexible tail FSI2 | **t\*=200** | **Deferred**; amplitude/frequency window 175–200 |
+| Complex-geometry particle relaxation | **1000 iterations** (starting point) | Not physical seconds; mass target frozen separately |
+| 3D dam break | **code 10** | Formal performance window also 0–10, ×3 |
+| 3D twisting column | **0.5 s** | Performance window same; nu=0.45 differs from some papers — must declare |
+| Industrial three cases | Local config not verified | **Separate branch**; do not guess seconds |
 
-## 相对我们此前本地动作的修正
+## Corrections vs our prior local actions
 
-- 已生成的 `A1_validate_T2_bound.json`（T=2）**作废为正式绑定**；正式 A1 改为 **T=4**、VTP 六帧 `0.2/0.5/1/2/3/4`。  
-- A1 探针：0–4 s **uniform100**；另在 **3 s 与 4 s** 存空间剖面做稳态检查。  
-- 进出口累计质量通量仍可能 missing，但 N(t)、Q、剖面、压降（规定 BC）必须有。  
+- Generated `A1_validate_T2_bound.json` (T=2) is **void as formal binding**; formal A1 is **T=4**, VTP six frames `0.2/0.5/1/2/3/4`.  
+- A1 probes: 0–4 s **uniform100**; also store spatial profiles at **3 s and 4 s** for steady-state check.  
+- Inlet/outlet cumulative mass flux may still be missing, but N(t), Q, profiles, and pressure drop (prescribed BC) are required.  
 
-## 放行提醒（表内已写、必须遵守）
+## Release reminders (stated in table; must follow)
 
-- 表上有终点 ≠ case 已通过；A1 稳态、A3 收敛、A5 周期、A4 工况匹配都要数值验收。  
-- 同 case 各端不可各截一段；改窗口升 `experiment_revision` 并重跑配对。  
+- End time in the table ≠ case passed; A1 steady state, A3 convergence, A5 periodicity, A4 setup match all need numerical acceptance.  
+- Same case must not use different truncated segments per backend; changing the window requires bumping `experiment_revision` and re-running paired runs.  

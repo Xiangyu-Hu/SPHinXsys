@@ -1,0 +1,5 @@
+audited_runs=239 invalid=41 missing_assets=55
+forced[B2_L3_cpu_fp32_benchmark_r01] -> True reasons=probe_nonfinite:17
+forced[C1_case8_cpu_fp32_dp0p0012_benchmark_r01] -> True reasons=backend_mismatch
+static_check[A4_L3_gpu_fp32_validate_r01] -> reasons=static_motion_diag:x_front=1.99375|vmax=0|rho_dev_max=0 flags=x_front=1.99375;vmax=0;rho_dev_max=0
+static_check[B2_L3_gpu_fp32_benchmark_r01] -> reasons=static_motion_diag:x_front=1.9875|vmax=0|rho_dev_max=0 flags=mechanical_energy=0.50003;x_front=1.9875;vmax=0;rho_dev_max=0

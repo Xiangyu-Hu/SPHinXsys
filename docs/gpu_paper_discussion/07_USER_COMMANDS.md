@@ -1,10 +1,10 @@
-# 需要你执行的命令（按顺序）
+# Commands for you to run (in order)
 
-物理时长以 Duration V2 为准。A1 L1 GPU FP32 T=4 已通过。
+Physical duration per Duration V2. A1 L1 GPU FP32 T=4 has passed.
 
 ---
 
-## A) 重编译现有 GPU build（分辨率 env + VTP 收紧）
+## A) Rebuild existing GPU build (resolution env + tightened VTP)
 
 ```bash
 cd /home/yongchuan/SPHinXsys-gpu-paper/build
@@ -13,9 +13,9 @@ ninja test_2d_gpu_paper_a1_poiseuille 2>&1 | tee /home/yongchuan/SPHinXsys-gpu-p
 
 ---
 
-## B) 新建 CPU FP32 构建（必须带 vcpkg toolchain）
+## B) New CPU FP32 build (must pass vcpkg toolchain)
 
-上次失败原因：未传 `CMAKE_TOOLCHAIN_FILE`，找不到 Simbody。
+Previous failure: `CMAKE_TOOLCHAIN_FILE` not set; Simbody not found.
 
 ```bash
 ROOT=/home/yongchuan/SPHinXsys-gpu-paper
@@ -38,11 +38,11 @@ tmux new-session -d -s gp_build_cpu32 "
 "
 ```
 
-查看：`tail -n 40 $ROOT/docs/gpu_paper_discussion/logs/build_a1_cpu_fp32.txt`
+Check: `tail -n 40 $ROOT/docs/gpu_paper_discussion/logs/build_a1_cpu_fp32.txt`
 
 ---
 
-## C) 新建 CPU FP64 构建
+## C) New CPU FP64 build
 
 ```bash
 ROOT=/home/yongchuan/SPHinXsys-gpu-paper
@@ -66,7 +66,7 @@ tmux new-session -d -s gp_build_cpu64 "
 
 ---
 
-## D) A1 L1 CPU FP32 正式验证（B 编过后）
+## D) A1 L1 CPU FP32 formal validate (after B build)
 
 ```bash
 ROOT=/home/yongchuan/SPHinXsys-gpu-paper
@@ -93,42 +93,42 @@ tmux new-session -d -s "$SESSION" "
 
 ---
 
-## E) A1 L1 CPU FP64 正式验证（C 编过后）
+## E) A1 L1 CPU FP64 formal validate (after C build)
 
-同 D，把路径/`RUN_ID`/`SESSION` 换成 `build_cpu_fp64` 与 `A1_L1_cpu_fp64_validate_r01` / `gp_A1_L1_cpu64`。
-
----
-
-## 说明（A1）
-
-- `GPU_PAPER_DH_OVER_DP`：L1=20，L2=40，L3=80  
-- A 组 CPU 轨迹默认关 VTP（仅 L2 GPU 代表场）  
-- 进度查看：`bash docs/gpu_paper_discussion/scripts/check_runs.sh`  
-- **看时间步**：脚本已 `tee`；前台跑，或 `tmux attach -t <session>`  
+Same as D; swap paths / `RUN_ID` / `SESSION` to `build_cpu_fp64` and `A1_L1_cpu_fp64_validate_r01` / `gp_A1_L1_cpu64`.
 
 ---
 
-## F) 编译 A2（GPU 现有 build，增量）
+## Notes (A1)
+
+- `GPU_PAPER_DH_OVER_DP`: L1=20, L2=40, L3=80  
+- A-group CPU trajectories: VTP off by default (L2 GPU only for representative fields)  
+- Progress: `bash docs/gpu_paper_discussion/scripts/check_runs.sh`  
+- **Watch timesteps**: script uses `tee`; run in foreground, or `tmux attach -t <session>`  
+
+---
+
+## F) Build A2 (existing GPU build, incremental)
 
 ```bash
 cd /home/yongchuan/SPHinXsys-gpu-paper/build
 source /opt/intel/oneapi/setvars.sh --force
-cmake ..   # 若 ninja 尚无 A2 target
+cmake ..   # if ninja has no A2 target yet
 ninja test_2d_gpu_paper_a2_oscillating_beam 2>&1 | tee /home/yongchuan/SPHinXsys-gpu-paper/docs/gpu_paper_discussion/logs/build_a2_gpu.txt
 ```
 
-CPU（已有 `build_cpu_fp32` / `build_cpu_fp64`）：
+CPU (existing `build_cpu_fp32` / `build_cpu_fp64`):
 
 ```bash
 cd /home/yongchuan/SPHinXsys-gpu-paper/build_cpu_fp32 && ninja test_2d_gpu_paper_a2_oscillating_beam
 cd /home/yongchuan/SPHinXsys-gpu-paper/build_cpu_fp64 && ninja test_2d_gpu_paper_a2_oscillating_beam
 ```
 
-（若提示缺 target：先在该目录 `cmake ..` 再 ninja。）
+(If target missing: run `cmake ..` in that directory first, then ninja.)
 
 ---
 
-## G) A2 短测（可选，T=0.05）
+## G) A2 short test (optional, T=0.05)
 
 ```bash
 ROOT=/home/yongchuan/SPHinXsys-gpu-paper
@@ -145,26 +145,26 @@ cd $(dirname $BIN) && $BIN
 
 ---
 
-## H) A2 L1 GPU 正式（T=2，终端可见时间步）
+## H) A2 L1 GPU formal (T=2, timesteps visible in terminal)
 
 ```bash
 bash /home/yongchuan/SPHinXsys-gpu-paper/docs/gpu_paper_discussion/scripts/run_a2_validate.sh L1 gpu_fp32
 ```
 
-或 tmux：
+Or tmux:
 
 ```bash
 tmux new-session -s gp_A2_L1_gpu "bash /home/yongchuan/SPHinXsys-gpu-paper/docs/gpu_paper_discussion/scripts/run_a2_validate.sh L1 gpu_fp32"
 ```
 
-通用：`run_a2_validate.sh <L1|L2|L3> <gpu_fp32|cpu_fp32|cpu_fp64>`  
-（A2 的 DH 含义为 **PH/dp**：L1=10，L2=20，L3=40；仅 L2 GPU 开 VTP。）
+General: `run_a2_validate.sh <L1|L2|L3> <gpu_fp32|cpu_fp32|cpu_fp64>`  
+(A2 DH means **PH/dp**: L1=10, L2=20, L3=40; VTP on L2 GPU only.)
 
 ---
 
-## I) 编译 A4（GPU / CPU FP32 / CPU FP64，增量）
+## I) Build A4 (GPU / CPU FP32 / CPU FP64, incremental)
 
-GPU（已有 `build/`，缺 target 时先 `cmake ..`）：
+GPU (existing `build/`; if target missing, `cmake ..` first):
 
 ```bash
 cd /home/yongchuan/SPHinXsys-gpu-paper/build
@@ -173,7 +173,7 @@ ninja test_2d_gpu_paper_a4_two_phase_dambreak 2>&1 | tee /home/yongchuan/SPHinXs
 echo EXIT:${PIPESTATUS[0]} | tee -a /home/yongchuan/SPHinXsys-gpu-paper/docs/gpu_paper_discussion/logs/build_a4_gpu.txt
 ```
 
-CPU FP32 / FP64：
+CPU FP32 / FP64:
 
 ```bash
 ROOT=/home/yongchuan/SPHinXsys-gpu-paper
@@ -183,24 +183,24 @@ cd $ROOT/build_cpu_fp64 && cmake .. >/dev/null && ninja test_2d_gpu_paper_a4_two
 echo EXIT:${PIPESTATUS[0]} | tee -a $ROOT/docs/gpu_paper_discussion/logs/build_a4_cpu_fp64.txt
 ```
 
-## J) A4 L1 validate（T=10，终端可见 N=/Time=）
+## J) A4 L1 validate (T=10, N=/Time= visible in terminal)
 
 ```bash
 bash /home/yongchuan/SPHinXsys-gpu-paper/docs/gpu_paper_discussion/scripts/run_a4_validate.sh L1 gpu_fp32
 ```
 
-tmux：
+tmux:
 
 ```bash
 tmux new-session -s gp_A4_L1_gpu "bash /home/yongchuan/SPHinXsys-gpu-paper/docs/gpu_paper_discussion/scripts/run_a4_validate.sh L1 gpu_fp32"
 ```
 
-通用：`run_a4_validate.sh <L1|L2|L3> <gpu_fp32|cpu_fp32|cpu_fp64>`  
-（`GPU_PAPER_DH_OVER_DP` = **LH/dp**：L1=20，L2=40，L3=80；仅 L2 GPU 开 VTP。几何为 CK 源码非论文匹配。）
+General: `run_a4_validate.sh <L1|L2|L3> <gpu_fp32|cpu_fp32|cpu_fp64>`  
+(`GPU_PAPER_DH_OVER_DP` = **LH/dp**: L1=20, L2=40, L3=80; VTP on L2 GPU only. Geometry is CK source, not paper-matched.)
 
 ---
 
-## K) 编译 B2（各端一条；缺 target 时先 cmake）
+## K) Build B2 (one line per backend; cmake first if target missing)
 
 ```bash
 cd /home/yongchuan/SPHinXsys-gpu-paper/build && cmake .. >/dev/null && ninja test_3d_gpu_paper_b2_dambreak 2>&1 | tee /home/yongchuan/SPHinXsys-gpu-paper/docs/gpu_paper_discussion/logs/build_b2_gpu.txt; echo EXIT:${PIPESTATUS[0]} | tee -a /home/yongchuan/SPHinXsys-gpu-paper/docs/gpu_paper_discussion/logs/build_b2_gpu.txt
@@ -214,7 +214,7 @@ cd /home/yongchuan/SPHinXsys-gpu-paper/build_cpu_fp32 && cmake .. >/dev/null && 
 cd /home/yongchuan/SPHinXsys-gpu-paper/build_cpu_fp64 && cmake .. >/dev/null && ninja test_3d_gpu_paper_b2_dambreak 2>&1 | tee /home/yongchuan/SPHinXsys-gpu-paper/docs/gpu_paper_discussion/logs/build_b2_cpu_fp64.txt; echo EXIT:${PIPESTATUS[0]} | tee -a /home/yongchuan/SPHinXsys-gpu-paper/docs/gpu_paper_discussion/logs/build_b2_cpu_fp64.txt
 ```
 
-## L) B2 短测 / 正式（脚本）
+## L) B2 short test / formal (scripts)
 
 ```bash
 bash /home/yongchuan/SPHinXsys-gpu-paper/docs/gpu_paper_discussion/scripts/run_b2.sh L2 gpu_fp32 smoke 0.2

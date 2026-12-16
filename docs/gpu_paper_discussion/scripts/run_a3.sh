@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # Usage: run_a3.sh <L1|L2|L3> <gpu_fp32|cpu_fp32|cpu_fp64> <smoke|validate> [END_TIME]
-# A3 D4 windows-frame: resolution scale L1=1,L2=2,L3=4；validate 默认 End_Time=0.02（伪时间）
-# CK path: DiffusionRelaxationCK + Robin；GPU: CUDA_VISIBLE_DEVICES=1
+# A3 D4: scale L1=1,L2=2,L3=4; validate default End_Time=0.02 (pseudo-time, not physical seconds)
 set -eo pipefail
 LEVEL=${1:?level L1/L2/L3}
 DEVICE=${2:?device gpu_fp32|cpu_fp32|cpu_fp64}
 MODE=${3:?mode smoke|validate}
-ROOT=/home/yongchuan/SPHinXsys-gpu-paper
-DISC=$ROOT/docs/gpu_paper_discussion
+ROOT=${ROOT:-${GPU_PAPER_ROOT:-/home/yongchuan/SPHinXsys-gpu-paper}}
+DISC=${DISC:-$ROOT/docs/gpu_paper_discussion}
 case "$LEVEL" in
   L1) DH=1 ;;
   L2) DH=2 ;;
@@ -16,19 +15,27 @@ case "$LEVEL" in
 esac
 case "$DEVICE" in
   gpu_fp32)
-    BIN=$ROOT/build/tests/extra_source_and_tests/2d_examples/test_2d_gpu_paper_a3_windows_frame_D4/bin/test_2d_gpu_paper_a3_windows_frame_D4
+    BINDIR=$ROOT/build_gpu_fp32_r5/tests/extra_source_and_tests/2d_examples/test_2d_gpu_paper_a3_windows_frame_D4/bin
+    [[ -x "$BINDIR/test_2d_gpu_paper_a3_windows_frame_D4" ]] || \
+      BINDIR=$ROOT/build/tests/extra_source_and_tests/2d_examples/test_2d_gpu_paper_a3_windows_frame_D4/bin
     NEED_ONEAPI=1
+    EXPECT_BACKEND=gpu
     ;;
   cpu_fp32)
-    BIN=$ROOT/build_cpu_fp32/tests/extra_source_and_tests/2d_examples/test_2d_gpu_paper_a3_windows_frame_D4/bin/test_2d_gpu_paper_a3_windows_frame_D4
+    BINDIR=$ROOT/build_cpu_fp32_r5/tests/extra_source_and_tests/2d_examples/test_2d_gpu_paper_a3_windows_frame_D4/bin
+    [[ -x "$BINDIR/test_2d_gpu_paper_a3_windows_frame_D4" ]] || \
+      BINDIR=$ROOT/build_cpu_fp32/tests/extra_source_and_tests/2d_examples/test_2d_gpu_paper_a3_windows_frame_D4/bin
     NEED_ONEAPI=0
+    EXPECT_BACKEND=cpu
     ;;
   cpu_fp64)
-    BIN=$ROOT/build_cpu_fp64/tests/extra_source_and_tests/2d_examples/test_2d_gpu_paper_a3_windows_frame_D4/bin/test_2d_gpu_paper_a3_windows_frame_D4
+    BINDIR=$ROOT/build_cpu_fp64/tests/extra_source_and_tests/2d_examples/test_2d_gpu_paper_a3_windows_frame_D4/bin
     NEED_ONEAPI=0
+    EXPECT_BACKEND=cpu
     ;;
   *) echo "bad DEVICE=$DEVICE"; exit 2 ;;
 esac
+BIN=$BINDIR/test_2d_gpu_paper_a3_windows_frame_D4
 
 VTP=0
 case "$MODE" in
@@ -45,9 +52,13 @@ case "$MODE" in
 esac
 
 RUN_SUFFIX=${RUN_SUFFIX:-r01}
-RUN_ID=A3_D4_${LEVEL}_${DEVICE}_${MODE}_${RUN_SUFFIX}
+THREAD_TAG=""
+if [[ -n "${GPU_PAPER_NUM_THREADS:-}" ]]; then
+  THREAD_TAG=_t${GPU_PAPER_NUM_THREADS}
+fi
+RUN_ID=A3_D4_${LEVEL}_${DEVICE}_${MODE}${THREAD_TAG}_${RUN_SUFFIX}
 RUN=$DISC/results/A3_windows_frame_D4/runs/$RUN_ID
-LOG=$DISC/logs/gp_A3_D4_${LEVEL}_${DEVICE}_${MODE}_${RUN_SUFFIX}.log
+LOG=$DISC/logs/gp_A3_D4_${LEVEL}_${DEVICE}_${MODE}${THREAD_TAG}_${RUN_SUFFIX}.log
 mkdir -p "$RUN" "$(dirname "$LOG")"
 
 if [[ ! -x "$BIN" ]]; then
@@ -61,7 +72,7 @@ if [[ "$NEED_ONEAPI" == "1" ]]; then
   # shellcheck disable=SC1091
   source /opt/intel/oneapi/setvars.sh --force >/dev/null 2>&1 || true
   set -eo pipefail
-  export CUDA_VISIBLE_DEVICES=1
+  export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-1}
 fi
 
 export GPU_PAPER_RUN_ID=$RUN_ID
@@ -71,18 +82,18 @@ export GPU_PAPER_END_TIME=$END_TIME
 export GPU_PAPER_DH_OVER_DP=$DH
 export GPU_PAPER_ENABLE_VTP=$VTP
 export GPU_PAPER_SCHEDULE_JSON=$SCHED
+export GPU_PAPER_EXPECT_BACKEND=$EXPECT_BACKEND
 
 {
   echo "START:$(date -Is)"
-  echo "RUN_ID=$RUN_ID LEVEL=$LEVEL DEVICE=$DEVICE MODE=$MODE res_scale=$DH VTP=$VTP End_Time=$END_TIME(pseudo)"
+  echo "RUN_ID=$RUN_ID LEVEL=$LEVEL DEVICE=$DEVICE MODE=$MODE res_scale=$DH VTP=$VTP End_Time=$END_TIME(pseudo) GPU_PAPER_NUM_THREADS=${GPU_PAPER_NUM_THREADS:-unset}"
   echo "BIN=$BIN"
   echo "RUN_DIR=$RUN"
-  echo "NOTE: A3 CK path DiffusionRelaxationCK+Robin; backend sycl_ck_gpu or cpu_ck"
-  echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-unset}"
+  echo "NOTE: A3 CK DiffusionRelaxationCK+Robin; End_Time is PSEUDO-TIME not physical seconds"
   ls -la "$BIN"
 } | tee "$LOG"
 
-cd "$(dirname "$BIN")"
+cd "$BINDIR"
 set +e
 if command -v stdbuf >/dev/null 2>&1; then
   stdbuf -oL -eL "$BIN" 2>&1 | tee -a "$LOG"
@@ -93,4 +104,7 @@ else
 fi
 set -e
 echo "EXIT:${rc}" | tee -a "$LOG"
-exit "$rc"
+DISC_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+set +e
+bash "$DISC_SCRIPTS/post_validate_run.sh" "$RUN" "$LOG" "$rc"
+exit $?

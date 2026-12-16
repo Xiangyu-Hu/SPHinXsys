@@ -5,6 +5,8 @@
  * @note    Source nu=0.45 / angular=-300; ENOG paper nu differs — declare when comparing.
  */
 #include "gpu_paper_recording.h"
+#include "gpu_paper_host_sync.h"
+#include "gpu_paper_sycl_group.h"
 #include "sphinxsys.h"
 #include <chrono>
 #include <cmath>
@@ -79,10 +81,13 @@ class VelocityProfile : public ReturnFunction<Vecd>
 
 int main(int ac, char *av[])
 {
+    assertGpuPaperBackendIdentity();
+    applyGpuPaperSyclGroupFromEnv();
+    const size_t num_threads = gpuPaperNumThreadsFromEnv();
     applyResolutionFromEnv();
 
     BoundingBoxd system_domain_bounds(domain_lower_bound, domain_upper_bound);
-    SPHSystem sph_system(system_domain_bounds, particle_spacing_ref);
+    SPHSystem sph_system(system_domain_bounds, particle_spacing_ref, num_threads);
 #ifdef BOOST_AVAILABLE
     sph_system.handleCommandlineOptions(ac, av);
 #endif
@@ -162,6 +167,7 @@ int main(int ac, char *av[])
 #endif
     );
     recorder.setMeta("end_time", std::to_string(total_physical_time));
+    recorder.setMeta("tbb_max_allowed_parallelism", std::to_string(num_threads));
     recorder.setMeta("PL", std::to_string(PL));
     recorder.setMeta("PH", std::to_string(PH));
     recorder.setMeta("PW", std::to_string(PW));
@@ -172,6 +178,7 @@ int main(int ac, char *av[])
     recorder.setMeta("schedule_json", schedule_path);
     recorder.setMeta("enable_vtp", enable_vtp ? "1" : "0");
     recorder.setMeta("material_note", "NeoHookean_nu0.45_not_ENOG_nu0.49");
+    recorder.setMeta("r5_role", "limited_diag_not_primary_solid_perf_candidate");
     recorder.writeHeaders();
     recorder.addTransfer("solver", "unresolved", "na", 0, 0, 0, 0, "not_collected",
                          "no_explicit_transfer_API_in_this_path", "seeded_at_start");
@@ -216,6 +223,8 @@ int main(int ac, char *av[])
         obs_rel.exec();
         observe_position.writeToFile(0);
         observe_velocity.writeToFile(0);
+        prepareNamedVarForHost<Vecd>(my_observer.getBaseParticles(), "Position");
+        prepareNamedVarForHost<Vecd>(my_observer.getBaseParticles(), "Velocity");
         auto tip_pos = my_observer.getBaseParticles().getVariableDataByName<Vecd>("Position");
         auto tip_vel = my_observer.getBaseParticles().getVariableDataByName<Vecd>("Velocity");
         Real ke = kinetic_energy.exec();

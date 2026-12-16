@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Usage: run_b1.sh <L1|L2|L3|L4|L5> <gpu_fp32|cpu_fp32|cpu_fp64> <benchmark|validate|showcase|smoke> [RELAX_ITERS]
-# L_char/dp（B1 复杂几何从 L1=80 起；旧 20/40 兔子不成形，已废弃）:
+# L_char/dp (B1 complex geometry from L1=80; legacy 20/40 does not resolve bunny, deprecated):
 #   L1=80, L2=160, L3=320, L4=640, L5=1280
-# 默认 iterations: smoke=100, else=1000
+# Default iterations: smoke=100, else=1000
 # Geometry: frozen StanfordBunny_fixed.stl (sha256 a1b1badb...)
 # GPU: CUDA_VISIBLE_DEVICES=1
 set -eo pipefail
 LEVEL=${1:?level L1..L5}
 DEVICE=${2:?device gpu_fp32|cpu_fp32|cpu_fp64}
 MODE=${3:?mode benchmark|validate|showcase|smoke}
-ROOT=/home/yongchuan/SPHinXsys-gpu-paper
-DISC=$ROOT/docs/gpu_paper_discussion
+ROOT=${ROOT:-${GPU_PAPER_ROOT:-/home/yongchuan/SPHinXsys-gpu-paper}}
+DISC=${DISC:-$ROOT/docs/gpu_paper_discussion}
 case "$LEVEL" in
   L1) DH=80 ;;
   L2) DH=160 ;;
@@ -21,14 +21,21 @@ case "$LEVEL" in
 esac
 case "$DEVICE" in
   gpu_fp32)
-    BINDIR=$ROOT/build/tests/extra_source_and_tests/3d_examples/test_3d_gpu_paper_b1_particle_relaxation/bin
+    EXPECT_BACKEND=gpu
+    BINDIR=$ROOT/build_gpu_fp32_r5/tests/extra_source_and_tests/3d_examples/test_3d_gpu_paper_b1_particle_relaxation/bin
+    [[ -x "$BINDIR/test_3d_gpu_paper_b1_particle_relaxation" ]] || \
+      BINDIR=$ROOT/build/tests/extra_source_and_tests/3d_examples/test_3d_gpu_paper_b1_particle_relaxation/bin
     NEED_ONEAPI=1
     ;;
   cpu_fp32)
-    BINDIR=$ROOT/build_cpu_fp32/tests/extra_source_and_tests/3d_examples/test_3d_gpu_paper_b1_particle_relaxation/bin
+    EXPECT_BACKEND=cpu
+    BINDIR=$ROOT/build_cpu_fp32_r5/tests/extra_source_and_tests/3d_examples/test_3d_gpu_paper_b1_particle_relaxation/bin
+    [[ -x "$BINDIR/test_3d_gpu_paper_b1_particle_relaxation" ]] || \
+      BINDIR=$ROOT/build_cpu_fp32/tests/extra_source_and_tests/3d_examples/test_3d_gpu_paper_b1_particle_relaxation/bin
     NEED_ONEAPI=0
     ;;
   cpu_fp64)
+    EXPECT_BACKEND=cpu
     BINDIR=$ROOT/build_cpu_fp64/tests/extra_source_and_tests/3d_examples/test_3d_gpu_paper_b1_particle_relaxation/bin
     NEED_ONEAPI=0
     ;;
@@ -59,9 +66,13 @@ case "$MODE" in
 esac
 
 RUN_SUFFIX=${RUN_SUFFIX:-r01}
-RUN_ID=B1_${LEVEL}_${DEVICE}_${MODE}_${RUN_SUFFIX}
+THREAD_TAG=""
+if [[ -n "${GPU_PAPER_NUM_THREADS:-}" ]]; then
+  THREAD_TAG=_t${GPU_PAPER_NUM_THREADS}
+fi
+RUN_ID=B1_${LEVEL}_${DEVICE}_${MODE}${THREAD_TAG}_${RUN_SUFFIX}
 RUN=$DISC/results/B1_stanford_bunny/runs/$RUN_ID
-LOG=$DISC/logs/gp_B1_${LEVEL}_${DEVICE}_${MODE}_${RUN_SUFFIX}.log
+LOG=$DISC/logs/gp_B1_${LEVEL}_${DEVICE}_${MODE}${THREAD_TAG}_${RUN_SUFFIX}.log
 mkdir -p "$RUN" "$(dirname "$LOG")"
 
 if [[ ! -x "$BIN" ]]; then
@@ -88,14 +99,16 @@ fi
 export GPU_PAPER_RUN_ID=$RUN_ID
 export GPU_PAPER_MODE=$MODE
 export GPU_PAPER_RUN_DIR=$RUN
+export GPU_PAPER_EXPECT_BACKEND=${EXPECT_BACKEND:-}
 export GPU_PAPER_DH_OVER_DP=$DH
 export GPU_PAPER_RELAX_ITERS=$RELAX_ITERS
 export GPU_PAPER_ENABLE_VTP=$VTP
 export GPU_PAPER_SCHEDULE_JSON=$SCHED
+# optional: GPU_PAPER_NUM_THREADS=64 for CPU baseline
 
 {
   echo "START:$(date -Is)"
-  echo "RUN_ID=$RUN_ID LEVEL=$LEVEL DEVICE=$DEVICE MODE=$MODE L_over_dp=$DH VTP=$VTP RELAX_ITERS=$RELAX_ITERS"
+  echo "RUN_ID=$RUN_ID LEVEL=$LEVEL DEVICE=$DEVICE MODE=$MODE L_over_dp=$DH VTP=$VTP RELAX_ITERS=$RELAX_ITERS GPU_PAPER_NUM_THREADS=${GPU_PAPER_NUM_THREADS:-unset}"
   echo "BIN=$BIN"
   echo "STL=$BINDIR/input/StanfordBunny_fixed.stl sha256=$(sha256sum "$BINDIR/input/StanfordBunny_fixed.stl" | awk '{print $1}')"
   echo "NOTE: B1 Stanford bunny unmodified STL solid body-fitted + staged timing (levelset/particle_gen/relax); coordinate=iteration"
@@ -113,4 +126,8 @@ else
 fi
 set -e
 echo "EXIT:${rc}" | tee -a "$LOG"
-exit "$rc"
+# R5 hard gate: NaN / identity / assets (E03/E04)
+DISC_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+set +e
+bash "$DISC_SCRIPTS/post_validate_run.sh" "$RUN" "$LOG" "$rc"
+exit $?

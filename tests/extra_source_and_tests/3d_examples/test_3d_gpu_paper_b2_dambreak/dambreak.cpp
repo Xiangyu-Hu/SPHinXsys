@@ -4,14 +4,16 @@
  * @details Duration V2 End_Time=10; LH/dp L1..L5; benchmark window51 / validate denser probes.
  * @note    Geometry matches CPC appendix (DL=5.366, DH=2, DW=0.5, probe y=0.2 mid-width).
  */
-#include "gpu_paper_recording.h"
 #include "sphinxsys.h"
+#include "gpu_paper_host_sync.h"
+#include "gpu_paper_recording.h"
 #include "gpu_paper_sycl_group.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
+#include <thread>
 using namespace SPH;
 using namespace sphinxsys_gpu_paper;
 //----------------------------------------------------------------------
@@ -78,11 +80,13 @@ StdVec<Vecd> createObservationPoints()
 
 int main(int ac, char *av[])
 {
+    assertGpuPaperBackendIdentity();
     applyResolutionFromEnv();
     applyGpuPaperSyclGroupFromEnv();
+    const size_t num_threads = gpuPaperNumThreadsFromEnv();
 
     BoundingBoxd system_domain_bounds(Vecd(-BW, -BW, -BW), Vecd(DL + BW, DH + BW, DW + BW));
-    SPHSystem sph_system(system_domain_bounds, global_resolution);
+    SPHSystem sph_system(system_domain_bounds, global_resolution, num_threads);
 #ifdef BOOST_AVAILABLE
     sph_system.handleCommandlineOptions(ac, av);
 #endif
@@ -164,6 +168,8 @@ int main(int ac, char *av[])
     recorder.setMeta("global_resolution", std::to_string(global_resolution));
     recorder.setMeta("LH_over_dp", std::to_string(lh_over_dp));
     recorder.setMeta("sycl_work_group_size", gpuPaperGroupMetaString());
+    recorder.setMeta("tbb_max_allowed_parallelism", std::to_string(num_threads));
+    recorder.setMeta("hardware_concurrency", std::to_string(std::thread::hardware_concurrency()));
     recorder.setMeta("backend",
 #if SPHINXSYS_USE_SYCL
                      "sycl_gpu"
@@ -222,11 +228,13 @@ int main(int ac, char *av[])
         fluid_observer_contact_relation.exec();
         fluid_observer_pressure.writeToFile(0);
         record_water_mechanical_energy.writeToFile(0);
+        prepareNamedRealForHost(fluid_observer.getBaseParticles(), "Pressure");
         auto p_obs = fluid_observer.getBaseParticles().getVariableDataByName<Real>("Pressure");
         Real mech_e = 0.0;
         {
             auto &bp = water_block.getBaseParticles();
             size_t n = bp.TotalRealParticles();
+            prepareFluidStateForHost(bp);
             auto pos = bp.getVariableDataByName<Vecd>("Position");
             auto vel = bp.getVariableDataByName<Vecd>("Velocity");
             auto mass = bp.getVariableDataByName<Real>("Mass");

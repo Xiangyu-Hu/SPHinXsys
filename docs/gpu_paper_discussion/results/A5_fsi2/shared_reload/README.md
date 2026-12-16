@@ -1,13 +1,13 @@
-# A5 shared Reload（不入库）
+# A5 shared Reload (not in Git)
 
-`L1|L2|L3/Reload.xml` 由 **relax** 生成，用于三端对齐初值；**不要提交 Git**。
+`L1|L2|L3/Reload.xml` is produced by **relax** for aligned initial state across backends; **do not commit to Git**.
 
-生成并发布示例：
+Generate and publish example:
 
 ```bash
 env RUN_SUFFIX=share01 GPU_PAPER_PUBLISH_SHARED_RELOAD=1 \
   bash docs/gpu_paper_discussion/scripts/run_a5.sh L2 gpu_fp32 relax
 ```
 
-缺文件时，`run_a5.sh` 在 smoke/validate 前也会自动先 relax。
-详见同级 `../NOTES.md`。
+If missing, `run_a5.sh` auto-runs relax before smoke/validate.
+See sibling `../NOTES.md`.

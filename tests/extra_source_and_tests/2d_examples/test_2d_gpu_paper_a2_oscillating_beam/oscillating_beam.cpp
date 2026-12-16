@@ -4,14 +4,28 @@
  * @details Duration V2 T=2 s; tip probes + kinetic energy; VTP on bound field schedule.
  * @note    GPU paper experiment (docs/gpu_paper_discussion).
  */
-#include "gpu_paper_recording.h"
 #include "sphinxsys.h"
+#include "gpu_paper_host_sync.h"
+#include "gpu_paper_recording.h"
+#include "gpu_paper_sycl_group.h"
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
 using namespace SPH;
 using namespace sphinxsys_gpu_paper;
+
+/** SVK strain-energy density from Green–Lagrange E; W = (λ/2)(tr E)^2 + G (E:E). */
+inline Real svkStrainEnergyDensity(const Matd &F, Real lambda0, Real G0)
+{
+    const Matd E = Real(0.5) * (F.transpose() * F - Matd::Identity());
+    const Real trE = E.trace();
+    Real EE = 0.0;
+    for (int a = 0; a < Dimensions; ++a)
+        for (int b = 0; b < Dimensions; ++b)
+            EE += E(a, b) * E(a, b);
+    return Real(0.5) * lambda0 * trE * trE + G0 * EE;
+}
 
 //----------------------------------------------------------------------
 // Geometry / material (ENOG-matched source values; algorithm may differ).
@@ -74,8 +88,11 @@ class LinearProfile : public ReturnFunction<Vecd>
 int main(int ac, char *av[])
 {
     applyResolutionFromEnv();
+    assertGpuPaperBackendIdentity();
+    applyGpuPaperSyclGroupFromEnv();
+    const size_t num_threads = gpuPaperNumThreadsFromEnv();
 
-    SPHSystem sph_system(system_domain_bounds, global_resolution);
+    SPHSystem sph_system(system_domain_bounds, global_resolution, num_threads);
 #ifdef BOOST_AVAILABLE
     sph_system.handleCommandlineOptions(ac, av);
 #endif
@@ -176,6 +193,8 @@ int main(int ac, char *av[])
     recorder.setMeta("rho0_s", std::to_string(rho0_s));
     recorder.setMeta("vf", std::to_string(vf));
     recorder.setMeta("schedule_json", schedule_path);
+    recorder.setMeta("tbb_max_allowed_parallelism", std::to_string(num_threads));
+    recorder.setMeta("strain_energy_model", "SVK_from_DeformationGradient_host");
     recorder.writeHeaders();
     recorder.addTransfer("solver", "unresolved", "na", 0, 0, 0, 0, "not_collected",
                          "no_explicit_transfer_API_in_this_path", "seeded_at_start");
@@ -184,12 +203,12 @@ int main(int ac, char *av[])
     recorder.addKernelProfilePlaceholder("na", "suite_default", "not_collected",
                                          "only_on_B2_B3_profile_window");
     recorder.addEnergyPlaceholder("gpu_window", "not_collected", "needs_valid_telemetry_coverage");
-    recorder.registerMissing({"strain_energy", "not_collected",
-                              "no dedicated CK elastic-energy reduce wired yet; kinetic recorded",
-                              "case_a2", "add elastic energy reduce if required for paper table"});
     recorder.registerMissing({"ENOG_reference_error", "not_collected",
-                              "ENOG period/amplitude digitization not bound into this run",
-                              "case_a2", "post-process tip probes vs ENOG table after formal runs"});
+                              "ENOG digitization comparison deferred to postprocess_a2_tip_metrics.py",
+                              "case_a2", "run tip metrics script; compare to ENOG table separately"});
+
+    const Real G0 = beam_material.ShearModulus();
+    const Real lambda0 = Youngs_modulus * poisson / ((Real(1) + poisson) * (Real(1) - Real(2) * poisson));
 
     std::vector<double> probe_times = loadProbeTimesFromBoundSchedule(schedule_path);
     std::vector<double> field_times = loadFieldTimesFromBoundSchedule(schedule_path);
@@ -210,6 +229,8 @@ int main(int ac, char *av[])
         beam_obs_rel.exec();
         observe_tip_position.writeToFile(0);
         observe_tip_velocity.writeToFile(0);
+        prepareNamedVarForHost<Vecd>(beam_observer.getBaseParticles(), "Position");
+        prepareNamedVarForHost<Vecd>(beam_observer.getBaseParticles(), "Velocity");
         auto tip_pos = beam_observer.getBaseParticles().getVariableDataByName<Vecd>("Position");
         auto tip_vel = beam_observer.getBaseParticles().getVariableDataByName<Vecd>("Velocity");
         Real x = tip_pos[0][0];
@@ -217,6 +238,16 @@ int main(int ac, char *av[])
         Real vx = tip_vel[0][0];
         Real vy = tip_vel[0][1];
         Real ke = kinetic_energy.exec();
+
+        // Constitutive elastic energy from F (host); not fabricated — uses particle DeformationGradient.
+        prepareNamedVarForHost<Matd>(beam_body.getBaseParticles(), "DeformationGradient");
+        prepareNamedVarForHost<Real>(beam_body.getBaseParticles(), "VolumetricMeasure");
+        auto F = beam_body.getBaseParticles().getVariableDataByName<Matd>("DeformationGradient");
+        auto Vol = beam_body.getBaseParticles().getVariableDataByName<Real>("VolumetricMeasure");
+        const size_t n_real = beam_body.getBaseParticles().TotalRealParticles();
+        Real strain_e = 0.0;
+        for (size_t i = 0; i < n_real; ++i)
+            strain_e += svkStrainEnergyDensity(F[i], lambda0, G0) * Vol[i];
 
         auto emit = [&](const std::string &qid, Real value, const std::string &unit)
         {
@@ -237,11 +268,13 @@ int main(int ac, char *av[])
         emit("tip_vx", vx, "m/s");
         emit("tip_vy", vy, "m/s");
         emit("kinetic_energy", ke, "J");
+        emit("strain_energy", strain_e, "J");
+        emit("mechanical_energy_ke_plus_se", ke + strain_e, "J");
 
-        recorder.addDiagnostic(t, "BeamBody", "N_active",
-                               double(beam_body.getBaseParticles().TotalRealParticles()), "1", "measured");
+        recorder.addDiagnostic(t, "BeamBody", "N_active", double(n_real), "1", "measured");
         recorder.addDiagnostic(t, "BeamBody", "tip_y", double(y), "m", "measured");
         recorder.addDiagnostic(t, "BeamBody", "kinetic_energy", double(ke), "J", "measured");
+        recorder.addDiagnostic(t, "BeamBody", "strain_energy", double(strain_e), "J", "measured");
     };
 
     size_t time_steps = 1;

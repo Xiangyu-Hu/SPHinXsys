@@ -36,24 +36,53 @@ PY
 RELOAD_STORE=$DISC/results/C1_gearbox/reload/dp${DP_TAG}
 
 # NOTE: oneAPI setvars.sh exports BIN_DIR=bin64 — never use that name for our paths.
+# Prefer R5 identity trees; fall back to legacy paths with hard gates.
 case "$DEVICE" in
   gpu_fp32)
-    C1_BIN_DIR=$EINSIMO/build/tests/tests_extra/test_3d_gearbox_real_sycl/bin
+    if [[ -d "$EINSIMO/build_gpu_fp32_r5" ]]; then
+      C1_BUILD_ROOT=$EINSIMO/build_gpu_fp32_r5
+    else
+      C1_BUILD_ROOT=$EINSIMO/build
+    fi
+    C1_BIN_DIR=$C1_BUILD_ROOT/tests/tests_extra/test_3d_gearbox_real_sycl/bin
     C1_BIN=$C1_BIN_DIR/test_3d_gearbox_real_sycl
     NEED_ONEAPI=1
     BACKEND_TAG=gpu_fp32
+    EXPECT_BACKEND=gpu
     ;;
   cpu_fp32)
-    C1_BIN_DIR=$EINSIMO/build/tests/tests_extra/test_3d_gearbox_real_cpu/bin
-    C1_BIN=$C1_BIN_DIR/test_3d_gearbox_real_cpu
+    if [[ -d "$EINSIMO/build_cpu_fp32_r5" ]]; then
+      C1_BUILD_ROOT=$EINSIMO/build_cpu_fp32_r5
+      # Host tree may still use *_sycl target name or a dedicated cpu target.
+      if [[ -x "$C1_BUILD_ROOT/tests/tests_extra/test_3d_gearbox_real_cpu/bin/test_3d_gearbox_real_cpu" ]]; then
+        C1_BIN_DIR=$C1_BUILD_ROOT/tests/tests_extra/test_3d_gearbox_real_cpu/bin
+        C1_BIN=$C1_BIN_DIR/test_3d_gearbox_real_cpu
+      else
+        C1_BIN_DIR=$C1_BUILD_ROOT/tests/tests_extra/test_3d_gearbox_real_sycl/bin
+        C1_BIN=$C1_BIN_DIR/test_3d_gearbox_real_sycl
+      fi
+    else
+      C1_BUILD_ROOT=$EINSIMO/build
+      C1_BIN_DIR=$C1_BUILD_ROOT/tests/tests_extra/test_3d_gearbox_real_cpu/bin
+      C1_BIN=$C1_BIN_DIR/test_3d_gearbox_real_cpu
+    fi
     NEED_ONEAPI=1
     BACKEND_TAG=cpu_fp32
+    EXPECT_BACKEND=cpu
     ;;
   *)
     echo "bad DEVICE=$DEVICE (gpu_fp32|cpu_fp32)"
     exit 2
     ;;
 esac
+
+# Hard identity gate on CMakeCache (E04): never trust target/_cpu name alone.
+ID_SCRIPT=$DISC/scripts/assert_build_identity.sh
+if [[ -x "$ID_SCRIPT" ]]; then
+  "$ID_SCRIPT" "$C1_BUILD_ROOT" "$EXPECT_BACKEND" fp32
+else
+  echo "WARN: missing $ID_SCRIPT — CMake identity not checked"
+fi
 
 C1_BIN_RELOAD=$C1_BIN_DIR/reload
 
@@ -172,6 +201,7 @@ export GPU_PAPER_MODE=$MODE
 export GPU_PAPER_RUN_DIR=$RUN
 export GPU_PAPER_END_TIME=$END_TIME
 export GPU_PAPER_RESOLUTION=$RESOLUTION
+export GPU_PAPER_EXPECT_BACKEND=$EXPECT_BACKEND
 
 if [[ "$DO_RELOAD" == "1" ]]; then
   stage_reload_from_store | tee -a "$LOG"
@@ -257,4 +287,8 @@ if [[ "$DO_RELAX" != "1" && -d "$C1_BIN_DIR" ]]; then
 fi
 
 echo "EXIT:${rc}" | tee -a "$LOG"
-exit "$rc"
+# R5 hard gate: NaN / identity / assets (E03/E04)
+DISC_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+set +e
+bash "$DISC_SCRIPTS/post_validate_run.sh" "$RUN" "$LOG" "$rc"
+exit $?

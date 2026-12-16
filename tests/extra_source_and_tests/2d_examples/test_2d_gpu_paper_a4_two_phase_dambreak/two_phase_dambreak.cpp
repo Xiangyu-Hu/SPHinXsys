@@ -7,6 +7,8 @@
 #include "gpu_paper_recording.h"
 #include "near_wall_boundary.hpp"
 #include "sphinxsys.h"
+#include "gpu_paper_host_sync.h"
+#include "gpu_paper_sycl_group.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -119,9 +121,12 @@ class BuoyancyForce<Contact<WithUpdate, Parameters...>>
 //----------------------------------------------------------------------
 int main(int ac, char *av[])
 {
+    assertGpuPaperBackendIdentity();
+    applyGpuPaperSyclGroupFromEnv();
+    const size_t num_threads = gpuPaperNumThreadsFromEnv();
     applyResolutionFromEnv();
 
-    SPHSystem sph_system(system_domain_bounds, particle_spacing_ref);
+    SPHSystem sph_system(system_domain_bounds, particle_spacing_ref, num_threads);
 #ifdef BOOST_AVAILABLE
     sph_system.handleCommandlineOptions(ac, av);
 #endif
@@ -292,6 +297,7 @@ int main(int ac, char *av[])
 #endif
     );
     recorder.setMeta("end_time", std::to_string(total_physical_time));
+    recorder.setMeta("tbb_max_allowed_parallelism", std::to_string(num_threads));
     recorder.setMeta("DL", std::to_string(DL));
     recorder.setMeta("DH", std::to_string(DH));
     recorder.setMeta("LL", std::to_string(LL));
@@ -351,6 +357,7 @@ int main(int ac, char *av[])
         rho_dev_max = 0.0;
         auto &bp = body.getBaseParticles();
         size_t n = bp.TotalRealParticles();
+        prepareFluidStateForHost(bp);
         auto pos = bp.getVariableDataByName<Vecd>("Position");
         auto vel = bp.getVariableDataByName<Vecd>("Velocity");
         auto mass = bp.getVariableDataByName<Real>("Mass");
@@ -373,6 +380,7 @@ int main(int ac, char *av[])
     {
         water_observer_contact_relation.exec();
         observe_pressure.writeToFile(0);
+        prepareNamedRealForHost(water_observer.getBaseParticles(), "Pressure");
         auto p_obs = water_observer.getBaseParticles().getVariableDataByName<Real>("Pressure");
         Real pressure = p_obs[0];
         Real mech_e = water_mechanical_energy.exec();

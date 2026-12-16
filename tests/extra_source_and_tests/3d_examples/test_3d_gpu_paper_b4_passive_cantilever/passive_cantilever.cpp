@@ -8,11 +8,13 @@
  */
 #include "gpu_paper_recording.h"
 #include "sphinxsys.h"
+#include "gpu_paper_host_sync.h"
 #include "gpu_paper_sycl_group.h"
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
+#include <thread>
 
 using namespace SPH;
 using namespace sphinxsys_gpu_paper;
@@ -61,11 +63,13 @@ void applyResolutionFromEnv()
 
 int main(int ac, char *av[])
 {
+    assertGpuPaperBackendIdentity();
     applyResolutionFromEnv();
     applyGpuPaperSyclGroupFromEnv();
+    const size_t num_threads = gpuPaperNumThreadsFromEnv();
 
     BoundingBoxd system_domain_bounds(domain_lower_bound, domain_upper_bound);
-    SPHSystem sph_system(system_domain_bounds, particle_spacing_ref);
+    SPHSystem sph_system(system_domain_bounds, particle_spacing_ref, num_threads);
 #ifdef BOOST_AVAILABLE
     sph_system.handleCommandlineOptions(ac, av);
 #endif
@@ -145,6 +149,8 @@ int main(int ac, char *av[])
     recorder.setMeta("PH_over_dp", std::to_string(ph_over_dp));
     recorder.setMeta("sycl_work_group_size", gpuPaperGroupMetaString());
     recorder.setMeta("N_particles_lattice", std::to_string(n_particles));
+    recorder.setMeta("tbb_max_allowed_parallelism", std::to_string(num_threads));
+    recorder.setMeta("hardware_concurrency", std::to_string(std::thread::hardware_concurrency()));
     recorder.setMeta("backend",
 #if SPHINXSYS_USE_SYCL
                      "sycl_ck_gpu"

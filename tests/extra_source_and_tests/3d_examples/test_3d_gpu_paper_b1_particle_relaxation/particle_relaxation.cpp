@@ -9,8 +9,10 @@
  *            (4) Relaxation iterations
  *          Domain bounds from this bunny's AABB + kernel pad (not triangle_prism).
  */
-#include "gpu_paper_recording.h"
 #include "sphinxsys.h"
+#include "gpu_paper_host_sync.h"
+#include "gpu_paper_recording.h"
+#include "gpu_paper_sycl_group.h"
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -112,12 +114,16 @@ int main(int ac, char *av[])
               << "[B1] L_char/dp=" << l_over_dp << " dp=" << particle_spacing
               << " relax_iters=" << relax_iterations << "\n";
 
+    assertGpuPaperBackendIdentity();
+    applyGpuPaperSyclGroupFromEnv();
+    const size_t num_threads = gpuPaperNumThreadsFromEnv();
+
     auto wall_all0 = Clock::now();
 
     // ---- (1) STL / shape / system setup ----
     auto t_init0 = Clock::now();
     BoundingBoxd system_domain_bounds(domain_lower_bound, domain_upper_bound);
-    SPHSystem sph_system(system_domain_bounds, particle_spacing);
+    SPHSystem sph_system(system_domain_bounds, particle_spacing, num_threads);
 #ifdef BOOST_AVAILABLE
     sph_system.handleCommandlineOptions(ac, av);
 #endif
@@ -201,6 +207,7 @@ int main(int ac, char *av[])
                      "cpu_ck"
 #endif
     );
+    recorder.setMeta("tbb_max_allowed_parallelism", std::to_string(num_threads));
     recorder.setMeta("api", "SPHSolver_RelaxationCK_LevelSet_BunnySolid");
     recorder.setMeta("schedule_json", schedule_path);
     recorder.setMeta("enable_vtp", enable_vtp ? "1" : "0");

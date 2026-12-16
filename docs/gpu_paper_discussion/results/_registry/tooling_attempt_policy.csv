@@ -1,0 +1,9 @@
+metric_id,metric,attempt_when,attempt_method,success_status,failure_status,failure_reason_template,blocks_formal_runs
+M13,kernel_profile_nsight,B2/B3 L3 short profile window only,nsight-compute or equivalent if installed; save raw report path,measured,permission_denied|unsupported|not_collected,tool_missing_or_permission; keep missing_metrics row,no
+M07,transfer_timing_detail,all B/C; detail on profile,host timers around known H2D/D2H if exposed; else not_collected,measured,not_collected,no_explicit_transfer_API_in_path,no
+M07b,sync_timing_detail,all B/C; detail on profile,attribute wait_and_throw host time where identifiable; do not double-count into wall_solver,measured,not_collected,wait_fused_in_kernel_launch_path,no
+M15,telemetry_1s,all GPU runs,nvidia-smi -i 1 query loop 1s into telemetry.csv,measured,not_collected,external_sampler_not_started,no
+M16,gpu_energy_integral_J,representative matched windows only,integrate telemetry power if coverage_ratio acceptable,derived,not_collected,insufficient_power_coverage,no
+M16b,cpu_package_energy_J,CPU baseline representative,RAPL/perf if permitted,measured,permission_denied,no_rapl_permission,no
+M19,roofline,optional profile only,needs trusted flop/byte counts,measured,not_applicable,no_trusted_op_counts,no
+M20,multi_gpu_cross_vendor_cross_sph,never,out of scope,not_applicable,not_applicable,campaign_scope,no

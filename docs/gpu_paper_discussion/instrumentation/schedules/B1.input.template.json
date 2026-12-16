@@ -18,5 +18,5 @@
   "include_startup_health": false,
   "field_enabled": true,
   "mode": "showcase",
-  "_notice": "必须现场填真实值；benchmark覆盖probe_policy=window51（B1 iterations100），field_enabled=false；A3伪时间可改iteration并填iterations"
+  "_notice": "Fill real values on site; benchmark overrides probe_policy=window51 (B1 iterations100), field_enabled=false; for A3 pseudo-time change iteration and set iterations"
 }

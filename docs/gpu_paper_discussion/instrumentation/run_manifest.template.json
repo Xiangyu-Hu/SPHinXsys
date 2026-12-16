@@ -42,7 +42,7 @@
   "timing_method": null,
   "profiling_enabled": null,
   "run_status": null,
-  "_template_notice": "模板不是实测；null不得替换成0。必要字段preflight填实值；NA须原因。",
+  "_template_notice": "Template is not measured data; do not replace null with 0. Required fields must be filled with real values at preflight; NA requires a reason.",
   "schema_version": "3.0",
   "record_kind": "template",
   "attempt_id": null,

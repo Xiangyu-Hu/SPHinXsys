@@ -1058,3 +1058,13 @@ build_test/
 # Local GPU-paper build trees (never commit)
 build_cpu_*/
 build_gpu_*/
+
+# GPU-paper discussion: never track distribution packs / archives
+docs/gpu_paper_discussion/**/*.zip
+docs/gpu_paper_discussion/**/*.tgz
+docs/gpu_paper_discussion/releases/
+
+# GPU-paper: allow host draft markdown under results/*/releases/
+# (VisualStudio template ignores [Rr]eleases/ globally)
+!docs/gpu_paper_discussion/results/*/releases/
+!docs/gpu_paper_discussion/results/*/releases/*.md

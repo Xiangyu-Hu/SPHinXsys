@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Usage: run_b2.sh <L1|L2|L3|L4|L5> <gpu_fp32|cpu_fp32|cpu_fp64> <benchmark|validate|showcase|smoke> [END_TIME]
-# LH/dp: L1=10,L2=20,L3=40,L4=80,L5=160；默认 End_Time=10；smoke 可传短终点
+# LH/dp: L1=10,L2=20,L3=40,L4=80,L5=160; default End_Time=10; smoke may pass shorter end time
 # stdout+log via tee
 set -eo pipefail
 LEVEL=${1:?level L1..L5}
 DEVICE=${2:?device gpu_fp32|cpu_fp32|cpu_fp64}
 MODE=${3:?mode benchmark|validate|showcase|smoke}
 END_TIME=${4:-10}
-ROOT=/home/yongchuan/SPHinXsys-gpu-paper
-DISC=$ROOT/docs/gpu_paper_discussion
+ROOT=${ROOT:-${GPU_PAPER_ROOT:-/home/yongchuan/SPHinXsys-gpu-paper}}
+DISC=${DISC:-$ROOT/docs/gpu_paper_discussion}
 case "$LEVEL" in
   L1) DH=10 ;;
   L2) DH=20 ;;
@@ -19,16 +19,21 @@ case "$LEVEL" in
 esac
 case "$DEVICE" in
   gpu_fp32)
-    BIN=$ROOT/build/tests/extra_source_and_tests/3d_examples/test_3d_gpu_paper_b2_dambreak/bin/test_3d_gpu_paper_b2_dambreak
+    BIN=$ROOT/build_gpu_fp32_r5/tests/extra_source_and_tests/3d_examples/test_3d_gpu_paper_b2_dambreak/bin/test_3d_gpu_paper_b2_dambreak
+    [[ -x "$BIN" ]] || BIN=$ROOT/build/tests/extra_source_and_tests/3d_examples/test_3d_gpu_paper_b2_dambreak/bin/test_3d_gpu_paper_b2_dambreak
     NEED_ONEAPI=1
+    EXPECT_BACKEND=gpu
     ;;
   cpu_fp32)
-    BIN=$ROOT/build_cpu_fp32/tests/extra_source_and_tests/3d_examples/test_3d_gpu_paper_b2_dambreak/bin/test_3d_gpu_paper_b2_dambreak
+    BIN=$ROOT/build_cpu_fp32_r5/tests/extra_source_and_tests/3d_examples/test_3d_gpu_paper_b2_dambreak/bin/test_3d_gpu_paper_b2_dambreak
+    [[ -x "$BIN" ]] || BIN=$ROOT/build_cpu_fp32/tests/extra_source_and_tests/3d_examples/test_3d_gpu_paper_b2_dambreak/bin/test_3d_gpu_paper_b2_dambreak
     NEED_ONEAPI=0
+    EXPECT_BACKEND=cpu
     ;;
   cpu_fp64)
     BIN=$ROOT/build_cpu_fp64/tests/extra_source_and_tests/3d_examples/test_3d_gpu_paper_b2_dambreak/bin/test_3d_gpu_paper_b2_dambreak
     NEED_ONEAPI=0
+    EXPECT_BACKEND=cpu
     ;;
   *) echo "bad DEVICE=$DEVICE"; exit 2 ;;
 esac
@@ -82,6 +87,7 @@ export GPU_PAPER_END_TIME=$END_TIME
 export GPU_PAPER_DH_OVER_DP=$DH
 export GPU_PAPER_ENABLE_VTP=$VTP
 export GPU_PAPER_SCHEDULE_JSON=$SCHED
+export GPU_PAPER_EXPECT_BACKEND=$EXPECT_BACKEND
 # optional: GPU_PAPER_GROUP=32|64|128|256 (SYCL work-group); leave unset for default
 
 {
@@ -104,4 +110,8 @@ else
 fi
 set -e
 echo "EXIT:${rc}" | tee -a "$LOG"
-exit "$rc"
+# R5 hard gate: NaN / identity / assets (E03/E04)
+DISC_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+set +e
+bash "$DISC_SCRIPTS/post_validate_run.sh" "$RUN" "$LOG" "$rc"
+exit $?

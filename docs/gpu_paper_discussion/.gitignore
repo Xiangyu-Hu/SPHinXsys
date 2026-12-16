@@ -1,11 +1,16 @@
 # Huge intermediate bunny dumps — keep B1_particle_relaxation instead
-results/B1_stanford_bunny/
+# Ignore contents, then allow notes / host drafts / schedules only
+results/B1_stanford_bunny/**
+!results/B1_stanford_bunny/NOTES.md
+!results/B1_stanford_bunny/releases/
+!results/B1_stanford_bunny/releases/**
+!results/B1_stanford_bunny/schedules/
+!results/B1_stanford_bunny/schedules/**
 
 # Local build trees if ever placed under discussion
 build_*/
 **/bin/
 **/CMakeFiles/
-archives/*.tgz
 
 # Calculation products — keep local / SSH only; do not commit
 results/*/runs/
@@ -13,12 +18,25 @@ results/*/reload/
 results/**/runs/
 results/**/reload/
 logs/
+
+# Distribution packs / archives — never track (ship outside git)
+*.zip
+*.tgz
 archives/*.tgz
+archives/*.zip
+releases/
+releases/**
+
+# But keep case host-draft markdown under results/*/releases/
+# (parent repo .gitignore also un-ignores these against [Rr]eleases/)
+!results/*/releases/
+!results/*/releases/*.md
 
 # Bulky docs assets — not needed to build/run A/B/C cases (keep local if useful)
 main.pdf
 StanfordBunny_fixed.stl
 GPU_PAPER_DEVICE_TASKS_*.zip
+GPU_PAPER_R5_PARALLEL_TASKBOOKS_*.zip
 
 # A5 FSI2 shared Reload.xml — regenerable via relax; do not commit
 results/A5_fsi2/shared_reload/**/Reload.xml

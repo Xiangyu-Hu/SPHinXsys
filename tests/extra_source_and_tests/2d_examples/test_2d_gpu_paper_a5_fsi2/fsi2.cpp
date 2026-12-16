@@ -8,6 +8,8 @@
  */
 #include "fsi2.h"
 #include "gpu_paper_recording.h"
+#include "gpu_paper_host_sync.h"
+#include "gpu_paper_sycl_group.h"
 #include "sphinxsys.h"
 #include <chrono>
 #include <cmath>
@@ -21,10 +23,13 @@ using namespace sphinxsys_gpu_paper;
 
 int main(int ac, char *av[])
 {
+    assertGpuPaperBackendIdentity();
+    applyGpuPaperSyclGroupFromEnv();
+    const size_t num_threads = gpuPaperNumThreadsFromEnv();
     applyGpuPaperResolutionFromEnv();
 
     BoundingBoxd system_domain_bounds(Vec2d(-DL_sponge - BW, -BW), Vec2d(DL + BW, DH + BW));
-    SPHSystem sph_system(system_domain_bounds, global_resolution);
+    SPHSystem sph_system(system_domain_bounds, global_resolution, num_threads);
     // Classic FSI2 defaults: physics starts from relaxed InsertedBody reload.
     sph_system.setRunParticleRelaxation(false);
     sph_system.setReloadParticles(true);
@@ -299,6 +304,7 @@ int main(int ac, char *av[])
     recorder.setMeta("bc_note", "classic_periodic_sponge_replaced_by_emitter_disposer");
     recorder.setMeta("insert_reload", sph_system.ReloadParticles() ? "1" : "0");
     recorder.setMeta("end_time", std::to_string(end_time));
+    recorder.setMeta("tbb_max_allowed_parallelism", std::to_string(num_threads));
     recorder.setMeta("schedule_json", schedule_path);
     recorder.setMeta("enable_vtp", enable_vtp ? "1" : "0");
 

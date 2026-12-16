@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <thread>
 
 #if SPHINXSYS_USE_SYCL
 #include "implementation_sycl.h"
@@ -17,6 +18,31 @@
 
 namespace sphinxsys_gpu_paper
 {
+
+/**
+ * Host TBB thread cap for SPHSystem(..., number_of_threads).
+ * Env: GPU_PAPER_NUM_THREADS (alias GPU_PAPER_THREADS).
+ * Unset → hardware_concurrency() (often 128 logical on this host; paper default CPU baseline is 64).
+ */
+inline size_t gpuPaperNumThreadsFromEnv()
+{
+    size_t n = std::thread::hardware_concurrency();
+    if (n < 1)
+        n = 1;
+    const char *v = std::getenv("GPU_PAPER_NUM_THREADS");
+    if (v == nullptr || v[0] == '\0')
+        v = std::getenv("GPU_PAPER_THREADS");
+    if (v != nullptr && v[0] != '\0')
+    {
+        const long parsed = std::atol(v);
+        if (parsed > 0)
+            n = static_cast<size_t>(parsed);
+    }
+    std::cout << "[gpu_paper] TBB max_allowed_parallelism=" << n
+              << " (GPU_PAPER_NUM_THREADS; hardware_concurrency="
+              << std::thread::hardware_concurrency() << ")\n";
+    return n;
+}
 
 /** Returns the effective work-group size after applying env (0 if CPU / unset path). */
 inline size_t applyGpuPaperSyclGroupFromEnv()
