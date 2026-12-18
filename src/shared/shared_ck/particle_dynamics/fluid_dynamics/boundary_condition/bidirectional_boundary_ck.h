@@ -76,6 +76,7 @@ class BufferInflowInjectionCK : public BaseLocalDynamics<OrientedBoxByCell>
     using MaskKernel = typename GroupManager::MaskKernel;
     using FluidType = typename ConditionType::Fluid;
     using EosKernel = typename FluidType::EosKernel;
+    using ConditionKernel = typename ConditionType::ComputingKernel;
 
   public:
     template <typename... Args>
@@ -102,7 +103,7 @@ class BufferInflowInjectionCK : public BaseLocalDynamics<OrientedBoxByCell>
 
       private:
         EosKernel eos_;
-        ConditionType condition_;
+        ConditionKernel condition_;
         OrientedBox *oriented_box_;
         UnsignedInt *total_real_particles_;
         SpawnRealParticleKernel spawn_real_particle_;
@@ -194,6 +195,7 @@ class PressureVelocityCondition : public BaseLocalDynamics<OrientedBoxByCell>,
                                   public BaseStateCondition
 {
     using CorrectionKernel = typename KernelCorrectionType::ComputingKernel;
+    using ConditionKernel = typename ConditionType::ComputingKernel;
 
   public:
     template <typename... Args>
@@ -209,7 +211,7 @@ class PressureVelocityCondition : public BaseLocalDynamics<OrientedBoxByCell>,
       protected:
         OrientedBox *oriented_box_;
         CorrectionKernel correction_kernel_;
-        ConditionType condition_;
+        ConditionKernel condition_;
         Real *physical_time_;
         Vecd *kernel_gradient_integral_;
         int axis_;
@@ -219,7 +221,7 @@ class PressureVelocityCondition : public BaseLocalDynamics<OrientedBoxByCell>,
   protected:
     SingleVariable<OrientedBox> *sv_oriented_box_;
     KernelCorrectionType kernel_correction_method_;
-    ConditionType condition_;
+    ConditionType condition_method_;
     SingleVariable<Real> *sv_physical_time_;
     DiscreteVariable<Vecd> *dv_kernel_gradient_integral_;
 };

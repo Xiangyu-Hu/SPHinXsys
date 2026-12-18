@@ -56,26 +56,57 @@ class BaseStateCondition
     DiscreteVariable<Real> *dv_p_, *dv_rho_;
 };
 
+/**
+ * The conditions used by the bidirectional boundary have two layers.
+ * The outer class is constructed on host from the particles (followed by its own parameters)
+ * and may hold single or discrete variables.
+ * The inner ComputingKernel is constructed from the outer one with the execution policy
+ * when the computing begins, so that it can hold the delegated data of these variables.
+ */
 template <class FluidType>
-struct PressurePrescribed
+class PressurePrescribed
 {
+  public:
     typedef FluidType Fluid;
-    Real target_pressure_;
-    PressurePrescribed(Real target_pressure) : target_pressure_(target_pressure) {};
-    Real getPressure(const Real &input_pressure, Real time) { return target_pressure_; };
-    Real getAxisVelocity(const Vecd &input_position, const Real &input_axis_velocity, Real time)
+    PressurePrescribed(BaseParticles *particles, Real target_pressure)
+        : target_pressure_(target_pressure) {};
+
+    class ComputingKernel
     {
-        return input_axis_velocity;
+      public:
+        template <class ExecutionPolicy, class EncloserType>
+        ComputingKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser)
+            : target_pressure_(encloser.target_pressure_){};
+        Real getPressure(const Real &input_pressure, Real time) { return target_pressure_; };
+        Real getAxisVelocity(const Vecd &input_position, const Real &input_axis_velocity, Real time)
+        {
+            return input_axis_velocity;
+        };
+
+      protected:
+        Real target_pressure_;
     };
+
+  protected:
+    Real target_pressure_;
 };
 
 template <class FluidType>
-struct VelocityPrescribed
+class VelocityPrescribed
 {
+  public:
     typedef FluidType Fluid;
-    Real getPressure(const Real &input_pressure, Real time) { return input_pressure; };
-    // Real operator()(const Vecd &input_position, const Real &input_axis_velocity, Real time)
-    // to be implemented in derived class
+    VelocityPrescribed(BaseParticles *particles) {};
+
+    class ComputingKernel
+    {
+      public:
+        template <class ExecutionPolicy, class EncloserType>
+        ComputingKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser) {};
+        Real getPressure(const Real &input_pressure, Real time) { return input_pressure; };
+        // Real getAxisVelocity(const Vecd &input_position, const Real &input_axis_velocity, Real time)
+        // to be implemented in the computing kernel of derived class
+    };
 };
 
 struct ConstantInflowSpeed
