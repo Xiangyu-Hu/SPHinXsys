@@ -20,8 +20,10 @@
  *   - *CK classes    : particle dynamics written in the CK style (kernel executed per particle).
  *   - main()         : bodies, dynamics registration and the FLIP time loop.
  *
- * Not included yet: velocity extrapolation into air, particle reseeding, RK2 advection,
- * a preconditioner for the CG solver, and a parallel (CK) version of the grid operations.
+ * Not included: velocity extrapolation into the air cells, a second-order advection (a test with
+ * the grid velocity and without extrapolation increased the energy loss) and a preconditioner
+ * for the CG solver. All grid operations and particle dynamics are CK kernels; they were only
+ * run on the CPU (ParallelPolicy).
  */
 #include "sphinxsys.h"
 
@@ -42,6 +44,13 @@ Real rho0_f = 1.0;                       /**< Reference density of fluid. */
 Real gravity_g = 1.0;                    /**< Gravity. */
 Real U_ref = 2.0 * sqrt(gravity_g * LH); /**< Characteristic velocity. */
 Real c_f = 10.0 * U_ref;                 /**< Artificial sound speed (only needed to define the fluid material). */
+//----------------------------------------------------------------------
+//	Parameters of the FLIP method.
+//----------------------------------------------------------------------
+Real flip_fraction = 0.95;  /**< Share of FLIP in the FLIP/PIC blend (1 = pure FLIP, 0 = pure PIC). */
+Real cfl_number = 0.25;     /**< CFL number of the time step. */
+Real drift_gain = 0.2;      /**< Density correction: fraction of the particle excess removed per step (0 = off). */
+Real drift_threshold = 0.2; /**< Density correction: relative excess tolerated before the correction acts. */
 //----------------------------------------------------------------------
 //	Parameters for the shapes.
 //----------------------------------------------------------------------
@@ -806,26 +815,16 @@ int main(int ac, char *av[])
     //----------------------------------------------------------------------
     // MAC grid with cell size about twice the particle spacing (about 4 particles per cell in 2D).
     MacGrid mac_grid(DL, DH, 2.0 * particle_spacing_ref);
-    // Density correction. The gain is read from the environment variable FLIP_DRIFT_GAIN
-    // (temporary, for tuning); 0 = off. Rest value = particles per cell of the initial lattice.
-    Real drift_gain = 0.2;
-    if (const char *gain_text = std::getenv("FLIP_DRIFT_GAIN"))
-        drift_gain = std::atof(gain_text);
+    // Density correction against the compression of the particles (parameters at the top of the file).
+    // The rest value is the number of particles per cell of the initial lattice.
     Real rest_count = (mac_grid.dx() / particle_spacing_ref) * (mac_grid.dx() / particle_spacing_ref);
-    Real drift_threshold = 0.2;
-    if (const char *threshold_text = std::getenv("FLIP_DRIFT_THRESHOLD"))
-        drift_threshold = std::atof(threshold_text);
     mac_grid.setDriftCorrection(drift_gain, rest_count, drift_threshold);
-    // CFL number of the time step (temporary, for tuning): read from FLIP_CFL, default 0.25.
-    Real cfl = 0.25;
-    if (const char *cfl_text = std::getenv("FLIP_CFL"))
-        cfl = std::atof(cfl_text);
     // Classification of the cells (Air / Fluid / Solid) from the particle positions.
     auto &classify_cells = main_methods.addStateDynamics<ClassifyCellsCK>(water_block, mac_grid);
     // Particle-to-grid transfer.
     auto &particles_to_grid = main_methods.addStateDynamics<ParticlesToGridCK>(water_block, mac_grid);
     // Grid-to-particle transfer with the FLIP/PIC blend: 95 % FLIP and 5 % PIC.
-    auto &grid_to_particles = main_methods.addStateDynamics<GridToParticlesCK>(water_block, mac_grid, 0.95);
+    auto &grid_to_particles = main_methods.addStateDynamics<GridToParticlesCK>(water_block, mac_grid, flip_fraction);
     // Particle motion inside the tank (from (0, 0) to (DL, DH)).
     auto &move_particles = main_methods.addStateDynamics<MoveParticlesCK>(water_block, Vecd(0.0, 0.0), Vecd(DL, DH), 0.001 * mac_grid.dx());
     // Maximum particle speed for the CFL time step (parallel reduction).
@@ -867,7 +866,7 @@ int main(int ac, char *av[])
     {
         // Time step from a CFL condition: no particle should cross more than half a cell per step.
         Real v_max = max_speed.exec();
-        Real dt = cfl * mac_grid.dx() / (v_max + std::sqrt(gravity_g * mac_grid.dx()));
+        Real dt = cfl_number * mac_grid.dx() / (v_max + std::sqrt(gravity_g * mac_grid.dx()));
 
         classify_cells.exec();                // 1. cells with water, from the particle positions
         particles_to_grid.exec();             // 2. particle velocities to the grid (keeps a copy)
