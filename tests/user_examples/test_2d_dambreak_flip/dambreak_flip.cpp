@@ -1,7 +1,6 @@
 /**
  * @file dambreak_flip.cpp
  * @brief 2D dam break in a closed tank with the FLIP method on a staggered MAC grid (SPHinXsys CK API).
- *        First working version (work in progress).
  *
  * Method overview (one time step):
  *   1. Classify the grid cells as Air / Fluid / Solid from the particle positions.
