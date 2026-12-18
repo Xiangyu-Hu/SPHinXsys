@@ -32,7 +32,7 @@ BufferInflowInjectionCK<ConditionType>::
     BufferInflowInjectionCK(OrientedBoxByCell &oriented_box_part, Args &&...args)
     : BaseLocalDynamics<OrientedBoxByCell>(oriented_box_part),
       fluid_(DynamicCast<FluidType>(this, sph_body_->getMatterMaterial())),
-      condition_(this->particles_, std::forward<Args>(args)...),
+      condition_method_(this->particles_, std::forward<Args>(args)...),
       sv_oriented_box_(oriented_box_part.svOrientedBox()),
       sv_total_real_particles_(this->particles_->svTotalRealParticles()),
       spawn_real_particle_method_(this->particles_),
@@ -51,7 +51,7 @@ template <class ConditionType>
 template <class ExecutionPolicy, class EncloserType>
 BufferInflowInjectionCK<ConditionType>::
     UpdateKernel::UpdateKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser)
-    : eos_(ex_policy, encloser.fluid_), condition_(ex_policy, encloser.condition_),
+    : eos_(ex_policy, encloser.fluid_), condition_(ex_policy, encloser.condition_method_),
       oriented_box_(encloser.sv_oriented_box_->DelegatedData(ex_policy)),
       total_real_particles_(encloser.sv_total_real_particles_->DelegatedData(ex_policy)),
       spawn_real_particle_(ex_policy, encloser.spawn_real_particle_method_),

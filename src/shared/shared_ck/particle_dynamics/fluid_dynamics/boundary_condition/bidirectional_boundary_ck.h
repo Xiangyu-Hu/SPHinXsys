@@ -116,7 +116,7 @@ class BufferInflowInjectionCK : public BaseLocalDynamics<OrientedBoxByCell>
 
   protected:
     FluidType &fluid_;
-    ConditionType condition_;
+    ConditionType condition_method_;
     SingleVariable<OrientedBox> *sv_oriented_box_;
     SingleVariable<UnsignedInt> *sv_total_real_particles_;
     SpawnRealParticle spawn_real_particle_method_;
