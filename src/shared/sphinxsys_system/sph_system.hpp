@@ -140,19 +140,14 @@ StdVec<RelationType *> SPHSystem::collectRelations()
 }
 //=================================================================================================//
 template <class MainMethodsType>
-void SPHSystem::setBodyStatesRecording(MainMethodsType &main_methods)
+BodyStatesRecording *SPHSystem::getBodyStatesRecording(MainMethodsType &main_methods)
 {
     if (body_states_recording_ == nullptr)
     {
         body_states_recording_ = &main_methods.template addBodyStateRecorder<
             BodyStatesRecordingToVtpCK>(*this);
     }
-}
-//=================================================================================================//
-template <typename BodyStatesRecordingType>
-BodyStatesRecordingType &SPHSystem::getBodyStatesRecording()
-{
-    return *DynamicCast<BodyStatesRecordingType>(this, body_states_recording_);
+    return body_states_recording_;
 }
 //=================================================================================================//
 } // namespace SPH
