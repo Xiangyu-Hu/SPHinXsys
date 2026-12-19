@@ -140,32 +140,6 @@ class ObservingQuantityCK : public InteractionDynamicsCK<ExecutionPolicy, Interp
     virtual ~ObservingQuantityCK() {};
 };
 
-class ReducedCorrection;
-template <typename DataType, typename... Parameters>
-class Interpolation<Contact<DataType, ReducedCorrection, Parameters...>>
-    : public Interpolation<Contact<Base, DataType, Parameters...>>
-{
-    using BaseDynamicsType = Interpolation<Contact<Base, DataType, Parameters...>>;
-
-  public:
-    template <typename... Args>
-    Interpolation(Args &&...args) : BaseDynamicsType(std::forward<Args>(args)...) {};
-
-    class InteractKernel : public BaseDynamicsType::InteractKernel
-    {
-      public:
-        template <class ExecutionPolicy, class EncloserType>
-        InteractKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser);
-        void interact(size_t index_i, Real dt = 0.0);
-
-      protected:
-        DataType zero_prediction_;
-        DataType *interpolated_quantities_;
-        Real *contact_Vol_;
-        DataType *contact_data_;
-    };
-};
-
 template <typename...>
 class InterpolationPosition;
 
