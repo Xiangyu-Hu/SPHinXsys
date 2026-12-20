@@ -63,6 +63,7 @@ class Interpolation<Contact<Base, DataType, Parameters...>> : public Interaction
         : Interpolation(parameters.identifier_, std::get<0>(parameters.others_)) {};
     virtual ~Interpolation() {};
     DiscreteVariable<DataType> *dvInterpolatedQuantities() { return dv_interpolated_quantities_; };
+    void addInterpolatedQuantitiesToWrite();
 
   protected:
     DiscreteVariable<DataType> *dv_interpolated_quantities_;

@@ -27,6 +27,12 @@ Interpolation<Contact<Base, DataType, Parameters...>>::Interpolation(
 }
 //=================================================================================================//
 template <typename DataType, typename... Parameters>
+void Interpolation<Contact<Base, DataType, Parameters...>>::addInterpolatedQuantitiesToWrite()
+{
+    this->particles_->template addVariableToWrite<DataType>(dv_interpolated_quantities_);
+}
+//=================================================================================================//
+template <typename DataType, typename... Parameters>
 template <class ExecutionPolicy, class EncloserType>
 Interpolation<Contact<DataType, Parameters...>>::InteractKernel::
     InteractKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser)
