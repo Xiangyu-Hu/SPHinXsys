@@ -200,13 +200,21 @@ class IODynamicsGroup : public BaseIO
         return io_dynamics_;
     }
 
-    void writeToFile(size_t iteration_step = 0)
+    void writeToFile(size_t iteration_step)
     {
         for (UnsignedInt i = 0; i != io_dynamics_.size(); ++i)
         {
             io_dynamics_[i]->writeToFile(iteration_step);
         }
     }
+
+    void writeToFile()
+    {
+        for (UnsignedInt i = 0; i != io_dynamics_.size(); ++i)
+        {
+            io_dynamics_[i]->writeToFile();
+        }
+    }    
 };
 
 template <typename ExecutionPolicy>
@@ -236,6 +244,7 @@ class ParticleMethodContainer
     {
         return *other_io_keeper_.createPtr<IODynamicsGroup>(sph_system);
     };
+
     template <template <typename...> class GeneralDynamicsType, typename... Parameters, class DynamicsIdentifier, typename... Args>
     auto &addGeneralDynamics(DynamicsIdentifier &identifier, Args &&...args)
     {

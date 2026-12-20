@@ -40,6 +40,11 @@ void BaseIO::checkBodyIncluded(const SPHBodyVector &bodies, SPHBody *sph_body)
         exit(1);
     }
 }
+//=============================================================================================/
+void BaseIO::writeToFile()
+{
+    throw std::runtime_error("BaseIO::writeToFile: override function should be defined ");
+}
 //=============================================================================================//
 BodyStatesRecording::BodyStatesRecording(SPHSystem &sph_system)
     : BaseIO(sph_system), bodies_(sph_system.getRealBodies()),

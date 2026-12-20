@@ -58,7 +58,7 @@ class BaseIO
     explicit BaseIO(SPHSystem &sph_system);
     virtual ~BaseIO() {};
 
-    /** write with filename indicated by iteration step */
+    virtual void writeToFile();
     virtual void writeToFile(size_t iteration_step) = 0;
 
   protected:
@@ -94,7 +94,7 @@ class BodyStatesRecording : public BaseIO
     virtual ~BodyStatesRecording();
     SPHBodyVector getBodiesForRecording() { return bodies_; };
     /** write with filename indicated by physical time */
-    virtual void writeToFile();
+    virtual void writeToFile() override;
     virtual void writeToFile(size_t iteration_step) override;
 
     template <typename DataType>
