@@ -77,7 +77,6 @@ class Kernel
     virtual ~Kernel() {};
 
     std::string Name() const { return kernel_name_; };
-    void normalizeFactors(Real h_spacing_ratio);
     void resetSmoothingLength(Real h);
     Real SmoothingLength() const { return h_; };
     /**< non-dimensional size of the kernel, generally 2.0 **/

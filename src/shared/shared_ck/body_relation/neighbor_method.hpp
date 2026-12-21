@@ -18,49 +18,49 @@ Neighbor<Base>::SmoothingKernel::SmoothingKernel(
 inline Real Neighbor<Base>::SmoothingKernel::W2D(
     const Real &inv_h_squared, const Real &scaled_r) const
 {
-    return inv_h_squared * dimension_factor_2D_ * normalized_W(scaled_r);
+    return inv_h_squared * factor_W_2D_ * normalized_W(scaled_r);
 }
 //=================================================================================================//
 inline Real Neighbor<Base>::SmoothingKernel::W3D(
     const Real &inv_h_cubed, const Real &scaled_r) const
 {
-    return inv_h_cubed * dimension_factor_3D_ * normalized_W(scaled_r);
+    return inv_h_cubed * factor_W_3D_ * normalized_W(scaled_r);
 }
 //=================================================================================================//
 inline Real Neighbor<Base>::SmoothingKernel::W02D(
     const Real &inv_h_squared) const
 {
-    return inv_h_squared * dimension_factor_2D_ * normalized_W(0);
+    return inv_h_squared * factor_W_2D_ * normalized_W(0);
 }
 //=================================================================================================//
 inline Real Neighbor<Base>::SmoothingKernel::W03D(
     const Real &inv_h_cubed) const
 {
-    return inv_h_cubed * dimension_factor_3D_ * normalized_W(0);
+    return inv_h_cubed * factor_W_3D_ * normalized_W(0);
 }
 //=================================================================================================//
 inline Real Neighbor<Base>::SmoothingKernel::dW2D(
     const Real &inv_h_cubed, const Real &scaled_r) const
 {
-    return inv_h_cubed * dimension_factor_2D_ * normalized_dW(scaled_r);
+    return inv_h_cubed * factor_dW_2D_ * normalized_dW(scaled_r);
 }
 //=================================================================================================//
 inline Real Neighbor<Base>::SmoothingKernel::dW3D(
     const Real &inv_h_fourth, const Real &scaled_r) const
 {
-    return inv_h_fourth * dimension_factor_3D_ * normalized_dW(scaled_r);
+    return inv_h_fourth * factor_dW_3D_ * normalized_dW(scaled_r);
 }
 //=================================================================================================//
 inline Real Neighbor<Base>::SmoothingKernel::d2W2D(
     const Real &inv_h_fourth, const Real &scaled_r) const
 {
-    return inv_h_fourth * dimension_factor_2D_ * normalized_d2W(scaled_r);
+    return inv_h_fourth * factor_d2W_2D_ * normalized_d2W(scaled_r);
 }
 //=================================================================================================//
 inline Real Neighbor<Base>::SmoothingKernel::d2W3D(
     const Real &inv_h_fifth, const Real &scaled_r) const
 {
-    return inv_h_fifth * dimension_factor_3D_ * normalized_d2W(scaled_r);
+    return inv_h_fifth * factor_d2W_3D_ * normalized_d2W(scaled_r);
 }
 //=================================================================================================//
 template <typename SourceIdentifier, typename TargetIdentifier>
