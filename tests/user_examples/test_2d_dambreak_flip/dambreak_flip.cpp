@@ -3,26 +3,28 @@
  * @brief 2D dam break in a closed tank with the FLIP method on a staggered MAC grid (SPHinXsys CK API).
  *
  * Method overview (one time step):
- *   1. Classify the grid cells as Air / Fluid / Solid from the particle positions.
+ *   1. Classify the grid cells as Air / Fluid / Solid from the particle positions and count the particles per cell.
  *   2. Particles -> grid (P2G): transfer the particle velocities to the MAC grid faces
  *      with bilinear weights, and keep a copy of the resulting face velocities.
  *   3. Add gravity on the grid and impose the wall (no-penetration) condition.
  *   4. Pressure projection: solve the pressure Poisson equation on the fluid cells with a
- *      matrix-free conjugate gradient (Neumann condition at walls, p = 0 in air),
- *      then subtract the pressure gradient from the face velocities.
+ *      matrix-free conjugate gradient (Neumann condition at walls, p = 0 in air), with a
+ *      density correction that pushes particles apart in cells holding more particles than
+ *      at rest, then subtract the pressure gradient from the face velocities.
  *   5. Grid -> particles (G2P): update each particle velocity with a FLIP/PIC blend,
  *      v = alpha * (v_particle + dv_grid) + (1 - alpha) * v_grid, with alpha = 0.95.
  *   6. Move the particles (explicit Euler) and keep them inside the tank.
  *
  * Layout of this file:
- *   - MacGrid        : data holder and serial host methods of the staggered grid.
+ *   - MacGrid        : data holder and grid operations (kernels over cells and faces) of the staggered grid.
  *   - *CK classes    : particle dynamics written in the CK style (kernel executed per particle).
  *   - main()         : bodies, dynamics registration and the FLIP time loop.
  *
  * Not included: velocity extrapolation into the air cells, a second-order advection (a test with
  * the grid velocity and without extrapolation increased the energy loss) and a preconditioner
- * for the CG solver. All grid operations and particle dynamics are CK kernels; they were only
- * run on the CPU (ParallelPolicy).
+ * for the CG solver. The particle dynamics are CK kernels; the grid operations of MacGrid are
+ * written with particle_for / particle_reduce and launched with ParallelPolicy on host pointers.
+ * Everything was only run on the CPU.
  */
 #include "sphinxsys.h"
 
@@ -113,18 +115,12 @@ class MacGrid
     // Linear indices: cells use the Mesh convention (i * Ny + j);
     // u has Nx + 1 columns of Ny values, v has Nx columns of Ny + 1 values.
     UnsignedInt cellIndex(int i, int j) const { return mesh_.LinearCellIndex(Arrayi(i, j)); }
-    UnsignedInt uIndex(int i, int j) const { return i * Ny() + j; }
-    UnsignedInt vIndex(int i, int j) const { return i * (Ny() + 1) + j; }
-    UnsignedInt numberOfCells() const { return mesh_.NumberOfCells(); }
-    UnsignedInt numberOfUFaces() const { return (Nx() + 1) * Ny(); }
-    UnsignedInt numberOfVFaces() const { return Nx() * (Ny() + 1); }
     
     // Flat loop ranges for the CK kernels: all cells, all u faces or all v faces.
     LoopRangeCK<ParallelPolicy, SPHBody> cellRange() { return LoopRangeCK<ParallelPolicy, SPHBody>(&sv_num_cells_); }
     LoopRangeCK<ParallelPolicy, SPHBody> uFaceRange() { return LoopRangeCK<ParallelPolicy, SPHBody>(&sv_num_u_faces_); }
     LoopRangeCK<ParallelPolicy, SPHBody> vFaceRange() { return LoopRangeCK<ParallelPolicy, SPHBody>(&sv_num_v_faces_); }
 
-    int *cellType() { return cell_type_.Data(); }
     DiscreteVariable<int> *dvCellType() { return &cell_type_; }
 
     // Set every non-solid cell to Air and clear the particle count (runs once per step, before particles mark Fluid).
@@ -141,11 +137,7 @@ class MacGrid
                      });
     }
 
-    // Direct access to the face velocities and accumulated weights, and to the full variables.
-    Real *u() { return u_.Data(); }
-    Real *v() { return v_.Data(); }
-    Real *uWeight() { return u_weight_.Data(); }
-    Real *vWeight() { return v_weight_.Data(); }
+    // Data variables of the face velocities and accumulated weights (used by the CK dynamics).
     DiscreteVariable<Real> *dvU() { return &u_; }
     DiscreteVariable<Real> *dvV() { return &v_; }
     DiscreteVariable<Real> *dvUWeight() { return &u_weight_; }
@@ -186,8 +178,6 @@ class MacGrid
     }
 
     // Access to the copies of the face velocities taken right after the P2G.
-    Real *uOld() { return u_old_.Data(); }
-    Real *vOld() { return v_old_.Data(); }
     DiscreteVariable<Real> *dvUOld() { return &u_old_; }
     DiscreteVariable<Real> *dvVOld() { return &v_old_; }
 
@@ -238,9 +228,6 @@ class MacGrid
                              v[f] = 0.0;
                      });
     }
-
-    // Direct access to the cell pressure array.
-    Real *p() { return p_.Data(); }
 
     // Data variable of the particle count per cell (used by the kernel of ClassifyCellsCK).
     DiscreteVariable<Real> *dvDensity() { return &density_; }
@@ -297,7 +284,7 @@ class MacGrid
                          out[c] = 0.0;
                          if (type[c] != Fluid)
                              return;
-                         // Neighbours in the same order as before: left, right, below, above.
+                         // Neighbours: left, right, below, above.
                          const int offset[4] = {-num_y, num_y, -1, 1};
                          int count = 0;
                          Real sum = 0.0;
@@ -325,12 +312,11 @@ class MacGrid
 
     // Solve the pressure Poisson equation on the fluid cells with a matrix-free conjugate gradient (CG).
     // Wall: zero pressure gradient. Air: zero pressure. The discrete equation in a fluid cell is
-    //   n * p_c - sum(p of fluid neighbours) = -rho * dx^2 * divergence / dt,
+    //   n * p_c - sum(p of fluid neighbours) = -rho * dx^2 * divergence / dt  (+ density correction),
     // where n is the number of non-solid neighbours.
     // Returns the number of iterations used and, in relative_residual, the final residual
     // |b - A x| / |b| recomputed explicitly from scratch.
-
-int solvePressure(Real dt, Real rho, Real tolerance, int max_iterations, Real &relative_residual)
+    int solvePressure(Real dt, Real rho, Real tolerance, int max_iterations, Real &relative_residual)
     {
         // Sizes and raw pointers copied into the kernels (the kernels must not touch the MacGrid object).
         const int num_y = Ny();
@@ -341,7 +327,7 @@ int solvePressure(Real dt, Real rho, Real tolerance, int max_iterations, Real &r
         const Real *density = density_.Data();
         const Real gain = drift_gain_, rest = rest_count_, threshold = drift_threshold_;
 
-        // Right-hand side b = -rho * dx^2 * divergence / dt in every fluid cell (0 elsewhere).
+        // Right-hand side b = -rho * dx^2 * divergence / dt plus the density correction, in every fluid cell (0 elsewhere).
         // We start from p = 0, so the initial residual is r = b and the first search direction is d = b.
         particle_for(cellRange(), [=](UnsignedInt c)
                      {
@@ -450,7 +436,7 @@ int solvePressure(Real dt, Real rho, Real tolerance, int max_iterations, Real &r
     DiscreteVariable<Real> u_weight_, v_weight_;
     // Copies of the face velocities after the P2G, used to compute the grid velocity change in the G2P.
     DiscreteVariable<Real> u_old_, v_old_;
-        // Sizes of the flat loops (cells, u faces, v faces), used as loop ranges of the kernels.
+    // Sizes of the flat loops (cells, u faces, v faces), used as loop ranges of the kernels.
     SingleVariable<UnsignedInt> sv_num_cells_, sv_num_u_faces_, sv_num_v_faces_;
     // Work arrays of the conjugate gradient (one value per cell): right-hand side, residual,
     // search direction and matrix-vector product. The solution is stored directly in p_.
@@ -463,7 +449,8 @@ int solvePressure(Real dt, Real rho, Real tolerance, int max_iterations, Real &r
     Real drift_threshold_ = 0.0;
 };
 
-// Classify the cells: a non-solid cell that contains at least one particle becomes Fluid.
+// Classify the cells (a non-solid cell that contains at least one particle becomes Fluid)
+// and count the particles per cell for the density correction.
 class ClassifyCellsCK : public LocalDynamics
 {
   public:
@@ -474,7 +461,7 @@ class ClassifyCellsCK : public LocalDynamics
           dv_density_(mac_grid.dvDensity()) {}
     virtual ~ClassifyCellsCK() {};
 
-    // Before looping over the particles: reset every non-solid cell to Air.
+    // Before looping over the particles: reset every non-solid cell to Air and clear the particle count.
     virtual void setupDynamics(Real dt = 0.0) override { mac_grid_.resetCellTypes(); }
 
     // Kernel: executed for each particle. It marks the cell that contains the particle as Fluid and
@@ -545,7 +532,7 @@ class ParticlesToGridCK : public LocalDynamics
           dv_u_weight_(mac_grid.dvUWeight()), dv_v_weight_(mac_grid.dvVWeight()) {}
     virtual ~ParticlesToGridCK() {};
 
-    // Before looping over the particles: set the faces to zero (runs once, serially).
+    // Before looping over the particles: set the faces to zero (runs once per step).
     virtual void setupDynamics(Real dt = 0.0) override { mac_grid_.resetFaces(); }
 
     // Kernel: executed for each particle, adds its velocity to the nearby faces.
@@ -822,7 +809,7 @@ int main(int ac, char *av[])
     auto &classify_cells = main_methods.addStateDynamics<ClassifyCellsCK>(water_block, mac_grid);
     // Particle-to-grid transfer.
     auto &particles_to_grid = main_methods.addStateDynamics<ParticlesToGridCK>(water_block, mac_grid);
-    // Grid-to-particle transfer with the FLIP/PIC blend: 95 % FLIP and 5 % PIC.
+    // Grid-to-particle transfer with the FLIP/PIC blend (flip_fraction).
     auto &grid_to_particles = main_methods.addStateDynamics<GridToParticlesCK>(water_block, mac_grid, flip_fraction);
     // Particle motion inside the tank (from (0, 0) to (DL, DH)).
     auto &move_particles = main_methods.addStateDynamics<MoveParticlesCK>(water_block, Vecd(0.0, 0.0), Vecd(DL, DH), 0.001 * mac_grid.dx());
@@ -835,7 +822,6 @@ int main(int ac, char *av[])
     //	Define the methods for I/O operations.
     //----------------------------------------------------------------------
     auto &body_state_recorder = main_methods.addBodyStateRecorder<BodyStatesRecordingToVtpCK>(sph_system);
-    body_state_recorder.addToWrite<Real>(water_block, "Density");
     body_state_recorder.addToWrite<Vecd>(water_block, "Velocity");
     //----------------------------------------------------------------------
     //	First output before the integration loop.
@@ -863,7 +849,7 @@ int main(int ac, char *av[])
     write_validation(); // initial state, t = 0
     while (physical_time < flip_end_time)
     {
-        // Time step from a CFL condition: no particle should cross more than half a cell per step.
+        // Time step from a CFL condition: no particle should cross more than cfl_number cells per step.
         Real v_max = max_speed.exec();
         Real dt = cfl_number * mac_grid.dx() / (v_max + std::sqrt(gravity_g * mac_grid.dx()));
 
@@ -875,7 +861,7 @@ int main(int ac, char *av[])
         int iterations = mac_grid.solvePressure(dt, rho0_f, 1.0e-8, 2000, residual); // 4. pressure solve
         mac_grid.applyPressureGradient(dt, rho0_f);
         mac_grid.applySolidBoundary();
-        grid_to_particles.exec();             // 5. grid velocities to the particles (95 % FLIP)
+        grid_to_particles.exec();             // 5. grid velocities to the particles (FLIP/PIC blend)
         move_particles.exec(dt);              // 6. move the particles
         physical_time += dt;
         ++flip_step;
