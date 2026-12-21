@@ -3,8 +3,9 @@
 namespace SPH
 {
 //=================================================================================================//
-KernelTabulatedCK::KernelTabulatedCK(Kernel &kernel)
+KernelTabulatedCK::KernelTabulatedCK(Kernel &kernel, Real h_spacing_ratio)
 {
+    kernel.normalizeFactors(h_spacing_ratio);
     kernel_size_ = kernel.KernelSize();
     dimension_factor_1D_ = kernel.DimensionFactor1D();
     dimension_factor_2D_ = kernel.DimensionFactor2D();

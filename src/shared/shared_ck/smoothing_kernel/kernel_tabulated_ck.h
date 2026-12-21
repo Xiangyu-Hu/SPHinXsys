@@ -40,7 +40,7 @@ constexpr int tabulated_size_ = kernel_resolution_ + 4;
 class KernelTabulatedCK
 {
   public:
-    explicit KernelTabulatedCK(Kernel &kernel);
+    explicit KernelTabulatedCK(Kernel &kernel, Real h_spacing_ratio);
 
     Real interpolateCubic(const Real *data, Real q) const
     {

@@ -158,7 +158,7 @@ UniquePtr<LevelSet> AdaptiveSmoothingLength::createLevelSet(Shape &shape, Real r
 }
 //=================================================================================================//
 AdaptiveSmoothingLength::SmoothedSpacing::SmoothedSpacing(AdaptiveSmoothingLength &encloser)
-    : smoothing_kernel_(*encloser.kernel_ptr_),
+    : smoothing_kernel_(*encloser.kernel_ptr_, encloser.h_spacing_ratio_),
       kernel_size_(smoothing_kernel_.KernelSize()), inv_w0_(1.0 / smoothing_kernel_.normalized_W(0)),
       finest_spacing_bound_(encloser.finest_spacing_bound_),
       coarsest_spacing_bound_(encloser.coarsest_spacing_bound_) {}
