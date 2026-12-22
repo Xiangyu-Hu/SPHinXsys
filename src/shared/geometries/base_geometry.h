@@ -33,6 +33,7 @@
 #include "base_data_type_package.h"
 #include "sphinxsys_containers.h"
 
+#include <cstddef>
 #include <string>
 
 namespace spdlog
@@ -42,6 +43,31 @@ class logger;
 
 namespace SPH
 {
+/**
+ * @class CoarseCellCandidates
+ * @brief Narrow-band distance from the coarsest cell's triangle list.
+ * Shared level-set code only sees this type. 2D shapes leave it empty.
+ */
+class CoarseCellCandidates
+{
+  public:
+    virtual ~CoarseCellCandidates() = default;
+    virtual Real signedDistance(const Vecd &point) const = 0;
+    virtual bool isCoarseCore(const Arrayi &cell_index) const = 0;
+    virtual bool prefersBatch() const { return false; }
+    virtual void queryBatch(const Vecd *points, Real *phi, std::size_t count) const
+    {
+        for (std::size_t index = 0; index < count; ++index)
+        {
+            phi[index] = signedDistance(points[index]);
+        }
+    }
+    virtual void queryCenters(const Vecd *points, Real *phi, std::size_t count) const
+    {
+        queryBatch(points, phi, count);
+    }
+};
+
 /**
  * @class 	GeometricOps
  * @brief 	Boolean operation for generate complex shapes
@@ -88,6 +114,14 @@ class Shape
     /** Normal direction point toward outside of the shape. */
     Vecd findNormalDirection(const Vecd &probe_point);
     virtual BoundingBoxd findBounds() = 0;
+    /** Coarse-cell candidates. Empty unless a 3D mesh explicitly enables them. */
+    virtual CoarseCellCandidates *coarseCellCandidates() const { return nullptr; }
+    virtual void buildCoarseCellCandidates(const Vecd &mesh_lower, Real grid_spacing, const Arrayi &all_cells)
+    {
+        (void)mesh_lower;
+        (void)grid_spacing;
+        (void)all_cells;
+    }
 
   protected:
     std::string name_;

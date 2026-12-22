@@ -1,11 +1,31 @@
 #include "triangle_mesh_shape.h"
 
+#include "cell_candidates.h"
 #include "io_environment.h"
 #include "sph_system.h"
 namespace SPH
 {
 //=================================================================================================//
 TriangleMeshShape::TriangleMeshShape(const std::string &shape_name) : Shape(shape_name) {}
+//=================================================================================================//
+TriangleMeshShape::~TriangleMeshShape() = default;
+//=================================================================================================//
+CoarseCellCandidates *TriangleMeshShape::coarseCellCandidates() const { return cell_candidates_.get(); }
+//=================================================================================================//
+void TriangleMeshShape::buildCoarseCellCandidates(const Vecd &mesh_lower, Real grid_spacing, const Arrayi &all_cells)
+{
+    if (!use_cell_candidates_)
+    {
+        return;
+    }
+#ifdef SPHINXSYS_CELL_CANDIDATES_SYCL
+    const bool use_device = true;
+#else
+    const bool use_device = false;
+#endif
+    cell_candidates_ = std::make_unique<CellCandidateSet>();
+    cell_candidates_->build(vertices_, faces_, mesh_lower, grid_spacing, all_cells, use_device);
+}
 //=================================================================================================//
 void TriangleMeshShape::writTriangleMeshShapeToVtp(Transform transform, Real scale_factor)
 {
