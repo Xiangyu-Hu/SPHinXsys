@@ -3,8 +3,8 @@
 
 #include "io_vtk.h"
 
-#include "vector_functions.h"
 #include "sphinxsys_bitmask.h"
+#include "vector_functions.h"
 
 namespace SPH
 {
@@ -61,12 +61,12 @@ void BodyStatesRecordingToVtp::writeParticlesToVtk(OutStreamType &output_stream,
     StdVec<std::string> &group_names = particles.ParticleGroupsToWrite();
     for (auto group_name : group_names)
     {
-        auto mask = group_manager.createHostMaskKernel(group_name);
+        auto mask_kernel = GroupManager::MaskKernel(seq, group_manager, group_manager.getGroupMask(group_name));
         output_stream << "    <DataArray Name=\"" << group_name << "\" type=\"Int32\" format=\"ascii\">\n";
         output_stream << "    ";
         for (size_t i = 0; i != total_real_particles; ++i)
         {
-            int group_value = mask.check(i) ? 1 : 0;
+            int group_value = mask_kernel.check(i) ? 1 : 0;
             output_stream << std::fixed << std::setprecision(9) << group_value << " ";
         }
         output_stream << std::endl;

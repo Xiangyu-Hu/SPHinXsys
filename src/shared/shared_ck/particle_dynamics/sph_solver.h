@@ -30,7 +30,10 @@
 #ifndef SPH_SOLVER_H
 #define SPH_SOLVER_H
 
-#include "particle_method_container.h"
+#include "base_dynamics.h"
+#include "execution_policy.h"
+#include "ownership.h"
+#include "sphinxsys_containers.h"
 
 #include <cstdint>
 #include <functional>
@@ -38,6 +41,13 @@
 
 namespace SPH
 {
+using namespace execution;
+
+class SPHSystem;
+template <typename T>
+class SingleVariable;
+template <class ExecutionPolicy>
+class ParticleMethodContainer;
 class EventScheduler
 {
   public:
@@ -61,30 +71,44 @@ class EventScheduler
     UnsignedInt nextOrder_ = 0;
 };
 
-class TimeStepper
+class IterativeStepper
+{
+  public:
+    IterativeStepper() {};
+    virtual ~IterativeStepper() {};
+    bool isFirstComputingStep() const { return iteration_step_ == first_computing_step_; };
+    UnsignedInt getIterationStep() const { return iteration_step_; };
+    UnsignedInt incrementIterationStep() { return ++iteration_step_; };
+    bool isScreeningStep() const { return (iteration_step_ % screening_interval_ == 0); };
+
+  protected:
+    UnsignedInt iteration_step_{0};
+    UnsignedInt first_computing_step_{0};
+    UnsignedInt screening_interval_{100};
+};
+
+class TimeStepper : public IterativeStepper
 {
   public:
     TimeStepper(SPHSystem &sph_system);
-    ~TimeStepper() {};
+    virtual ~TimeStepper() {};
 
     EventScheduler &getEventScheduler() { return event_scheduler_; }
     bool isEndTime(Real end_time);
     void setPhysicalTime(Real time);
     Real getPhysicalTime();
+    void setInitialGlobalTimeStepSize(Real initial) { initial_global_dt_ = initial; };
+    bool isGlobalTimeStepSizeTooSmall(Real dt, Real abnormal_factor = 0.2);
     Real getGlobalTimeStepSize();
     Real getPhysicalTimeWithScalingRef();
     Real getGlobalTimeStepSizeWithScalingRef();
     Real incrementPhysicalTime(Real global_time_step);
     Real incrementPhysicalTime(BaseDynamics<Real> &step_evaluator);
-    UnsignedInt getIterationStep() const { return iteration_step_; }
     void setRestartStep(UnsignedInt restart_step);
-    bool isFirstComputingStep() const { return iteration_step_ == first_computing_step_; }
-    UnsignedInt incrementIterationStep() { return ++iteration_step_; }
     UnsignedInt getScreeningInterval() const { return screening_interval_; }
     UnsignedInt getObservationInterval() const { return observation_interval_; }
     void setScreeningInterval(UnsignedInt interval) { screening_interval_ = interval; }
     void setObservationInterval(UnsignedInt interval) { observation_interval_ = interval; }
-    bool isScreeningStep() const { return (iteration_step_ % screening_interval_ == 0); }
     bool isObservationStep() const { return (iteration_step_ % observation_interval_ == 0); }
 
     template <class Integrator>
@@ -99,9 +123,9 @@ class TimeStepper
         while (interval - integrated_time_ > TIME_STEP_SAFETY_FACTOR * dt)
         {
             integrator(dt);
-            dt = step_evaluator.exec();
             integrated_time_ += dt;
             sub_step_count++;
+            dt = step_evaluator.exec();
         }
 
         if (interval - integrated_time_ > dt)
@@ -149,7 +173,8 @@ class TimeStepper
     class TriggerByInterval
     {
       public:
-        TriggerByInterval(TimeStepper &time_stepper, Real initial_interval);
+        TriggerByInterval(TimeStepper &time_stepper, Real initial_interval = 0.0);
+        void resetInitialInterval(Real initial_interval);
         bool operator()(BaseDynamics<Real> &interval_evaluator);
         bool operator()();
         Real getInterval() const;
@@ -158,10 +183,11 @@ class TimeStepper
 
       private:
         SingleVariable<Real> *sv_physical_time_;
-        Real present_time_, interval_;
+        Real initial_interval_, interval_;
+        Real present_time_;
     };
 
-    TriggerByInterval &addTriggerByInterval(Real initial_interval);
+    TriggerByInterval &addTriggerByInterval(Real initial_interval = 0.0);
     TriggerByPhysicalTime &addTriggerByPhysicalTime(Real trigger_time);
 
   private:
@@ -172,11 +198,8 @@ class TimeStepper
     EventScheduler event_scheduler_;
     StdVec<TriggerByInterval *> interval_executers_;
     StdVec<TriggerByPhysicalTime *> physical_time_executers_;
-    Real global_dt_;
+    Real initial_global_dt_, global_dt_;
     SingleVariable<Real> *sv_physical_time_;
-    UnsignedInt iteration_step_{0};
-    UnsignedInt first_computing_step_{0};
-    UnsignedInt screening_interval_{100};
     UnsignedInt observation_interval_{200};
 };
 
@@ -191,12 +214,13 @@ class SPHSolver
     UniquePtrKeeper<SequenceMethods> seq_methods_keeper_;
 
   public:
-    SPHSolver(SPHSystem &sph_system) : sph_system_(sph_system), time_stepper_(sph_system) {};
-    virtual ~SPHSolver() {};
+    SPHSolver(SPHSystem &sph_system);
+    virtual ~SPHSolver();
     MainMethods &getMainMethodContainer();
     HostMethods &getHostMethodContainer();
     SequenceMethods &getSequenceMethodContainer();
     TimeStepper &getTimeStepper() { return time_stepper_; };
+    IterativeStepper &getIterativeStepper() { return time_stepper_; };
 
   protected:
     SPHSystem &sph_system_;

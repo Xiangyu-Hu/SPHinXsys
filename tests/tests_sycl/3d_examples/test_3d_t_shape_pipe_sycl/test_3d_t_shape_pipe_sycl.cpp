@@ -216,9 +216,8 @@ void run_t_shape_pipe(Parameters &params, bool run_relaxation, bool reload_parti
 
     // --- Section 6: Build SPH System and IO Environment Setup ---
     auto water_block_shape = makeShared<ComplexShape>("WaterBlock");
-    water_block_shape->add<TriangleMeshShapeSTL>(params.fluid_file_path.c_str(), Vec3d::Zero(), scale, "OuterBoundary");
-    // water_block_shape->subtract<TriangleMeshShapeSTL>(params.wall_file_path.c_str(), Vec3d::Zero(), scale);
-    auto wall_boundary_shape = makeShared<TriangleMeshShapeSTL>(params.wall_file_path.c_str(), Vec3d::Zero(), scale, "WallBoundary");
+    water_block_shape->add<TriangleMeshShapeSTL>(params.fluid_file_path.c_str(), Transform(), scale, "OuterBoundary");
+    auto wall_boundary_shape = makeShared<TriangleMeshShapeSTL>(params.wall_file_path.c_str(), Transform(), scale, "WallBoundary");
     auto system_bounds = wall_boundary_shape->getBounds();
     std::cout << "Domain lower bounds: " << system_bounds.lower_.transpose() << std::endl;
     std::cout << "Domain upper bounds: " << system_bounds.upper_.transpose() << std::endl;
