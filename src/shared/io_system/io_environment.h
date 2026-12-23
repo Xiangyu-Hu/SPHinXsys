@@ -57,6 +57,8 @@ class IOEnvironment
 
   public:
     explicit IOEnvironment();
+    explicit IOEnvironment(const fs::path &output_root, bool keep_existing = true,
+                           bool create_restart_and_reload = true);
     virtual ~IOEnvironment();
     void resetForRestart();
     ParameterizationIO *defineParameterizationIO();
@@ -85,9 +87,15 @@ class IOEnvironment
 namespace IO
 {
 IOEnvironment &initEnvironment();
+IOEnvironment &initEnvironment(const fs::path &output_root, bool keep_existing = true,
+                               bool create_restart_and_reload = true);
 IOEnvironment &getEnvironment();
+bool hasLogger();
 std::shared_ptr<spdlog::logger> initLogger(); // Call once at startup
-std::shared_ptr<spdlog::logger> getLogger();  // Access logger
+std::shared_ptr<spdlog::logger> resetLogger(const fs::path &log_file_path,
+                                            bool enable_file_sink = true);
+void setLogLevel(int log_level);
+std::shared_ptr<spdlog::logger> getLogger(); // Access logger
 } // namespace IO
 
 } // namespace SPH
