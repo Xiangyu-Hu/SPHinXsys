@@ -30,6 +30,26 @@ void writeFile(const fs::path &path, const std::string &contents = "test")
     output << contents;
 }
 
+class ScopedCurrentPath
+{
+  public:
+    explicit ScopedCurrentPath(const fs::path &path)
+        : previous_path_(fs::current_path())
+    {
+        fs::current_path(path);
+    }
+
+    ~ScopedCurrentPath()
+    {
+        std::error_code error;
+        fs::current_path(previous_path_, error);
+        EXPECT_FALSE(error) << "Could not restore working directory: " << error.message();
+    }
+
+  private:
+    fs::path previous_path_;
+};
+
 class IOEnvironmentTest : public testing::Test
 {
   protected:
@@ -131,14 +151,19 @@ TEST_F(IOEnvironmentTest, AppendOutputFolderRecreatesItsTarget)
     EXPECT_FALSE(fs::exists(appended / "old_frame.vtp"));
 }
 
-TEST_F(IOEnvironmentTest, ResetInputFolderSelectsRequestedDirectory)
+TEST_F(IOEnvironmentTest, ResetInputFolderSelectsRequestedDirectoryAndClearsPreviousInput)
 {
-    SPH::IOEnvironment environment(root_);
-    const fs::path input = root_ / "case_input";
+    const fs::path working_directory = root_ / "working";
+    fs::create_directories(working_directory / "input");
+    writeFile(working_directory / "input" / "old_input.dat");
+    ScopedCurrentPath current_path(working_directory);
 
+    SPH::IOEnvironment environment(root_ / "environment");
+    const fs::path input = root_ / "case_input";
     environment.resetInputFolder(input.string(), false);
 
     EXPECT_EQ(fs::path(environment.InputFolder()), input);
+    EXPECT_FALSE(fs::exists(working_directory / "input"));
     EXPECT_TRUE(fs::is_directory(input));
 }
 
