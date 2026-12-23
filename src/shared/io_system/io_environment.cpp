@@ -12,19 +12,9 @@ IOEnvironment::~IOEnvironment() = default;
 //=============================================================================================//
 IOEnvironment::IOEnvironment()
     : input_folder_("./input"), output_folder_("./output"),
-      restart_folder_("./restart"), reload_folder_("./reload")
+      restart_folder_("./restart"), reload_folder_("./reload"),
+      output_folder_ready_(false)
 {
-    setOutputFolder(output_folder_);
-
-    if (!fs::exists(restart_folder_))
-    {
-        fs::create_directory(restart_folder_);
-    }
-
-    if (!fs::exists(reload_folder_))
-    {
-        fs::create_directory(reload_folder_);
-    }
 }
 //=============================================================================================//
 IOEnvironment::IOEnvironment(const fs::path &output_root, bool keep_existing,
@@ -66,13 +56,42 @@ IOEnvironment::IOEnvironment(const fs::path &output_root, bool keep_existing,
     }
 }
 //=================================================================================================//
-void IOEnvironment::setOutputFolder(const std::string &folder_name)
+void IOEnvironment::ensureFolder(const std::string &folder_name)
 {
     if (!fs::exists(folder_name))
     {
-        fs::create_directory(folder_name);
+        fs::create_directories(folder_name);
     }
-    else
+}
+//=================================================================================================//
+std::string IOEnvironment::OutputFolder() const
+{
+    if (!output_folder_ready_)
+    {
+        setOutputFolder(output_folder_);
+    }
+    return output_folder_;
+}
+//=================================================================================================//
+std::string IOEnvironment::RestartFolder() const
+{
+    ensureFolder(restart_folder_);
+    return restart_folder_;
+}
+//=================================================================================================//
+std::string IOEnvironment::ReloadFolder() const
+{
+    ensureFolder(reload_folder_);
+    return reload_folder_;
+}
+//=================================================================================================//
+void IOEnvironment::setOutputFolder(const std::string &folder_name) const
+{
+    if (!fs::exists(folder_name))
+    {
+        fs::create_directories(folder_name);
+    }
+    else if (!fs::is_empty(folder_name))
     {
         std::string backup_folder = folder_name + "_backup";
         fs::path output_dir = output_folder_;
@@ -83,8 +102,9 @@ void IOEnvironment::setOutputFolder(const std::string &folder_name)
         }
         fs::rename(output_dir, backup_dir);
         std::cout << "Moved existing output to: " << backup_dir << std::endl;
-        fs::create_directory(folder_name);
+        fs::create_directories(folder_name);
     }
+    output_folder_ready_ = true;
 }
 //=================================================================================================//
 void IOEnvironment::resetForRestart()

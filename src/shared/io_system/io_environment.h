@@ -71,17 +71,19 @@ class IOEnvironment
 
 
     std::string InputFolder() const { return input_folder_; }
-    std::string OutputFolder() const { return output_folder_; }
-    std::string RestartFolder() const { return restart_folder_; }
-    std::string ReloadFolder() const { return reload_folder_; }
+    std::string OutputFolder() const;
+    std::string RestartFolder() const;
+    std::string ReloadFolder() const;
 
   protected:
     std::string input_folder_;
     std::string output_folder_;
     std::string restart_folder_;
     std::string reload_folder_;
+    mutable bool output_folder_ready_{false};
 
-    void setOutputFolder(const std::string &folder_name);
+    void setOutputFolder(const std::string &folder_name) const;
+    static void ensureFolder(const std::string &folder_name);
 };
 
 namespace IO
