@@ -241,8 +241,12 @@ void ShellStressRelaxationFirstHalfCK<Inner<OneLevel, Parameters...>>::
         resultant_shear_stress -=
             0.5 * thickness_[index_i] * gaussian_weight_[i] * cauchy_stress.col(Dimensions - 1);
 
-        resultant_stress.col(Dimensions - 1) = Vecd::Zero();
-        resultant_moment.col(Dimensions - 1) = Vecd::Zero();
+        /** Element-wise, as column assignment here crashes the SYCL CPU AOT compiler (oneAPI 2026.3). */
+        for (int k = 0; k != Dimensions; ++k)
+        {
+            resultant_stress(k, Dimensions - 1) = 0.0;
+            resultant_moment(k, Dimensions - 1) = 0.0;
+        }
     }
 
     /** stress and moment in global coordinates for pair interaction */
