@@ -46,24 +46,101 @@ namespace thin_structure_dynamics
  * when the axis about which they occur points toward the observer,
  * and the coordinate system is right-handed.
  */
-Vec2d getVectorAfterThinStructureRotation(const Vec2d &initial_vector, const Vec2d &rotation_angles);
-Vec3d getVectorAfterThinStructureRotation(const Vec3d &initial_vector, const Vec3d &rotation_angles);
+inline Vec2d getVectorAfterThinStructureRotation(const Vec2d &initial_vector, const Vec2d &rotation_angles)
+{
+    /**The rotation matrix. */
+    Real sin_angle = sin(rotation_angles[0]);
+    Real cos_angle = cos(rotation_angles[0]);
+
+    Mat2d rotation_matrix{
+        {cos_angle, sin_angle},  // First row
+        {-sin_angle, cos_angle}, // Second row
+    };
+
+    return rotation_matrix * initial_vector;
+}
+inline Vec3d getVectorAfterThinStructureRotation(const Vec3d &initial_vector, const Vec3d &rotation_angles)
+{
+    /**The rotation matrix is the rotation around Y-axis \times rotation around X-axis. */
+    Real sin_angle_x = sin(rotation_angles[0]);
+    Real cos_angle_x = cos(rotation_angles[0]);
+
+    Real sin_angle_y = sin(rotation_angles[1]);
+    Real cos_angle_y = cos(rotation_angles[1]);
+
+    Mat3d rotation_matrix = Mat3d{
+                                {cos_angle_y, 0.0, sin_angle_y},
+                                {0.0, 1.0, 0.0},
+                                {-sin_angle_y, 0.0, cos_angle_y},
+                            } *
+                            Mat3d{
+                                {1.0, 0.0, 0.0},
+                                {0.0, cos_angle_x, -sin_angle_x},
+                                {0.0, sin_angle_x, cos_angle_x},
+                            };
+
+    return rotation_matrix * initial_vector;
+}
 
 /** Vector change rate after rotation. */
-Vec2d getVectorChangeRateAfterThinStructureRotation(const Vec2d &initial_vector, const Vec2d &rotation_angles, const Vec2d &angular_vel);
-Vec3d getVectorChangeRateAfterThinStructureRotation(const Vec3d &initial_vector, const Vec3d &rotation_angles, const Vec3d &angular_vel);
+inline Vec2d getVectorChangeRateAfterThinStructureRotation(const Vec2d &initial_vector, const Vec2d &rotation_angles, const Vec2d &angular_vel)
+{
+    return Vec2d(cos(rotation_angles[0]) * angular_vel[0], -sin(rotation_angles[0]) * angular_vel[0]);
+}
+inline Vec3d getVectorChangeRateAfterThinStructureRotation(const Vec3d &initial_vector, const Vec3d &rotation_angles, const Vec3d &angular_vel)
+{
+    Real sin_rotation_0 = sin(rotation_angles[0]);
+    Real cos_rotation_0 = cos(rotation_angles[0]);
+
+    Real sin_rotation_1 = sin(rotation_angles[1]);
+    Real cos_rotation_1 = cos(rotation_angles[1]);
+
+    Real dpseudo_n_dt_0 = -sin_rotation_0 * sin_rotation_1 * angular_vel[0] + cos_rotation_0 * cos_rotation_1 * angular_vel[1];
+    Real dpseudo_n_dt_1 = -cos_rotation_0 * angular_vel[0];
+    Real dpseudo_n_dt_2 = -sin_rotation_0 * cos_rotation_1 * angular_vel[0] - cos_rotation_0 * sin_rotation_1 * angular_vel[1];
+
+    return Vec3d(dpseudo_n_dt_0, dpseudo_n_dt_1, dpseudo_n_dt_2);
+}
 
 /** get the rotation from pseudo-normal for finite deformation. */
-Vec2d getRotationFromPseudoNormal(const Vec2d &dpseudo_n_d2t, const Vec2d &rotation, const Vec2d &angular_vel, Real dt);
-Vec3d getRotationFromPseudoNormal(const Vec3d &dpseudo_n_d2t, const Vec3d &rotation, const Vec3d &angular_vel, Real dt);
+inline Vec2d getRotationFromPseudoNormal(const Vec2d &dpseudo_n_d2t, const Vec2d &rotation, const Vec2d &angular_vel, Real dt)
+{
+    Real cos_rotation_0 = cos(rotation[0]);
+    Real sin_rotation_0 = sin(rotation[0]);
+
+    Real angle_vel_dt_0 = cos_rotation_0 * (dpseudo_n_d2t[0] + sin_rotation_0 * angular_vel[0] * angular_vel[0]) - sin_rotation_0 * (dpseudo_n_d2t[1] + cos_rotation_0 * angular_vel[0] * angular_vel[0]);
+
+    return Vec2d(angle_vel_dt_0, 0.0);
+}
+inline Vec3d getRotationFromPseudoNormal(const Vec3d &dpseudo_n_d2t, const Vec3d &rotation, const Vec3d &angular_vel, Real dt)
+{
+    Real sin_rotation_0 = sin(rotation[0]);
+    Real cos_rotation_0 = cos(rotation[0]);
+    Real sin_rotation_1 = sin(rotation[1]);
+    Real cos_rotation_1 = cos(rotation[1]);
+
+    Real rotation_0_a = -(dpseudo_n_d2t[2] * cos_rotation_1 + dpseudo_n_d2t[0] * sin_rotation_1 + angular_vel[1] * angular_vel[1] * cos_rotation_0 + angular_vel[0] * angular_vel[0] * cos_rotation_0);
+    Real rotation_0_b = sin_rotation_0 * angular_vel[0] * angular_vel[0] - dpseudo_n_d2t[1];
+    Real angle_vel_dt_0 = sin_rotation_0 * rotation_0_a + cos_rotation_0 * rotation_0_b;
+
+    Real rotation_1_a = dpseudo_n_d2t[0] * cos_rotation_1 - dpseudo_n_d2t[2] * sin_rotation_1 + 2.0 * angular_vel[1] * angular_vel[0] * sin_rotation_0;
+    Real rotation_1_b1 = dpseudo_n_d2t[0] * cos_rotation_0 + angular_vel[1] * angular_vel[1] * cos_rotation_0 * cos_rotation_0 * sin_rotation_1 + angular_vel[0] * angular_vel[0] * sin_rotation_1 - dpseudo_n_d2t[1] * sin_rotation_1 * sin_rotation_0 + 2.0 * angular_vel[1] * angular_vel[0] * cos_rotation_1 * cos_rotation_0 * sin_rotation_0;
+    Real rotation_1_b2 = -(dpseudo_n_d2t[2] * cos_rotation_0 + angular_vel[1] * angular_vel[1] * cos_rotation_1 * cos_rotation_0 * cos_rotation_0 + angular_vel[0] * angular_vel[0] * cos_rotation_1 - dpseudo_n_d2t[1] * cos_rotation_1 * sin_rotation_0 - 2.0 * angular_vel[1] * angular_vel[0] * cos_rotation_0 * sin_rotation_1 * sin_rotation_0);
+    Real angle_vel_dt_1 = rotation_1_a * rotation_1_a * (rotation_1_b1 * cos_rotation_1 + rotation_1_b2 * sin_rotation_1) / (rotation_1_b1 * rotation_1_b1 + rotation_1_b2 * rotation_1_b2 + Eps);
+
+    return Vec3d(angle_vel_dt_0, angle_vel_dt_1, 0.0);
+}
 
 /** get the current normal direction from deformation gradient tensor. */
 Vec2d getNormalFromDeformationGradientTensor(const Mat2d &F);
 Vec3d getNormalFromDeformationGradientTensor(const Mat3d &F);
 
 /** get variable jump form gradient tensor. */
-Vecd getLinearVariableJump(const Vecd &e_ij, const Real &r_ij, const Vecd &particle_i_value,
-                           const Matd &gradient_particle_i_value, const Vecd &particle_j_value, const Matd &gradient_particle_j_value);
+inline Vecd getLinearVariableJump(const Vecd &e_ij, const Real &r_ij, const Vecd &particle_i_value,
+                           const Matd &gradient_particle_i_value, const Vecd &particle_j_value, const Matd &gradient_particle_j_value)
+{
+    return particle_i_value - particle_j_value - 0.5 * r_ij * (gradient_particle_i_value + gradient_particle_j_value) * e_ij;
+}
 Vecd getWENOVariableJump(const Vecd &e_ij, const Real &r_ij, const Vecd &particle_i_value,
                          const Matd &gradient_particle_i_value, const Vecd &particle_j_value, const Matd &gradient_particle_j_value);
 
@@ -79,8 +156,20 @@ Mat2d getCorrectedAlmansiStrain(const Mat2d &current_local_almansi_strain, const
 Mat3d getCorrectedAlmansiStrain(const Mat3d &current_local_almansi_strain, const Real &nu_);
 
 /** get the correction matrix. */
-Mat2d getCorrectionMatrix(const Mat2d &local_deformation_part_one);
-Mat3d getCorrectionMatrix(const Mat3d &local_deformation_part_one);
+inline Mat2d getCorrectionMatrix(const Mat2d &local_deformation_part_one)
+{
+    Real one_over_local_deformation = 1.0 / local_deformation_part_one(0, 0);
+    return Mat2d{
+        {one_over_local_deformation, 0},
+        {0, 0},
+    };
+}
+inline Mat3d getCorrectionMatrix(const Mat3d &local_deformation_part_one)
+{
+    Mat3d correction_matrix = Mat3d::Zero();
+    correction_matrix.block<2, 2>(0, 0) = local_deformation_part_one.block<2, 2>(0, 0).inverse();
+    return correction_matrix;
+}
 
 /** get curvature. */
 std::tuple<Real, Real> get_principle_curvatures(const Mat2d &dn);
