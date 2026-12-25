@@ -73,17 +73,17 @@ int main(int ac, char *av[])
     FluidBody water_body(sph_system, droplet_shape);
     water_body.defineMatterMaterial<WeaklyCompressibleFluid>(rho0_f, c_f);
     water_body.addMaterialProperty<Viscosity>(mu_f);
+    water_body.generateParticles<BaseParticles, Lattice>();
 
     FluidBody air_body(sph_system, air_body_shape);
     air_body.defineBodyLevelSetShape();
     air_body.defineMatterMaterial<WeaklyCompressibleFluid>(rho0_a, c_f);
     air_body.addMaterialProperty<Viscosity>(mu_a);
+    air_body.generateParticles<BaseParticles, Lattice>();
 
     SolidBody wall_boundary(sph_system, wall_boundary_shape);
     wall_boundary.defineMatterMaterial<Solid>();
-    water_body.generateParticles<BaseParticles, Reload>(water_body.Name());
-    air_body.generateParticles<BaseParticles, Reload>(air_body.Name());
-    wall_boundary.generateParticles<BaseParticles, Reload>(wall_boundary.Name());
+    wall_boundary.generateParticles<BaseParticles, Lattice>();
     //----------------------------------------------------------------------
     //	Define body relation map.
     //	The contact map gives the topological connections between the bodies.
@@ -164,8 +164,9 @@ int main(int ac, char *av[])
     ParticleDynamicsGroup density_regularization;
     density_regularization.add(
         &main_methods.addInteractionDynamics<fluid_dynamics::CompressionSummation>(water_inner)
+             .addPostContactInteraction(water_air_contact)
              .addPostContactInteraction(water_wall_contact)
-             .addPostStateDynamics<fluid_dynamics::DensityRegularization, WeaklyCompressibleFluid, FreeSurface>(water_body));
+             .addPostStateDynamics<fluid_dynamics::DensityRegularization, WeaklyCompressibleFluid, Internal>(water_body));
     density_regularization.add(
         &main_methods.addInteractionDynamics<fluid_dynamics::CompressionSummation>(air_inner)
              .addPostContactInteraction(air_water_contact)

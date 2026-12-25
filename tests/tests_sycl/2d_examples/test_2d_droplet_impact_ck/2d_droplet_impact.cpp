@@ -265,8 +265,9 @@ int main(int ac, char *av[])
     ParticleDynamicsGroup density_regularization;
     density_regularization.add(
         &main_methods.addInteractionDynamics<fluid_dynamics::CompressionSummation>(water_inner)
+             .addPostContactInteraction(water_air_contact)
              .addPostContactInteraction(water_wall_contact)
-             .addPostStateDynamics<fluid_dynamics::DensityRegularization, WeaklyCompressibleFluid, FreeSurface>(water_body));
+             .addPostStateDynamics<fluid_dynamics::DensityRegularization, WeaklyCompressibleFluid, Internal>(water_body));
     density_regularization.add(
         &main_methods.addInteractionDynamics<fluid_dynamics::CompressionSummation>(air_inner)
              .addPostContactInteraction(air_water_contact)
