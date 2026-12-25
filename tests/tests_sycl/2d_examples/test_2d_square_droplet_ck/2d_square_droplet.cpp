@@ -28,7 +28,7 @@ Real U_ref = 1.0;                 /**< Characteristic velocity. */
 Real c_f = 10.0 * U_ref;          /**< Reference sound speed. */
 Real mu_f = 5.0e-2;               /**< Water viscosity. */
 Real mu_a = 5.0e-4;               /**< Air viscosity. */
-Real surface_tension_coeff = 1.0; /**< Surface tension coefficient. */
+Real surface_tension_coeff = 0.1; /**< Surface tension coefficient. */
 //----------------------------------------------------------------------
 //	Geometric shapes used in this case.
 //----------------------------------------------------------------------
@@ -76,7 +76,6 @@ int main(int ac, char *av[])
     water_body.generateParticles<BaseParticles, Lattice>();
 
     FluidBody air_body(sph_system, air_body_shape);
-    air_body.defineBodyLevelSetShape();
     air_body.defineMatterMaterial<WeaklyCompressibleFluid>(rho0_a, c_f);
     air_body.addMaterialProperty<Viscosity>(mu_a);
     air_body.generateParticles<BaseParticles, Lattice>();

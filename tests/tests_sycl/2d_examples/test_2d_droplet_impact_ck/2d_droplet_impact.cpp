@@ -201,6 +201,8 @@ int main(int ac, char *av[])
     SPHSolver sph_solver(sph_system);
     auto &main_methods = sph_solver.getMainMethodContainer();
     auto &host_methods = sph_solver.getHostMethodContainer();
+    host_methods.addStateDynamics<NormalFromSubShapeAndOpCK>(wall_boundary, "InnerWall").exec(); // host method able to run immediately
+    host_methods.addStateDynamics<VariableAssignment, ConstantValue<Vecd>>(water_body, "Velocity", Vecd(0.0, -U_ref)).exec();
     //----------------------------------------------------------------------
     // Define the numerical methods used in the simulation.
     // Note that there may be data dependence on the sequence of constructions.
@@ -212,9 +214,6 @@ int main(int ac, char *av[])
     // Finally, the auxiliary models such as time step estimator, initial condition,
     // boundary condition and other constraints should be defined.
     //----------------------------------------------------------------------
-    host_methods.addStateDynamics<NormalFromSubShapeAndOpCK>(wall_boundary, "InnerWall").exec(); // host method able to run immediately
-    host_methods.addStateDynamics<VariableAssignment, ConstantValue<Vecd>>(water_body, "Velocity", Vecd(0.0, -U_ref)).exec();
-
     StdVec<FluidBody *> fluid_bodies = {&water_body, &air_body};
 
     ParticleDynamicsGroup update_fluid_cell_linked_list = main_methods.addCellLinkedListDynamics(fluid_bodies);
