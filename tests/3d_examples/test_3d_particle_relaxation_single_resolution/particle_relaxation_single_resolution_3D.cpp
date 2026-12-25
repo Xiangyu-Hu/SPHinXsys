@@ -50,7 +50,7 @@ class SolidBodyFromMesh : public ComplexShape
     explicit SolidBodyFromMesh(const std::string &shape_name) : ComplexShape(shape_name)
     {
         TriangleMeshShapeSTL *inner_shape = shape_ptr.createPtr<TriangleMeshShapeSTL>(
-            full_path_to_file, translation, scaling);
+            full_path_to_file, Transform(translation), scaling);
         add<ExtrudeShape>(*inner_shape, 4.0 * dp_0);
         subtract(inner_shape);
     }

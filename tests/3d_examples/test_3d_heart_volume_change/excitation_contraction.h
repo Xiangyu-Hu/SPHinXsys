@@ -63,7 +63,7 @@ class Heart : public ComplexShape
   public:
     explicit Heart(const std::string &shape_name) : ComplexShape(shape_name)
     {
-        add<TriangleMeshShapeSTL>(mesh_myocardium, translation, length_scale);
+        add<TriangleMeshShapeSTL>(mesh_myocardium, Transform(translation), length_scale);
     }
 };
 /** Set diffusion relaxation method. */
