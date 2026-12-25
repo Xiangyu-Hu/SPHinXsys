@@ -208,9 +208,9 @@ int main(int ac, char *av[])
     near_wall_bounding.add(&main_methods.addInteractionDynamicsOneLevel<fluid_dynamics::BoundingFromWallCK>(air_wall_contact));
     near_wall_bounding.add(&main_methods.addInteractionDynamicsOneLevel<fluid_dynamics::BoundingFromWallCK>(water_wall_contact));
 
-    ReduceDynamicsGroup advection_time_step = main_methods.addReduceDynamics<ReduceMin<Real>, fluid_dynamics::AdvectionViscousTimeStepCK>(fluid_bodies, U_ref, 0.1);
+    ReduceDynamicsGroup advection_time_step = main_methods.addReduceDynamics<ReduceMin<Real>, fluid_dynamics::AdvectionTimeStepCK>(fluid_bodies, U_ref);
     ReduceDynamicsGroup acoustic_time_step = main_methods.addReduceDynamics<ReduceMin<Real>, fluid_dynamics::AcousticTimeStepCK<WeaklyCompressibleFluid>>(fluid_bodies, 0.6);
-    acoustic_time_step.add(&host_methods.addReturnDynamics<fluid_dynamics::SurfaceTensionTimeStepCK>(water_air_contact, surface_tension_coeff));
+    advection_time_step.add(&host_methods.addReturnDynamics<fluid_dynamics::SurfaceTensionTimeStepCK>(water_air_contact, surface_tension_coeff));
     //----------------------------------------------------------------------
     //	Define the methods for I/O operations, observations
     //	and regression tests of the simulation.
