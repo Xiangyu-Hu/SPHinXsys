@@ -25,7 +25,7 @@ class SurfaceTensionTimeStepCK : public BaseDynamics<Real>
 {
   public:
     template <typename... Parameters>
-    SurfaceTensionTimeStepCK(Contact<Parameters...> &single_contact_relation, Real surface_tension_coeff, Real CFL = 0.6);
+    SurfaceTensionTimeStepCK(Contact<Parameters...> &contact_relation, Real surface_tension_coeff, Real CFL = 0.6);
     virtual ~SurfaceTensionTimeStepCK() {};
 
     virtual Real exec(Real dt = 0.0) override { return surface_tension_time_step_; };
@@ -59,14 +59,14 @@ class SurfaceStressCK<Contact<KernelCorrectionType, Parameters...>>
     using BaseInteraction = SurfaceTensionBase<Interaction<Contact<Parameters...>>>;
 
   public:
-    explicit SurfaceStressCK(Contact<Parameters...> &single_contact_relation, Real surface_tension_coeff);
+    explicit SurfaceStressCK(Contact<Parameters...> &contact_relation, Real surface_tension_coeff);
     virtual ~SurfaceStressCK() {};
 
     class InteractKernel : public BaseInteraction::InteractKernel
     {
       public:
         template <class ExecutionPolicy, class EncloserType>
-        InteractKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser, UnsignedInt contact_index);
+        InteractKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser);
         void interact(size_t index_i, Real dt = 0.0);
 
       protected:
@@ -127,14 +127,14 @@ class SurfaceStressForceCK<Contact<KernelCorrectionType, Parameters...>>
     using BaseInteraction = SurfaceTensionBase<Interaction<Contact<Parameters...>>>;
 
   public:
-    SurfaceStressForceCK(Contact<Parameters...> &single_contact_relation, Real surface_tension_coeff, Real hourglass_coeff = 4.5);
+    SurfaceStressForceCK(Contact<Parameters...> &contact_relation, Real surface_tension_coeff, Real hourglass_coeff = 4.5);
     virtual ~SurfaceStressForceCK() {};
 
     class InteractKernel : public BaseInteraction::InteractKernel
     {
       public:
         template <class ExecutionPolicy, class EncloserType>
-        InteractKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser, UnsignedInt contact_index);
+        InteractKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser);
         void interact(size_t index_i, Real dt = 0.0);
 
       protected:
@@ -151,7 +151,6 @@ class SurfaceStressForceCK<Contact<KernelCorrectionType, Parameters...>>
     KernelCorrectionType kernel_correction_;
     Real hourglass_coeff_;
     DiscreteVariable<Vecd> *dv_surface_force_;
-    BaseParticles *single_contact_particles_;
     KernelCorrectionType contact_kernel_correction_;
     Real contact_fraction_;
     DiscreteVariable<Vecd> *dv_contact_color_gradient_;

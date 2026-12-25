@@ -10,23 +10,17 @@ namespace fluid_dynamics
 //=================================================================================================//
 template <typename... Parameters>
 SurfaceTensionTimeStepCK::SurfaceTensionTimeStepCK(
-    Contact<Parameters...> &single_contact_relation, Real surface_tension_coeff, Real CFL)
+    Contact<Parameters...> &contact_relation, Real surface_tension_coeff, Real CFL)
     : BaseDynamics<Real>()
 {
-    StdVec<SPHBody *> contact_bodies = single_contact_relation.getContactBodies();
-    if (contact_bodies.size() > 1)
-    {
-        std::cout << "\n Error: " << type_name<SurfaceTensionTimeStepCK>()
-                  << "only works for single contact body!" << std::endl;
-        exit(1);
-    }
-    SPHBody &sph_body = single_contact_relation.getSPHBody();
+    SPHBody &sph_body = contact_relation.getSPHBody();
     Real rho0 = sph_body.getMatterMaterial().ReferenceDensity();
-    Real contact_rho0 = contact_bodies[0]->getMatterMaterial().ReferenceDensity();
+    SPHBody &contact_body = contact_relation.getContactBody();
+    Real contact_rho0 = contact_body.getMatterMaterial().ReferenceDensity();
     Real rho_average = 2.0 * rho0 * contact_rho0 / (rho0 + contact_rho0);
     Real h_min = sph_body.getSPHAdaptation().MinimumSmoothingLength();
-    surface_tension_time_step_ = CFL * h_min /
-                                 sqrt(2.0 * Pi * surface_tension_coeff / (rho_average * h_min));
+    surface_tension_time_step_ =
+        CFL * h_min / sqrt(2.0 * Pi * surface_tension_coeff / (rho_average * h_min));
 }
 //=================================================================================================//
 template <class BaseInteractionType>
@@ -40,30 +34,24 @@ SurfaceTensionBase<BaseInteractionType>::SurfaceTensionBase(
 //=================================================================================================//
 template <typename KernelCorrectionType, typename... Parameters>
 SurfaceStressCK<Contact<KernelCorrectionType, Parameters...>>::SurfaceStressCK(
-    Contact<Parameters...> &single_contact_relation, Real surface_tension_coeff)
-    : BaseInteraction(single_contact_relation, surface_tension_coeff),
+    Contact<Parameters...> &contact_relation, Real surface_tension_coeff)
+    : BaseInteraction(contact_relation, surface_tension_coeff),
       kernel_correction_(this->particles_)
 {
-    if (this->contact_particles_.size() > 1)
-    {
-        std::cout << "\n Error: " << type_name<SurfaceStressForceCK<Contact<KernelCorrectionType, Parameters...>>>()
-                  << "only works for single contact body!" << std::endl;
-        exit(1);
-    }
     Real rho0 = this->sph_body_->getMatterMaterial().ReferenceDensity();
-    Real contact_rho0 = this->contact_bodies_[0]->getMatterMaterial().ReferenceDensity();
+    Real contact_rho0 = this->contact_body_->getMatterMaterial().ReferenceDensity();
     contact_fraction_ = rho0 / (rho0 + contact_rho0);
 }
 //=================================================================================================//
 template <typename KernelCorrectionType, typename... Parameters>
 template <class ExecutionPolicy, class EncloserType>
 SurfaceStressCK<Contact<KernelCorrectionType, Parameters...>>::InteractKernel::
-    InteractKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser, UnsignedInt contact_index)
-    : BaseInteraction::InteractKernel(ex_policy, encloser, contact_index),
+    InteractKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser)
+    : BaseInteraction::InteractKernel(ex_policy, encloser),
       correction_(ex_policy, encloser.kernel_correction_),
       surface_tension_coeff_(encloser.surface_tension_coeff_),
       contact_fraction_(encloser.contact_fraction_),
-      contact_Vol_(encloser.dv_contact_Vol_[contact_index]->DelegatedData(ex_policy)),
+      contact_Vol_(encloser.dv_contact_Vol_->DelegatedData(ex_policy)),
       color_gradient_(encloser.dv_color_gradient_->DelegatedData(ex_policy)),
       normal_tensor_(encloser.dv_normal_tensor_->DelegatedData(ex_policy)),
       surface_stress_(encloser.dv_surface_stress_->DelegatedData(ex_policy))
@@ -138,41 +126,32 @@ void SurfaceStressForceCK<Inner<WithUpdate, KernelCorrectionType, Parameters...>
 //=================================================================================================//
 template <typename KernelCorrectionType, typename... Parameters>
 SurfaceStressForceCK<Contact<KernelCorrectionType, Parameters...>>::SurfaceStressForceCK(
-    Contact<Parameters...> &single_contact_relation, Real surface_tension_coeff, Real hour_glass_coeff)
-    : BaseInteraction(single_contact_relation, surface_tension_coeff),
+    Contact<Parameters...> &contact_relation, Real surface_tension_coeff, Real hour_glass_coeff)
+    : BaseInteraction(contact_relation, surface_tension_coeff),
       kernel_correction_(this->particles_), hourglass_coeff_(hour_glass_coeff),
       dv_surface_force_(this->particles_->template getVariableByName<Vecd>("SurfaceForce")),
-      single_contact_particles_(this->contact_particles_.front()),
-      contact_kernel_correction_(single_contact_particles_)
+      contact_kernel_correction_(this->contact_particles_)
 {
-    if (this->contact_particles_.size() > 1)
-    {
-        std::cout << "\n Error: " << type_name<SurfaceStressForceCK<Contact<KernelCorrectionType, Parameters...>>>()
-                  << "only works for single contact body!" << std::endl;
-        exit(1);
-    }
-
-    SPHBody *single_contact_body = this->contact_bodies_.front();
     Real rho0 = this->sph_body_->getMatterMaterial().ReferenceDensity();
-    Real contact_rho0 = single_contact_body->getMatterMaterial().ReferenceDensity();
+    Real contact_rho0 = this->contact_body_->getMatterMaterial().ReferenceDensity();
     contact_fraction_ = rho0 / (rho0 + contact_rho0);
-    dv_contact_color_gradient_ = single_contact_particles_->template registerStateVariable<Vecd>("ColorGradient");
-    dv_contact_normal_tensor_ = single_contact_particles_->template registerStateVariable<Matd>("NormalTensor");
-    dv_contact_surface_stress_ = single_contact_particles_->template registerStateVariable<Matd>("SurfaceStress");
+    dv_contact_color_gradient_ = this->contact_particles_->template registerStateVariable<Vecd>("ColorGradient");
+    dv_contact_normal_tensor_ = this->contact_particles_->template registerStateVariable<Matd>("NormalTensor");
+    dv_contact_surface_stress_ = this->contact_particles_->template registerStateVariable<Matd>("SurfaceStress");
 }
 //=================================================================================================//
 template <typename KernelCorrectionType, typename... Parameters>
 template <class ExecutionPolicy, class EncloserType>
 SurfaceStressForceCK<Contact<KernelCorrectionType, Parameters...>>::InteractKernel::
-    InteractKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser, UnsignedInt contact_index)
-    : BaseInteraction::InteractKernel(ex_policy, encloser, contact_index),
+    InteractKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser)
+    : BaseInteraction::InteractKernel(ex_policy, encloser),
       correction_(ex_policy, encloser.kernel_correction_),
       contact_correction_(ex_policy, encloser.contact_kernel_correction_),
       surface_tension_coeff_(encloser.surface_tension_coeff_),
       hourglass_coeff_(encloser.hourglass_coeff_),
       contact_fraction_(encloser.contact_fraction_),
       Vol_(encloser.dv_Vol_->DelegatedData(ex_policy)),
-      contact_Vol_(encloser.dv_contact_Vol_[contact_index]->DelegatedData(ex_policy)),
+      contact_Vol_(encloser.dv_contact_Vol_->DelegatedData(ex_policy)),
       color_gradient_(encloser.dv_color_gradient_->DelegatedData(ex_policy)),
       contact_color_gradient_(encloser.dv_contact_color_gradient_->DelegatedData(ex_policy)),
       normal_tensor_(encloser.dv_normal_tensor_->DelegatedData(ex_policy)),

@@ -125,7 +125,7 @@ int main(int ac, char *av[])
                                      .addPostContactInteraction<Boundary, NoKernelCorrectionCK>(air_water_contact)
                                      .addPostContactInteraction<Boundary, NoKernelCorrectionCK>(air_wall_contact));
 
-        ReduceDynamicsGroup relaxation_scaling = main_methods.addReduceDynamics<ReduceMin, RelaxationScalingCK>(real_bodies);
+        ReduceDynamicsGroup relaxation_scaling = main_methods.addReduceDynamics<ReduceMin<Real>, RelaxationScalingCK>(real_bodies);
 
         ParticleDynamicsGroup update_particle_position = main_methods.addStateDynamics<PositionRelaxationCK>(real_bodies);
         update_particle_position.add(&main_methods.addStateDynamics<LevelsetBounding>(near_body_surface));
@@ -309,8 +309,8 @@ int main(int ac, char *av[])
     near_wall_bounding.add(&main_methods.addInteractionDynamicsOneLevel<fluid_dynamics::BoundingFromWallCK>(air_wall_contact));
     near_wall_bounding.add(&main_methods.addInteractionDynamicsOneLevel<fluid_dynamics::BoundingFromWallCK>(water_wall_contact));
 
-    ReduceDynamicsGroup advection_time_step = main_methods.addReduceDynamics<ReduceMin, fluid_dynamics::AdvectionViscousTimeStepCK>(fluid_bodies, U_ref, 0.1);
-    ReduceDynamicsGroup acoustic_time_step = main_methods.addReduceDynamics<ReduceMin, fluid_dynamics::AcousticTimeStepCK<WeaklyCompressibleFluid>>(fluid_bodies, 0.6);
+    ReduceDynamicsGroup advection_time_step = main_methods.addReduceDynamics<ReduceMin<Real>, fluid_dynamics::AdvectionViscousTimeStepCK>(fluid_bodies, U_ref, 0.1);
+    ReduceDynamicsGroup acoustic_time_step = main_methods.addReduceDynamics<ReduceMin<Real>, fluid_dynamics::AcousticTimeStepCK<WeaklyCompressibleFluid>>(fluid_bodies, 0.6);
     acoustic_time_step.add(&host_methods.addReturnDynamics<fluid_dynamics::SurfaceTensionTimeStepCK>(water_air_contact, surface_tension_coeff));
     //----------------------------------------------------------------------
     //	Define the methods for I/O operations, observations
