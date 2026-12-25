@@ -76,7 +76,6 @@ int main(int ac, char *av[])
     water_body.generateParticles<BaseParticles, Lattice>();
 
     FluidBody air_body(sph_system, air_body_shape);
-    air_body.defineBodyLevelSetShape();
     air_body.defineMatterMaterial<WeaklyCompressibleFluid>(rho0_a, c_f);
     air_body.addMaterialProperty<Viscosity>(mu_a);
     air_body.generateParticles<BaseParticles, Lattice>();
