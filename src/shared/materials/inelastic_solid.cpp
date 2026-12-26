@@ -66,7 +66,7 @@ Matd NonLinearHardeningPlasticSolid::ElasticLeftCauchy(const Matd &F, size_t ind
     if (trial_function > 0.0)
     {
         Real renormalized_shear_modulus = normalized_be_isentropic * G0_;
-        while (trial_function > 0.0)
+        while (trial_function > Eps * deviatoric_Kirchhoff_norm)
         {
             Real function_relax_increment_derivative = -2.0 * renormalized_shear_modulus *
                                                        (1.0 + NonlinearHardeningDerivative(hardening_parameter_[index_i] + sqrt_2_over_3_ * relax_increment) /
