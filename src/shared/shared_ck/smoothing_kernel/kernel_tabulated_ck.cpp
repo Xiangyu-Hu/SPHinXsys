@@ -3,7 +3,7 @@
 namespace SPH
 {
 //=================================================================================================//
-KernelTabulatedCK::KernelTabulatedCK(Kernel &kernel, Real h_spacing_ratio)
+KernelTabulatedCK::KernelTabulatedCK(Kernel &kernel)
     : kernel_size_(kernel.KernelSize()), factor_W_1D_(kernel.DimensionFactor1D()),
       factor_W_2D_(kernel.DimensionFactor2D()), factor_W_3D_(kernel.DimensionFactor3D()),
       factor_dW_1D_(factor_W_1D_), factor_dW_2D_(factor_W_2D_), factor_dW_3D_(factor_W_3D_),
@@ -20,6 +20,11 @@ KernelTabulatedCK::KernelTabulatedCK(Kernel &kernel, Real h_spacing_ratio)
         dw_1d[i] = kernel.dW_1D(Real(i - 1) * dq_);
         d2w_1d[i] = kernel.d2W_1D(Real(i - 1) * dq_);
     }
+}
+//=================================================================================================//
+KernelTabulatedCK::KernelTabulatedCK(Kernel &kernel, Real h_spacing_ratio)
+    : KernelTabulatedCK(kernel)
+{
     normalizeFactors(kernel, h_spacing_ratio);
 }
 //=================================================================================================//

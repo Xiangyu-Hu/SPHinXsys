@@ -47,7 +47,7 @@ class Neighbor<Base>
   public:
     Neighbor(SharedPtr<Kernel> base_kernel, Real h_spacing_ratio,
              DiscreteVariable<Vecd> *dv_src_pos, DiscreteVariable<Vecd> *dv_tar_pos);
-    Neighbor(SharedPtr<Kernel> base_kernel, Real h_spacing_ratio);
+    Neighbor(SharedPtr<Kernel> base_kernel);
     virtual ~Neighbor() {};
 
     class SmoothingKernel : public KernelTabulatedCK
@@ -89,7 +89,7 @@ class Neighbor<SPHAdaptation, SPHAdaptation> : public Neighbor<Base>
     template <typename SourceIdentifier, typename TargetIdentifier>
     Neighbor(SourceIdentifier &source_identifier, TargetIdentifier &target_identifier,
              DiscreteVariable<Vecd> *dv_src_pos, DiscreteVariable<Vecd> *dv_tar_pos);
-    Neighbor(SharedPtr<Kernel> base_kernel, Real h_spacing_ratio, Real h, Real search_increment);
+    Neighbor(SharedPtr<Kernel> base_kernel, Real h, Real search_increment);
 
     class SmoothingKernel : public BaseKernel
     {
