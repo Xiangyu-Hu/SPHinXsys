@@ -57,6 +57,8 @@ class IOEnvironment
 
   public:
     explicit IOEnvironment();
+    explicit IOEnvironment(const fs::path &output_root, bool keep_existing = true,
+                           bool create_restart_and_reload = true);
     virtual ~IOEnvironment();
     void resetForRestart();
     ParameterizationIO *defineParameterizationIO();
@@ -69,25 +71,33 @@ class IOEnvironment
 
 
     std::string InputFolder() const { return input_folder_; }
-    std::string OutputFolder() const { return output_folder_; }
-    std::string RestartFolder() const { return restart_folder_; }
-    std::string ReloadFolder() const { return reload_folder_; }
+    std::string OutputFolder() const;
+    std::string RestartFolder() const;
+    std::string ReloadFolder() const;
 
   protected:
     std::string input_folder_;
     std::string output_folder_;
     std::string restart_folder_;
     std::string reload_folder_;
+    mutable bool output_folder_ready_{false};
 
-    void setOutputFolder(const std::string &folder_name);
+    void setOutputFolder(const std::string &folder_name) const;
+    static void ensureFolder(const std::string &folder_name);
 };
 
 namespace IO
 {
 IOEnvironment &initEnvironment();
+IOEnvironment &initEnvironment(const fs::path &output_root, bool keep_existing = true,
+                               bool create_restart_and_reload = true);
 IOEnvironment &getEnvironment();
+bool hasLogger();
 std::shared_ptr<spdlog::logger> initLogger(); // Call once at startup
-std::shared_ptr<spdlog::logger> getLogger();  // Access logger
+std::shared_ptr<spdlog::logger> resetLogger(const fs::path &log_file_path,
+                                            bool enable_file_sink = true);
+void setLogLevel(int log_level);
+std::shared_ptr<spdlog::logger> getLogger(); // Access logger
 } // namespace IO
 
 } // namespace SPH

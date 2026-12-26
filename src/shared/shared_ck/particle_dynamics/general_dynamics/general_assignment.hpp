@@ -53,7 +53,7 @@ template <typename DistributionType>
 template <typename... Args>
 SpatialDistribution<DistributionType>::SpatialDistribution(
     BaseParticles *particles, const std::string &variable_name, Args &&...args)
-    : dv_variable_(particles->template getVariableByName<DataType>(variable_name)),
+    : dv_variable_(particles->template registerStateVariable<DataType>(variable_name)),
       dv_pos_(particles->template getVariableByName<Vecd>("Position")),
       distribution_(std::forward<Args>(args)...) {}
 //=================================================================================================//
@@ -68,7 +68,7 @@ SpatialDistribution<DistributionType>::SpatialDistribution::ComputingKernel::
 template <typename DataType>
 ConstantValue<DataType>::ConstantValue(
     BaseParticles *particles, const std::string &variable_name, DataType constant_value)
-    : dv_variable_(particles->template getVariableByName<DataType>(variable_name)),
+    : dv_variable_(particles->template registerStateVariable<DataType>(variable_name)),
       constant_value_(constant_value) {}
 //=================================================================================================//
 template <typename DataType>

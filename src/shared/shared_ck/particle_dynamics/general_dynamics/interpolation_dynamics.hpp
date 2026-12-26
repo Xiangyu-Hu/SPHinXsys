@@ -3,6 +3,8 @@
 
 #include "interpolation_dynamics.h"
 
+#include "general_gradient.h"
+
 namespace SPH
 {
 //=================================================================================================//
@@ -22,6 +24,12 @@ Interpolation<Contact<Base, DataType, Parameters...>>::Interpolation(
 {
     dv_interpolated_quantities_->setName(variable_name + entry_name);
     entry_ = dv_contact_data_->getEntryIndexByName(entry_name);
+}
+//=================================================================================================//
+template <typename DataType, typename... Parameters>
+void Interpolation<Contact<Base, DataType, Parameters...>>::addInterpolatedQuantitiesToWrite()
+{
+    this->particles_->template addVariableToWrite<DataType>(dv_interpolated_quantities_);
 }
 //=================================================================================================//
 template <typename DataType, typename... Parameters>
@@ -89,6 +97,41 @@ void Interpolation<Contact<DataType, RestoringCorrection, Parameters...>>::Inter
 
     RestoreVecd restoring_vector = restoring_matrix.inverse().row(0).transpose();
     interpolated_quantities_[index_i] = dotProduct(restoring_vector, prediction).get();
+}
+//=================================================================================================//
+template <typename TransformType, typename... Parameters>
+InterpolationPosition<Contact<TransformType, Parameters...>>::
+    InterpolationPosition(
+        Contact<Parameters...> &single_contact_relation, const TransformType &contact_transform_method)
+    : Interpolation<Contact<Base, Vecd, Parameters...>>(single_contact_relation, "Position"),
+      contact_transform_method_(contact_transform_method) {}
+//=================================================================================================//
+template <typename TransformType, typename... Parameters>
+template <class ExecutionPolicy, class EncloserType>
+InterpolationPosition<Contact<TransformType, Parameters...>>::InteractKernel::
+    InteractKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser)
+    : BaseDynamicsType::InteractKernel(ex_policy, encloser),
+      contact_transform_(ex_policy, encloser.contact_transform_method_),
+      pos_(encloser.dv_interpolated_quantities_->DelegatedData(ex_policy)),
+      contact_Vol_(encloser.dv_contact_Vol_->DelegatedData(ex_policy)),
+      contact_pos_(encloser.dv_contact_data_->DelegatedData(ex_policy)) {}
+//=================================================================================================//
+template <typename TransformType, typename... Parameters>
+void InterpolationPosition<Contact<TransformType, Parameters...>>::InteractKernel::
+    InteractKernel::interact(size_t index_i, Real dt)
+{
+    Real total_weight = 0.0;
+    Vecd prediction = Vecd::Zero();
+    for (UnsignedInt n = this->FirstNeighbor(index_i); n != this->LastNeighbor(index_i); ++n)
+    {
+        UnsignedInt index_j = this->neighbor_index_[n];
+        Vecd r_ij = this->vec_r_ij(index_i, index_j);
+
+        Real W_ijV_ij = this->W_ij(index_i, index_j) * contact_Vol_[index_j];
+        total_weight += W_ijV_ij;
+        prediction += (contact_pos_[index_j] + contact_transform_(index_j) * r_ij) * W_ijV_ij;
+    }
+    pos_[index_i] = prediction / (total_weight + Eps);
 }
 //=================================================================================================//
 } // namespace SPH

@@ -66,21 +66,35 @@ Vec3d translation_fluid(0.5 * DL, 0.5 * DH, 0.5 * DH);
 //----------------------------------------------------------------------
 class InflowVelocityPrescribed : public VelocityPrescribed<WeaklyCompressibleFluid>
 {
-  public:
-    InflowVelocityPrescribed(Real DH, Real U_f, Real mu_f)
-        : VelocityPrescribed<WeaklyCompressibleFluid>(),
-          DH_(DH), U_f_(U_f), tau_(0.1) {};
+    using BaseCondition = VelocityPrescribed<WeaklyCompressibleFluid>;
 
-    Real getAxisVelocity(const Vecd &input_position, const Real &input_axis_velocity, Real time)
+  public:
+    InflowVelocityPrescribed(BaseParticles *particles, Real DH, Real U_f, Real mu_f)
+        : BaseCondition(particles), DH_(DH), U_f_(U_f), tau_(0.1) {};
+
+    class ComputingKernel : public BaseCondition::ComputingKernel
     {
-        Real y_centered = input_position[1];
-        Real z_centered = input_position[2];
-        Real r = std::sqrt(y_centered * y_centered + z_centered * z_centered);
-        Real u_steady = U_f_ * (Real(1) - math::pow((Real(2) * r / DH_), Real(2)));
-        Real transient_factor = Real(1) - math::exp(-time / tau_);
-        return u_steady * transient_factor;
+      public:
+        template <class ExecutionPolicy>
+        ComputingKernel(const ExecutionPolicy &ex_policy, InflowVelocityPrescribed &encloser)
+            : BaseCondition::ComputingKernel(ex_policy, encloser),
+              DH_(encloser.DH_), U_f_(encloser.U_f_), tau_(encloser.tau_){};
+
+        Real getAxisVelocity(const Vecd &input_position, const Real &input_axis_velocity, Real time)
+        {
+            Real y_centered = input_position[1];
+            Real z_centered = input_position[2];
+            Real r = std::sqrt(y_centered * y_centered + z_centered * z_centered);
+            Real u_steady = U_f_ * (Real(1) - math::pow((Real(2) * r / DH_), Real(2)));
+            Real transient_factor = Real(1) - math::exp(-time / tau_);
+            return u_steady * transient_factor;
+        };
+
+      protected:
+        Real DH_, U_f_, tau_;
     };
 
+  protected:
     Real DH_, U_f_, tau_;
 };
 //----------------------------------------------------------------------

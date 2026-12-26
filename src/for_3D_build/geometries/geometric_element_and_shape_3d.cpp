@@ -80,6 +80,11 @@ BoundingBox3d GeometricCylinder::findBounds()
     return BoundingBox3d(min_corner, max_corner);
 }
 //=================================================================================================//
+GeometricBox GeometricCylinder::getCircumscribedGeometricBox()
+{
+    return GeometricBox(Vec3d(halflength_, radius_, radius_));
+}
+//=================================================================================================//
 GeometricShapeCylinder::GeometricShapeCylinder(const Transform &transform, Real radius, Real halflength,
                                                const std::string &name)
     : TransformShape<GeometricCylinder>(name, transform, radius, halflength) {}
@@ -88,7 +93,7 @@ GeometricShapeCylinder::GeometricShapeCylinder(const TransformGeometryCylinder &
                                                const std::string &name)
     : GeometricShapeCylinder(Transform(transformed_cylinder.initialTransform()),
                              transformed_cylinder.getRadius(),
-                             transformed_cylinder.getHalfLength(), name) {}    
+                             transformed_cylinder.getHalfLength(), name) {}
 //=================================================================================================//
 void GeometricShapeCylinder::writeGeometricShapeCylinderToVtp(Real scale_factor)
 {

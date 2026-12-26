@@ -73,7 +73,7 @@ class SPHAdaptation
 
     Real GlobalResolution() const { return global_resolution_; }
     int LocalRefinementLevel() const { return local_refinement_level_; };
-    Real SmoothingLengthSpacingRatio() { return h_spacing_ratio_; };
+    Real SmoothingLengthSpacingRatio() const { return h_spacing_ratio_; };
     Real ReferenceSpacing() const { return spacing_ref_; };
     Real MinimumSpacing() const { return spacing_min_; };
     Real ReferenceSmoothingLength() const { return h_ref_; };

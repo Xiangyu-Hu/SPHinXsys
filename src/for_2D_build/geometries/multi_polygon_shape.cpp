@@ -350,9 +350,9 @@ BoundingBoxd MultiPolygon::findBounds()
     return BoundingBoxd(lower_bound, upper_bound);
 }
 //=================================================================================================//
-void MultiPolygonShape::writeMultiPolygonShapeToVtp(Real scaling_factor)
+void MultiPolygonShape::writeMultiPolygonShapeToVtp(Real scaling_factor, const std::string &file_path)
 {
-    std::string filefullpath = IO::getEnvironment().OutputFolder() + "/Shape" + Name() + ".vtp";
+    std::string filefullpath = file_path.empty() ? IO::getEnvironment().OutputFolder() + "/Shape" + Name() + ".vtp" : file_path;
 
 #ifdef SPHINXSYS_USE_VTK
     vtkNew<vtkPoints> vtk_points;
@@ -396,13 +396,15 @@ void MultiPolygonShape::writeMultiPolygonShapeToVtp(Real scaling_factor)
     writer->SetInputData(polyData);
     writer->SetFileName(filefullpath.c_str());
     writer->SetDataModeToAscii();
-    writer->Write();
+    if (!writer->Write())
+        throw std::runtime_error("Unable to write polygon surface: " + filefullpath);
 #else
     if (fs::exists(filefullpath))
     {
         fs::remove(filefullpath);
     }
     std::ofstream out_file(filefullpath.c_str(), std::ios::trunc);
+    out_file.exceptions(std::ios::failbit | std::ios::badbit);
 
     std::vector<NPoint> vtk_points;
     std::vector<int> connectivity;

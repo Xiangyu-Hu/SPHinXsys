@@ -31,6 +31,7 @@
 
 #include "interaction_algorithms_ck.hpp"
 #include "scalar_numerics.h"
+#include "simbody_system.h"
 
 #include <string>
 #include <tuple>
@@ -59,9 +60,10 @@ class Interpolation<Contact<Base, DataType, Parameters...>> : public Interaction
                   const std::string &variable_name, const std::string &entry_name);
     template <typename BodyRelationType, typename FirstArg>
     explicit Interpolation(DynamicsArgs<BodyRelationType, FirstArg> parameters)
-        : Interpolation(parameters.identifier_, std::get<0>(parameters.others_)){};
-    virtual ~Interpolation(){};
+        : Interpolation(parameters.identifier_, std::get<0>(parameters.others_)) {};
+    virtual ~Interpolation() {};
     DiscreteVariable<DataType> *dvInterpolatedQuantities() { return dv_interpolated_quantities_; };
+    void addInterpolatedQuantitiesToWrite();
 
   protected:
     DiscreteVariable<DataType> *dv_interpolated_quantities_;
@@ -76,7 +78,7 @@ class Interpolation<Contact<DataType, Parameters...>> : public Interpolation<Con
 
   public:
     template <typename... Args>
-    Interpolation(Args &&...args) : BaseDynamicsType(std::forward<Args>(args)...){};
+    Interpolation(Args &&...args) : BaseDynamicsType(std::forward<Args>(args)...) {};
 
     class InteractKernel : public BaseDynamicsType::InteractKernel
     {
@@ -111,7 +113,7 @@ class Interpolation<Contact<DataType, RestoringCorrection, Parameters...>> : pub
 
   public:
     template <typename... Args>
-    Interpolation(Args &&...args) : BaseDynamicsType(std::forward<Args>(args)...){};
+    Interpolation(Args &&...args) : BaseDynamicsType(std::forward<Args>(args)...) {};
 
     class InteractKernel : public BaseDynamicsType::InteractKernel
     {
@@ -135,8 +137,92 @@ class ObservingQuantityCK : public InteractionDynamicsCK<ExecutionPolicy, Interp
 
   public:
     template <typename... Args>
-    ObservingQuantityCK(Args &&...args) : BaseDynamicsType(std::forward<Args>(args)...){};
-    virtual ~ObservingQuantityCK(){};
+    ObservingQuantityCK(Args &&...args) : BaseDynamicsType(std::forward<Args>(args)...) {};
+    virtual ~ObservingQuantityCK() {};
+};
+
+template <typename...>
+class InterpolationPosition;
+
+template <typename TransformType, typename... Parameters>
+class InterpolationPosition<Contact<TransformType, Parameters...>>
+    : public Interpolation<Contact<Base, Vecd, Parameters...>>
+{
+    using Transform = typename TransformType::ComputingKernel;
+    using BaseDynamicsType = Interpolation<Contact<Base, Vecd, Parameters...>>;
+
+  public:
+    InterpolationPosition(Contact<Parameters...> &single_contact_relation, const TransformType &contact_transform_method);
+    virtual ~InterpolationPosition() {};
+
+    class InteractKernel : public BaseDynamicsType::InteractKernel
+    {
+      public:
+        template <class ExecutionPolicy, class EncloserType>
+        InteractKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser);
+        void interact(size_t index_i, Real dt = 0.0);
+
+      protected:
+        Transform contact_transform_;
+        Vecd *pos_;
+        Real *contact_Vol_;
+        Vecd *contact_pos_;
+    };
+
+  protected:
+    TransformType contact_transform_method_;
+};
+
+class SimbodyTransform
+{
+  public:
+    SimbodyTransform(SingleVariable<SimbodyState> *sim_body_state)
+        : sv_simbody_state_(sim_body_state) {};
+
+    class ComputingKernel
+    {
+      public:
+        template <class ExecutionPolicy, class EncloserType>
+        ComputingKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser)
+            : simbody_state_(encloser.sv_simbody_state_->DelegatedData(ex_policy)) {};
+
+        Mat3d &operator()(size_t index_i)
+        {
+            return simbody_state_->rotation_;
+        }
+
+      protected:
+        SimbodyState *simbody_state_;
+    };
+
+  protected:
+    SingleVariable<SimbodyState> *sv_simbody_state_;
+};
+
+class DeformationTransform
+{
+  public:
+    DeformationTransform(BaseParticles &particles)
+        : dv_F_(particles.getVariableByName<Matd>("DeformationGradient")) {};
+
+    class ComputingKernel
+    {
+      public:
+        template <class ExecutionPolicy, class EncloserType>
+        ComputingKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser)
+            : F_(encloser.dv_F_->DelegatedData(ex_policy)) {};
+
+        Matd &operator()(size_t index_i)
+        {
+            return F_[index_i];
+        }
+
+      protected:
+        Matd *F_;
+    };
+
+  protected:
+    DiscreteVariable<Matd> *dv_F_;
 };
 } // namespace SPH
 #endif // INTERPOLATION_DYNAMICS_H

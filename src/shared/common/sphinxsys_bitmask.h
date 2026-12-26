@@ -47,7 +47,7 @@ class GroupManager
     DataView<UnsignedInt> GroupVariableDataView() const { return group_variable_->getDataView(); }
     bool hasGroup(const std::string &name) const { return name_to_bit_.count(name) > 0; }
     UnsignedInt numGroups() const { return name_to_bit_.size(); }
-    bool hasDerivedGroup(const std::string &derived_name) const { return derived_groups_.count(derived_name) > 0; }
+    bool hasUnionGroup(const std::string &union_name) const { return union_groups_.count(union_name) > 0; }
 
     UnsignedInt registerGroup(const std::string &name)
     {
@@ -75,36 +75,36 @@ class GroupManager
         return it->second;
     }
 
-    void registerDerivedGroup(const std::string &derived_name)
+    void registerUnionGroup(const std::string &union_name)
     {
-        if (!hasDerivedGroup(derived_name))
+        if (!hasUnionGroup(union_name))
         {
-            derived_groups_[derived_name] = 0;
+            union_groups_[union_name] = 0;
         }
     }
 
-    void addToDerivedGroup(const std::string &derived_name, const std::string &name)
+    void addToUnionGroup(const std::string &union_name, const std::string &name)
     {
-        validateDerivedGroup(derived_name);
-        derived_groups_[derived_name] |= getGroupMask(name);
+        validateUnionGroup(union_name);
+        union_groups_[union_name] |= getGroupMask(name);
     }
 
-    void removeFromDerivedGroup(const std::string &derived_name, const std::string &name)
+    void removeFromUnionGroup(const std::string &union_name, const std::string &name)
     {
-        validateDerivedGroup(derived_name);
-        derived_groups_[derived_name] &= ~getGroupMask(name);
+        validateUnionGroup(union_name);
+        union_groups_[union_name] &= ~getGroupMask(name);
     }
 
-    void setDerivedGroup(const std::string &derived_name, UnsignedInt mask)
+    void setUnionGroup(const std::string &union_name, UnsignedInt mask)
     {
-        validateDerivedGroup(derived_name);
-        derived_groups_[derived_name] = mask;
+        validateUnionGroup(union_name);
+        union_groups_[union_name] = mask;
     }
 
-    UnsignedInt getDerivedGroup(const std::string &derived_name) const
+    UnsignedInt getUnionGroupMask(const std::string &union_name) const
     {
-        validateDerivedGroup(derived_name);
-        return derived_groups_.at(derived_name);
+        validateUnionGroup(union_name);
+        return union_groups_.at(union_name);
     }
 
     class MaskKernel
@@ -140,22 +140,16 @@ class GroupManager
         UnsignedInt mask_;
     };
 
-    MaskKernel createHostMaskKernel(const std::string &name)
-    {
-        UnsignedInt mask = registerGroup(name);
-        return MaskKernel(seq, *this, mask);
-    }
-
   private:
     DiscreteVariable<UnsignedInt> *group_variable_;
     std::unordered_map<std::string, UnsignedInt> name_to_bit_;
-    std::unordered_map<std::string, UnsignedInt> derived_groups_;
+    std::unordered_map<std::string, UnsignedInt> union_groups_;
     int next_bit_;
 
-    void validateDerivedGroup(const std::string &derived_name) const
+    void validateUnionGroup(const std::string &union_name) const
     {
-        if (!hasDerivedGroup(derived_name))
-            throw std::runtime_error("Derived group not found: " + derived_name);
+        if (!hasUnionGroup(union_name))
+            throw std::runtime_error("Derived group not found: " + union_name);
     }
 };
 } // namespace SPH

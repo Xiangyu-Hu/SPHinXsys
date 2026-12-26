@@ -45,7 +45,7 @@ template <>
 class Neighbor<Base>
 {
   public:
-    Neighbor(SharedPtr<Kernel> base_kernel,
+    Neighbor(SharedPtr<Kernel> base_kernel, Real h_spacing_ratio,
              DiscreteVariable<Vecd> *dv_src_pos, DiscreteVariable<Vecd> *dv_tar_pos);
     Neighbor(SharedPtr<Kernel> base_kernel);
     virtual ~Neighbor() {};
@@ -75,6 +75,7 @@ class Neighbor<Base>
 
   protected:
     SharedPtr<Kernel> base_kernel_;
+    Real h_spacing_ratio_;
     DiscreteVariable<Vecd> *dv_src_pos_;
     DiscreteVariable<Vecd> *dv_tar_pos_;
 };

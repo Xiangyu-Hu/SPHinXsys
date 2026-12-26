@@ -14,7 +14,7 @@ Kernel::Kernel(Real h, Real kernel_size, Real truncation, const std::string &nam
       h_factor_dW_3D_(std::bind(&Kernel::factordW3D, this, _1)),
       h_factor_d2W_1D_(std::bind(&Kernel::factord2W1D, this, _1)),
       h_factor_d2W_2D_(std::bind(&Kernel::factord2W2D, this, _1)),
-      h_factor_d2W_3D_(std::bind(&Kernel::factord2W3D, this, _1)){};
+      h_factor_d2W_3D_(std::bind(&Kernel::factord2W3D, this, _1)) {};
 //=================================================================================================//
 void Kernel::setDerivativeParameters()
 {

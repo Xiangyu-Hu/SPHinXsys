@@ -70,19 +70,35 @@ inline Rotation3d compute_rotation(const Vec3d &normal,
     return Rotation3d(quaternion);
 }
 
-struct BoundaryPressurePrescribed
+class BoundaryPressurePrescribed
 {
+  public:
     typedef WeaklyCompressibleFluid Fluid;
+
+    explicit BoundaryPressurePrescribed(BaseParticles *particles, Real pressure, Real t_ref)
+        : pressure_(pressure), t_ref_(t_ref) {};
+
+    class ComputingKernel
+    {
+      public:
+        template <class ExecutionPolicy>
+        ComputingKernel(const ExecutionPolicy &ex_policy, BoundaryPressurePrescribed &encloser)
+            : pressure_(encloser.pressure_), t_ref_(encloser.t_ref_){};
+
+        Real getPressure(const Real &input_pressure, Real time) { return time < t_ref_ ? pressure_ * time / t_ref_ : pressure_; };
+        Real getAxisVelocity(const Vecd &input_position, const Real &input_axis_velocity, Real time)
+        {
+            return input_axis_velocity;
+        };
+
+      protected:
+        Real pressure_;
+        Real t_ref_;
+    };
+
+  protected:
     Real pressure_;
     Real t_ref_;
-
-    explicit BoundaryPressurePrescribed(Real pressure, Real t_ref)
-        : pressure_(pressure), t_ref_(t_ref) {};
-    Real getPressure(const Real &input_pressure, Real time) { return time < t_ref_ ? pressure_ * time / t_ref_ : pressure_; };
-    Real getAxisVelocity(const Vecd &input_position, const Real &input_axis_velocity, Real time)
-    {
-        return input_axis_velocity;
-    };
 };
 
 class ResetBufferCorrectionMatrixCK : public BaseLocalDynamics<OrientedBoxByCell>
@@ -216,9 +232,8 @@ void run_t_shape_pipe(Parameters &params, bool run_relaxation, bool reload_parti
 
     // --- Section 6: Build SPH System and IO Environment Setup ---
     auto water_block_shape = makeShared<ComplexShape>("WaterBlock");
-    water_block_shape->add<TriangleMeshShapeSTL>(params.fluid_file_path.c_str(), Vec3d::Zero(), scale, "OuterBoundary");
-    // water_block_shape->subtract<TriangleMeshShapeSTL>(params.wall_file_path.c_str(), Vec3d::Zero(), scale);
-    auto wall_boundary_shape = makeShared<TriangleMeshShapeSTL>(params.wall_file_path.c_str(), Vec3d::Zero(), scale, "WallBoundary");
+    water_block_shape->add<TriangleMeshShapeSTL>(params.fluid_file_path.c_str(), Transform(), scale, "OuterBoundary");
+    auto wall_boundary_shape = makeShared<TriangleMeshShapeSTL>(params.wall_file_path.c_str(), Transform(), scale, "WallBoundary");
     auto system_bounds = wall_boundary_shape->getBounds();
     std::cout << "Domain lower bounds: " << system_bounds.lower_.transpose() << std::endl;
     std::cout << "Domain upper bounds: " << system_bounds.upper_.transpose() << std::endl;

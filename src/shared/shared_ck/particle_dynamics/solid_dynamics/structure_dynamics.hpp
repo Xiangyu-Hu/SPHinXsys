@@ -2,6 +2,7 @@
 #define STRUCTURE_DYNAMICS_HPP
 
 #include "structure_dynamics.h"
+#include "vector_functions.h"
 
 namespace SPH
 {

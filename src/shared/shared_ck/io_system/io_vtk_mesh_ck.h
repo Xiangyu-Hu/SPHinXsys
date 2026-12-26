@@ -40,10 +40,10 @@ class BodyStatesRecordingToTriangleMeshVtpCK : public BodyStatesRecordingToTrian
   public:
     template <typename... Args>
     BodyStatesRecordingToTriangleMeshVtpCK(Args &&...args)
-        : BodyStatesRecordingToTriangleMeshVtp(std::forward<Args>(args)...){};
+        : BodyStatesRecordingToTriangleMeshVtp(std::forward<Args>(args)...) {};
     virtual ~BodyStatesRecordingToTriangleMeshVtpCK() {};
 
-    virtual void writeToFile()
+    virtual void writeToFile() override
     {
         if (state_recording_)
         {

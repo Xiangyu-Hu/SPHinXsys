@@ -96,6 +96,7 @@ class SimbodySystem::Impl
     SimbodyStateEngine &getSimbodyStateEngine() { return state_engine_; }
     SimTK::State &getInitialStateForIntegrator() { return initial_state_for_integrator_; }
     void setInitialStateForIntegrator(const SimTK::State &state) { initial_state_for_integrator_ = state; }
+    StdVec<std::pair<std::string, SimTK::Body::Rigid *>> &getAllRigidBodies() { return rigid_bodies_; };
 
     SimTK::Body &createRigidBody(const std::string &name, SimTK::MassProperties mass_properties);
     SimTK::Body::Rigid &getRigidBody(const std::string &name);
@@ -291,7 +292,7 @@ SimTK::MobilizedBody &SimbodySystem::createMobilizedBody(
     auto &parent_mobod = impl_->getMobilizedBody(parent_name);
     auto &body_part = config_manager_.getEntity<SolidBodyPartForSimbodyCK>(body_name);
     SimTK::Vec3 initial_mass_center = EigenToSimTK(body_part.getInitialMassCenter());
-    
+
     if (mobilizer_type == "Planar")
     {
         auto &mobilized_body = impl_->createMobilizedBody<SimTK::MobilizedBody::Planar>(
@@ -403,25 +404,29 @@ void SimbodySystem::stepSimbodySystemBy(Real dt)
     integ.stepBy(dt);
 }
 //=================================================================================================//
-void SimbodySystem::checkInitialSimbodyState(const std::string &body_name)
+void SimbodySystem::checkInitialSimbodyState()
 {
     auto &MBsystem = impl_->getMultibodySystem();
-    auto &mobilized_body = impl_->getMobilizedBody(body_name);
-    auto &simbody_body = impl_->getRigidBody(body_name);
-    auto &mass_properties = simbody_body.getDefaultRigidBodyMassProperties();
-    std::cout << "\n------------------------------------------------------------" << std::endl;
-    std::cout << "Simbody constraint information: " << std::endl;
-    std::cout << "Mass: " << mass_properties.getMass() << std::endl;
-    std::cout << "UnitInertia Moments: " << mass_properties.getUnitInertia().getMoments() << std::endl;
-    std::cout << "UnitInertia Products: " << mass_properties.getUnitInertia().getProducts() << std::endl;
-    std::cout << "------------------------------------------------------------" << std::endl;
+    auto &all_rigid_bodies = impl_->getAllRigidBodies();
+    for (auto &rigid_body_pair : all_rigid_bodies)
+    {
+        auto &mobilized_body = impl_->getMobilizedBody(rigid_body_pair.first);
+        auto &simbody_body = *rigid_body_pair.second;
+        auto &mass_properties = simbody_body.getDefaultRigidBodyMassProperties();
+        std::cout << "\n------------------------------------------------------------" << std::endl;
+        std::cout << "Simbody constraint information: " << std::endl;
+        std::cout << "Mass: " << mass_properties.getMass() << std::endl;
+        std::cout << "UnitInertia Moments: " << mass_properties.getUnitInertia().getMoments() << std::endl;
+        std::cout << "UnitInertia Products: " << mass_properties.getUnitInertia().getProducts() << std::endl;
+        std::cout << "------------------------------------------------------------" << std::endl;
 
-    auto &integ = impl_->getSimbodyIntegrator();
-    SimTK::State state = integ.getState(); // copy to allow cache invalidation
-    MBsystem.realize(state);
-    Vec3d initial_origin_location = SimTKToEigen(mobilized_body.getBodyOriginLocation(state));
-    SimbodyState test_simbody_state(initial_origin_location, mobilized_body, state);
-    test_simbody_state.printSimbodyState();
+        auto &integ = impl_->getSimbodyIntegrator();
+        SimTK::State state = integ.getState(); // copy to allow cache invalidation
+        MBsystem.realize(state);
+        Vec3d initial_origin_location = SimTKToEigen(mobilized_body.getBodyOriginLocation(state));
+        SimbodyState test_simbody_state(initial_origin_location, mobilized_body, state);
+        test_simbody_state.printSimbodyState();
+    }
 }
 //=================================================================================================//
 } // namespace SPH

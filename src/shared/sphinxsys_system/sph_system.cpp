@@ -44,7 +44,12 @@ SPHSystem::SPHSystem(bool is_physical, BoundingBoxd system_domain_bounds,
       restart_step_(0), generate_regression_data_(false), state_recording_(true)
 {
     IO::initEnvironment();
-    IO::initLogger();
+    const bool had_logger = IO::hasLogger();
+    auto logger = IO::initLogger();
+    if (had_logger)
+    {
+        log_level_ = static_cast<int>(logger->level());
+    }
     spdlog::set_level(static_cast<spdlog::level::level_enum>(log_level_));
     sv_physical_time_ = registerSystemVariable<Real>("PhysicalTime", 0.0);
     IO::getLogger()->info("The reference resolution of the SPHSystem is {}.", global_resolution_);
