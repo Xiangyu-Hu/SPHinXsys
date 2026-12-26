@@ -4,6 +4,6 @@
         <Snapshot number_of_snapshot_for_local_result_="5" />
     </Snapshot_Element>
     <Result_Element>
-        <Particle_0 snapshot_0="4.01055288" snapshot_1="3.06525421" snapshot_2="1.89833057" snapshot_3="1.54559493" snapshot_4="1.51334262" />
+        <Particle_0 snapshot_0="4.0105520000003292" snapshot_1="3.0654076257258311" snapshot_2="1.9015233217505112" snapshot_3="1.5501722768531514" snapshot_4="1.5179066796853591" />
     </Result_Element>
 </result>
