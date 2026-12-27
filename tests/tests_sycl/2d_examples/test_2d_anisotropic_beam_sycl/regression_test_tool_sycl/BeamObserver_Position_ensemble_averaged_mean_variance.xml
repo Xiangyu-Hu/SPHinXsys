@@ -89,7 +89,7 @@
         <Snapshot_42500 Position_0="~[0.170715,-0.081751]" />
     </Mean_Element>
     <Variance_Element>
-        <Snapshot_1 Position_0="~[3.68565e-06,4.97739e-25]" />
+        <Snapshot_1 Position_0="~[3.68565e-05,4.97739e-5]" />
         <Snapshot_500 Position_0="~[3.59001e-06,9.11738e-08]" />
         <Snapshot_1000 Position_0="~[3.32198e-06,3.2642e-07]" />
         <Snapshot_1500 Position_0="~[2.97111e-06,6.19797e-07]" />

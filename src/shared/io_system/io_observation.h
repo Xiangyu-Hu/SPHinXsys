@@ -113,6 +113,11 @@ class ObservedQuantityRecording<DataType> : public BaseQuantityRecording
         return this->dv_interpolated_quantities_->Data();
     };
 
+    Real getQuantityScaleRef()
+    {
+        return this->dv_interpolated_quantities_->getScalingRef();
+    };
+
     size_t NumberOfObservedQuantity()
     {
         return number_of_observe_;
@@ -171,6 +176,11 @@ class ReducedQuantityRecording<LocalReduceMethodType> : public BaseQuantityRecor
     VariableType *getObservedQuantity()
     {
         return &reduced_quantity_;
+    };
+
+    Real getQuantityScaleRef()
+    {
+        return reduced_quantity_.getScalingRef();
     };
 
     size_t NumberOfObservedQuantity()
