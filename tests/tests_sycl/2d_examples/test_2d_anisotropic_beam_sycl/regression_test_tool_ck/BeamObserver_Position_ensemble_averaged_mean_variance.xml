@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <meanvariance>
     <Mean_Element>
-        <Snapshot_1 Position_0="~[0.19198,-2.20069e-19]" />
+        <Snapshot_1 Position_0="~[0.19198,1.0e-3]" />
         <Snapshot_500 Position_0="~[0.189473,0.030195]" />
         <Snapshot_1000 Position_0="~[0.182263,0.0571331]" />
         <Snapshot_1500 Position_0="~[0.172369,0.0787271]" />
