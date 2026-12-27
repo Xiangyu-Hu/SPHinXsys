@@ -32,6 +32,7 @@
 #define GENERAL_GRADIENT_H
 
 #include "base_local_dynamics.h"
+#include "interaction_ck.h"
 
 #include <string>
 #include <tuple>

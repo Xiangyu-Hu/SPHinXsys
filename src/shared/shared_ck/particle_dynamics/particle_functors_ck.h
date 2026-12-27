@@ -57,7 +57,7 @@ class ParticleScopeTypeCK<> : public WithinScope
       public:
         // The signature typically follows the style of other SPH "ComputingKernel" constructors
         template <class ExecutionPolicy, class EnclosureType>
-        ComputingKernel(const ExecutionPolicy &ex_policy, EnclosureType &encloser){};
+        ComputingKernel(const ExecutionPolicy &ex_policy, EnclosureType &encloser) {};
 
         constexpr bool operator()(size_t /*index_i*/) const
         {
@@ -141,33 +141,32 @@ class ExcludeBufferParticles;
 template <>
 class ParticleScopeTypeCK<ExcludeBufferParticles> : public WithinScope
 {
+    using MaskKernel = typename GroupManager::MaskKernel;
+
   public:
     explicit ParticleScopeTypeCK(BaseParticles *particles)
-        : WithinScope(),
-          dv_buffer_particles_indicator_(particles->registerStateVariable<int>("BufferIndicator"))
-    {
-    }
+        : WithinScope(), particle_group_manager_(particles->getParticleGroupManager()) {}
 
     class ComputingKernel
     {
       public:
         template <class ExecutionPolicy, class EnclosureType>
-        ComputingKernel(const ExecutionPolicy &ex_policy,
-                        EnclosureType &encloser)
-            : buffer_particles_indicator_(
-                  encloser.dv_buffer_particles_indicator_->DelegatedData(ex_policy)) {}
+        ComputingKernel(const ExecutionPolicy &ex_policy, EnclosureType &encloser)
+            : all_buffer_mask_(
+                  ex_policy, encloser.particle_group_manager_,
+                  encloser.particle_group_manager_.getUnionGroupMask("AllBufferParticles")) {}
 
         bool operator()(size_t index_i) const
         {
-            return (buffer_particles_indicator_[index_i] == 0);
+            return (!all_buffer_mask_.check(index_i));
         }
 
       protected:
-        int *buffer_particles_indicator_;
+        MaskKernel all_buffer_mask_;
     };
 
   protected:
-    DiscreteVariable<int> *dv_buffer_particles_indicator_;
+    GroupManager &particle_group_manager_;
 };
 } // namespace SPH
 #endif // PARTICLE_FUNCTORS_CK_H

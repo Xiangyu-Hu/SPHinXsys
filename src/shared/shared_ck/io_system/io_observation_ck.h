@@ -34,6 +34,8 @@
 #include "execution_policy.h"
 #include "interpolation_dynamics.hpp"
 
+#include <type_traits>
+
 namespace SPH
 {
 template <class ExecutionPolicy, typename DataType, typename... Parameters>
@@ -121,6 +123,7 @@ class ReducedQuantityRecording<ExecutionPolicy, LocalReduceMethodType> : public 
     using VariableType = typename LocalReduceMethodType::FinishDynamics::OutputType;
     VariableType type_indicator_; /*< this is an indicator to identify the variable type. */
     VariableType reduced_quantity_;
+    Real physical_scaling_ref_{1.0};
 
   public:
     template <class DynamicsIdentifier, typename... Args>
@@ -135,21 +138,41 @@ class ReducedQuantityRecording<ExecutionPolicy, LocalReduceMethodType> : public 
     };
     virtual ~ReducedQuantityRecording() {};
 
+    void setPhysicalScalingRef(Real physical_scaling_ref)
+    {
+        physical_scaling_ref_ = physical_scaling_ref;
+    };
+
+    void setQuantityName(const std::string &quantity_name)
+    {
+        quantity_name_ = quantity_name;
+        setFullPath(quantity_name);
+    };
+
     virtual void writeToFile(size_t iteration_step = 0) override
     {
+        const VariableType reduced_value = reduce_method_.exec();
+        if (!reduce_method_.isValidReducedValue(reduce_method_.ReducedValue()))
+            return;
+        reduced_quantity_ = reduced_value;
+        VariableType physical_quantity = reduced_quantity_;
+        if constexpr (std::is_arithmetic_v<VariableType> || std::is_same_v<VariableType, Vecd>)
+        {
+            physical_quantity *= physical_scaling_ref_;
+        }
+
         if (!header_written_)
         {
             std::ofstream out_file(filefullpath_output_.c_str(), std::ios::out);
             out_file << "\"run_time\"" << "   ";
-            plt_engine_.writeAQuantityHeader(out_file, reduced_quantity_, quantity_name_);
+            plt_engine_.writeAQuantityHeader(out_file, physical_quantity, quantity_name_);
             out_file << "\n";
             out_file.close();
             header_written_ = true;
         }
         std::ofstream out_file(filefullpath_output_.c_str(), std::ios::app);
-        out_file << sv_physical_time_->getValue() << "   ";
-        reduced_quantity_ = reduce_method_.exec();
-        plt_engine_.writeAQuantity(out_file, reduced_quantity_);
+        out_file << sv_physical_time_->getValueWithScalingRef() << "   ";
+        plt_engine_.writeAQuantity(out_file, physical_quantity);
         out_file << "\n";
         out_file.close();
         header_written_ = true;

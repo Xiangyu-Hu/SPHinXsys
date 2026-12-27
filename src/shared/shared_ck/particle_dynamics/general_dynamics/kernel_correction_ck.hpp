@@ -2,6 +2,7 @@
 #define KERNEL_CORRECTION_CK_HPP
 
 #include "kernel_correction_ck.h"
+#include "vector_functions.h"
 
 namespace SPH
 {

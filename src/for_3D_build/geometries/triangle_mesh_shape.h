@@ -67,7 +67,8 @@ class TriangleMeshShape : public Shape
     StdVec<std::array<int, 3>> faces_;
     tmd::TriangleMeshDistance triangle_mesh_distance_;
     void initializeFromPolygonalMesh(const SimTK::PolygonalMesh &poly_mesh);
-    void initializeFromSTLMesh(const std::string &file_path_name, Vec3d translation, Real scale_factor);
+    void initializeFromSTLMesh(const std::string &file_path_name,
+                               const Transform &transform, Real scale_factor);
 };
 
 /**
@@ -124,7 +125,8 @@ class TriangleMeshShapeCylinder : public TriangleMeshShape
 class TriangleMeshShapeSTL : public TriangleMeshShape
 {
   public:
-    explicit TriangleMeshShapeSTL(const std::string &file_name, Vec3d translation, Real scale_factor,
+    explicit TriangleMeshShapeSTL(const std::string &file_name,
+                                  const Transform &transform, Real scale_factor,
                                   const std::string &shape_name = "TriangleMeshShapeSTL");
     virtual ~TriangleMeshShapeSTL() {};
 };

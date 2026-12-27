@@ -103,7 +103,7 @@ void TriangleMeshShape::initializeFromPolygonalMesh(const SimTK::PolygonalMesh &
 }
 //=================================================================================================//
 void TriangleMeshShape::initializeFromSTLMesh(
-    const std::string &file_path_name, Vec3d translation, Real scale_factor)
+    const std::string &file_path_name, const Transform &transform, Real scale_factor)
 {
     std::vector<float> coords, normals;
     std::vector<size_t> tris, solids;
@@ -114,10 +114,9 @@ void TriangleMeshShape::initializeFromSTLMesh(
     vertices_.reserve(numVertices);
     for (size_t i = 0; i < numVertices; i++)
     {
-        Real p1 = Real(coords[i * 3]) * scale_factor + Real(translation[0]);
-        Real p2 = Real(coords[i * 3 + 1]) * scale_factor + Real(translation[1]);
-        Real p3 = Real(coords[i * 3 + 2]) * scale_factor + Real(translation[2]);
-        vertices_.push_back({p1, p2, p3});
+        Vec3d scaled = Vec3d(coords[i * 3], coords[i * 3 + 1], coords[i * 3 + 2]) * scale_factor;
+        Vec3d transformed = transform.shiftFrameStationToBase(scaled);
+        vertices_.push_back({transformed[0], transformed[1], transformed[2]});
     }
 
     faces_.reserve(numTriangles);
@@ -196,7 +195,7 @@ TriangleMeshShapeCylinder::TriangleMeshShapeCylinder(
         poly_mesh.transformMesh(SimTKVec3(translation[0], translation[1], translation[2])));
 }
 //=================================================================================================//
-TriangleMeshShapeSTL::TriangleMeshShapeSTL(const std::string &file_name, Vec3d translation,
+TriangleMeshShapeSTL::TriangleMeshShapeSTL(const std::string &file_name, const Transform &transform,
                                            Real scale_factor, const std::string &shape_name)
     : TriangleMeshShape(shape_name)
 {
@@ -209,7 +208,7 @@ TriangleMeshShapeSTL::TriangleMeshShapeSTL(const std::string &file_name, Vec3d t
         std::cout << __FILE__ << ':' << __LINE__ << std::endl;
         throw;
     }
-    initializeFromSTLMesh(file_path_name, translation, scale_factor);
+    initializeFromSTLMesh(file_path_name, transform, scale_factor);
 }
 //=================================================================================================//
 } // namespace SPH

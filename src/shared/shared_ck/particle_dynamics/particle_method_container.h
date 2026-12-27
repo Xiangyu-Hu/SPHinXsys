@@ -30,10 +30,19 @@
 #ifndef PARTICLE_METHOD_CONTAINER_H
 #define PARTICLE_METHOD_CONTAINER_H
 
+#if SPHINXSYS_USE_SYCL
+#include "base_configuration_dynamics_sycl.h"
+#include "device_copyable_variable.h"
+#include "mesh_iterators_sycl.hpp"
+#include "particle_iterators_sycl.h"
+#include "sphinxsys_constant_sycl.hpp"
+#include "sphinxsys_variable_array_sycl.hpp"
+#include "sphinxsys_variable_sycl.hpp"
+#endif // SPHINXSYS_USE_SYCL
+
 #include "complex_algorithms_ck.h"
-#include "interaction_algorithms_ck.h"
+#include "interaction_algorithms_ck.hpp"
 #include "io_base.h"
-#include "io_observation_ck.h"
 #include "particle_sort_ck.h"
 #include "update_body_relation.h"
 #include "update_cell_linked_list.h"
@@ -43,6 +52,10 @@
 
 namespace SPH
 {
+template <typename...>
+class ObservedQuantityRecording;
+template <typename...>
+class ReducedQuantityRecording;
 
 class ParticleDynamicsGroup : public BaseDynamics<void>
 {

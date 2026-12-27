@@ -3,6 +3,7 @@
 
 #include "general_gradient.h"
 
+#include "interaction_ck.hpp"
 #include "vector_functions.h"
 
 namespace SPH

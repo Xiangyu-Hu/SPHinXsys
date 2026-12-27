@@ -44,13 +44,13 @@ template <typename... Parameters>
 void CompressionSummation<Inner<Parameters...>>::
     InteractKernel::interact(size_t index_i, Real dt)
 {
-    compression_sum_[index_i] = this->W0(index_i, zero_) * Vol_ref_[index_i];
+    Real inner_sum = this->W0(index_i, zero_) * Vol_ref_[index_i];
     for (UnsignedInt n = this->FirstNeighbor(index_i); n != this->LastNeighbor(index_i); ++n)
     {
         UnsignedInt index_j = this->neighbor_index_[n];
-        compression_sum_[index_i] +=
-            (*compression_inv_ref_) * this->W_ij(index_i, index_j) * Vol_ref_[index_j];
+        inner_sum += this->W_ij(index_i, index_j) * Vol_ref_[index_j];
     }
+    compression_sum_[index_i] = (*compression_inv_ref_) * inner_sum;
 }
 //=================================================================================================//
 template <typename... Parameters>

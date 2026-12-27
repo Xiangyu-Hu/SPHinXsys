@@ -2,6 +2,7 @@
 #define CONTINUUM_DYNAMICS_VARIABLE_CK_HPP
 
 #include "continuum_dynamics_variable_ck.h"
+#include "vector_functions.h"
 
 namespace SPH
 {

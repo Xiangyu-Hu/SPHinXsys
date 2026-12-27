@@ -14,16 +14,15 @@ namespace fluid_dynamics
 template <class ExecutionPolicy, class EncloserType>
 BufferIndicationCK::UpdateKernel::
     UpdateKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser)
-    : part_id_(encloser.part_id_),
-      oriented_box_(encloser.sv_oriented_box_->DelegatedData(ex_policy)),
+    : oriented_box_(encloser.sv_oriented_box_->DelegatedData(ex_policy)),
       pos_(encloser.dv_pos_->DelegatedData(ex_policy)),
-      buffer_indicator_(encloser.dv_buffer_indicator_->DelegatedData(ex_policy)) {}
+      buffer_mask_(ex_policy, encloser.particle_group_manager_, encloser.buffer_indication_) {}
 //=================================================================================================//
 inline void BufferIndicationCK::UpdateKernel::update(size_t index_i, Real dt)
 {
     if (oriented_box_->checkContain(pos_[index_i]))
     {
-        buffer_indicator_[index_i] = part_id_;
+        buffer_mask_.add(index_i);
     }
 }
 //=================================================================================================//
@@ -32,14 +31,14 @@ template <typename... Args>
 BufferInflowInjectionCK<ConditionType>::
     BufferInflowInjectionCK(OrientedBoxByCell &oriented_box_part, Args &&...args)
     : BaseLocalDynamics<OrientedBoxByCell>(oriented_box_part),
-      part_id_(oriented_box_part.getPartID()),
       fluid_(DynamicCast<FluidType>(this, sph_body_->getMatterMaterial())),
       condition_(std::forward<Args>(args)...),
       sv_oriented_box_(oriented_box_part.svOrientedBox()),
       sv_total_real_particles_(this->particles_->svTotalRealParticles()),
       spawn_real_particle_method_(this->particles_),
       dv_pos_(this->particles_->template getVariableByName<Vecd>("Position")),
-      dv_buffer_indicator_(this->particles_->template getVariableByName<int>("BufferIndicator")),
+      particle_group_manager_(particles_->getParticleGroupManager()),
+      buffer_indication_(particle_group_manager_.getGroupMask(oriented_box_part.PartIDName())),
       sv_physical_time_(this->sph_system_->template getSystemVariableByName<Real>("PhysicalTime")),
       dv_p_(this->particles_->template getVariableByName<Real>("Pressure")),
       dv_rho_(this->particles_->template getVariableByName<Real>("Density")),
@@ -52,12 +51,12 @@ template <class ConditionType>
 template <class ExecutionPolicy, class EncloserType>
 BufferInflowInjectionCK<ConditionType>::
     UpdateKernel::UpdateKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser)
-    : part_id_(encloser.part_id_), eos_(ex_policy, encloser.fluid_), condition_(encloser.condition_),
+    : eos_(ex_policy, encloser.fluid_), condition_(encloser.condition_),
       oriented_box_(encloser.sv_oriented_box_->DelegatedData(ex_policy)),
       total_real_particles_(encloser.sv_total_real_particles_->DelegatedData(ex_policy)),
       spawn_real_particle_(ex_policy, encloser.spawn_real_particle_method_),
       pos_(encloser.dv_pos_->DelegatedData(ex_policy)),
-      buffer_indicator_(encloser.dv_buffer_indicator_->DelegatedData(ex_policy)),
+      buffer_mask_(ex_policy, encloser.particle_group_manager_, encloser.buffer_indication_),
       physical_time_(encloser.sv_physical_time_->DelegatedData(ex_policy)),
       p_(encloser.dv_p_->DelegatedData(ex_policy)),
       rho_(encloser.dv_rho_->DelegatedData(ex_policy)),
@@ -69,11 +68,10 @@ void BufferInflowInjectionCK<ConditionType>::UpdateKernel::update(size_t index_i
     if (!oriented_box_->checkInBounds(pos_[index_i]))
     {
         if (oriented_box_->checkUpperBound(pos_[index_i], upper_bound_fringe_) &&
-            buffer_indicator_[index_i] == part_id_ &&
-            index_i < *total_real_particles_)
+            buffer_mask_.check(index_i) && index_i < *total_real_particles_)
         {
             UnsignedInt new_particle_index = spawn_real_particle_(index_i);
-            buffer_indicator_[new_particle_index] = 0;
+            buffer_mask_.remove(new_particle_index);
             pos_[index_i] = oriented_box_->getUpperPeriodic(pos_[index_i]);
             p_[index_i] = condition_.getPressure(p_[index_i], *physical_time_);
             rho_[index_i] = eos_.DensityFromPressure(index_i, p_[index_i]);
@@ -87,21 +85,19 @@ BufferOutflowIndication::UpdateKernel::
     : oriented_box_(encloser.sv_oriented_box_->DelegatedData(ex_policy)),
       pos_(encloser.dv_pos_->DelegatedData(ex_policy)),
       life_status_mask_(ex_policy, encloser.particle_group_manager_, encloser.life_status_),
-      is_deltable_(encloser.part_id_, oriented_box_, pos_,
-                   encloser.dv_buffer_indicator_->DelegatedData(ex_policy)),
+      buffer_mask_(ex_policy, encloser.particle_group_manager_, encloser.buffer_indication_),
       total_real_particles_(encloser.sv_total_real_particles_->DelegatedData(ex_policy)) {}
 //=================================================================================================//
-inline bool BufferOutflowIndication::UpdateKernel::IsDeletable::operator()(size_t index_i) const
+inline bool BufferOutflowIndication::UpdateKernel::isDeletable(size_t index_i) const
 {
-    return buffer_indicator_[index_i] == part_id_ &&
-           oriented_box_->checkLowerBound(pos_[index_i]);
+    return buffer_mask_.check(index_i) && oriented_box_->checkLowerBound(pos_[index_i]);
 }
 //=================================================================================================//
 inline void BufferOutflowIndication::UpdateKernel::update(size_t index_i, Real dt)
 {
     if (!oriented_box_->checkInBounds(pos_[index_i]))
     {
-        if (is_deltable_(index_i) && index_i < *total_real_particles_)
+        if (isDeletable(index_i) && index_i < *total_real_particles_)
         {
             life_status_mask_.add(index_i); // mark as to delete but will not delete immediately
         }

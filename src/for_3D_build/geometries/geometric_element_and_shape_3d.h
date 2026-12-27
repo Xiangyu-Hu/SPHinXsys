@@ -31,6 +31,7 @@
 
 #include "data_type.h"
 #include "transform_geometry.hpp"
+#include "geometric_element.h"
 
 namespace SPH
 {
@@ -38,7 +39,7 @@ class GeometricCylinder
 {
   public:
     explicit GeometricCylinder(Real radius, Real halflength);
-    ~GeometricCylinder(){};
+    ~GeometricCylinder() {};
 
     Real getRadius() const { return radius_; };
     Real getHalfLength() const { return halflength_; };
@@ -48,6 +49,7 @@ class GeometricCylinder
             return false;
         return probe_point.tail(Dimensions - 1).norm() <= radius_;
     };
+    GeometricBox getCircumscribedGeometricBox();
 
     Vec3d findClosestPoint(const Vec3d &probe_point);
     BoundingBox3d findBounds();
@@ -65,9 +67,9 @@ class GeometricShapeCylinder : public TransformShape<GeometricCylinder>
     GeometricShapeCylinder(const Transform &transform, Real radius, Real halflength,
                            const std::string &name = "GeometricShapeCylinder");
     GeometricShapeCylinder(const TransformGeometryCylinder &transformed_cylinder,
-                           const std::string &name = "GeometricShapeCylinder");                       
-    void writeGeometricShapeCylinderToVtp(Real scale_factor);                       
-    virtual ~GeometricShapeCylinder(){};
+                           const std::string &name = "GeometricShapeCylinder");
+    void writeGeometricShapeCylinderToVtp(Real scale_factor);
+    virtual ~GeometricShapeCylinder() {};
 };
 } // namespace SPH
 #endif // GEOMETRIC_ELEMENT_AND_SHAPE_3D_H

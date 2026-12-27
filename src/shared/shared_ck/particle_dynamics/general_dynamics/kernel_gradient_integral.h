@@ -107,6 +107,35 @@ class KernelGradientIntegral<Contact<Boundary, KernelCorrectionType, Parameters.
     KernelCorrectionType kernel_correction_;
 };
 
+template <class KernelCorrectionType, typename... Parameters>
+class KernelGradientIntegral<Contact<KernelCorrectionType, Parameters...>>
+    : public KernelGradientIntegralBase<Interaction<Contact<Parameters...>>>
+{
+    using BaseInteraction = KernelGradientIntegralBase<Interaction<Contact<Parameters...>>>;
+    using CorrectionKernel = typename KernelCorrectionType::ComputingKernel;
+
+  public:
+    template <class DynamicsIdentifier>
+    explicit KernelGradientIntegral(DynamicsIdentifier &identifier);
+    virtual ~KernelGradientIntegral() {}
+
+    class InteractKernel : public BaseInteraction::InteractKernel
+    {
+      public:
+        template <class ExecutionPolicy, class EncloserType>
+        InteractKernel(const ExecutionPolicy &ex_policy, EncloserType &encloser);
+        void interact(size_t index_i, Real dt = 0.0);
+
+      protected:
+        CorrectionKernel correction_, contact_correction_;
+        Vecd *kernel_gradient_integral_;
+        Real *contact_Vol_;
+    };
+
+  protected:
+    KernelCorrectionType kernel_correction_, contact_kernel_correction_;
+};
+
 using KernelGradientIntegralComplex =
     KernelGradientIntegral<Inner<NoKernelCorrectionCK>, Contact<Boundary, NoKernelCorrectionCK>>;
 
