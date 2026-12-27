@@ -151,6 +151,10 @@ class LinearElasticSolid : public ElasticSolid
                                         const ScalingType &scaling, size_t particle_index_i);
         Real PairNumericalDamping(Real dE_dt_ij, Real smoothing_length);
         Matd StressPK1(const Matd &F, size_t index_i);
+        Matd StressCauchy(const Matd &almansi_strain, size_t index_i);
+        template <typename ScalingType>
+        Matd NumericalDampingRightCauchy(const Matd &deformation, const Matd &deformation_rate,
+                                         const ScalingType &scaling, size_t particle_index_i);
 
       protected:
         Real rho0_, K0_, G0_, c0_, cs0_, lambda0_;

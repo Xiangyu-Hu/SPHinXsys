@@ -51,6 +51,21 @@ inline Matd LinearElasticSolid::ConstituteKernel::StressPK1(const Matd &F, size_
     return F * (lambda0_ * strain.trace() * Matd::Identity() + 2.0 * G0_ * strain);
 }
 //=================================================================================================//
+inline Matd LinearElasticSolid::ConstituteKernel::StressCauchy(const Matd &almansi_strain, size_t index_i)
+{
+    return lambda0_ * almansi_strain.trace() * Matd::Identity() + 2.0 * G0_ * almansi_strain;
+}
+//=================================================================================================//
+template <typename ScalingType>
+Matd LinearElasticSolid::ConstituteKernel::NumericalDampingRightCauchy(
+    const Matd &deformation, const Matd &deformation_rate, const ScalingType &scaling, size_t index_i)
+{
+    Matd strain_rate = 0.5 * (deformation_rate.transpose() * deformation +
+                              deformation.transpose() * deformation_rate);
+    Matd normal_rate = strain_rate.diagonal().asDiagonal();
+    return 0.5 * rho0_ * (cs0_ * (strain_rate - normal_rate) + c0_ * normal_rate) * scaling;
+}
+//=================================================================================================//
 template <typename ExecutionPolicy>
 SaintVenantKirchhoffSolid::ConstituteKernel::ConstituteKernel(
     const ExecutionPolicy &ex_policy, SaintVenantKirchhoffSolid &encloser)

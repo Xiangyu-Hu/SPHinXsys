@@ -28,7 +28,9 @@
 
 #include "all_contact_dynamics_ck.h"
 #include "derived_solid_state.h"
+#include "general_solid_dynamics_ck.hpp"
 #include "hjc_dynamics_ck.hpp"
 #include "johnson_cook_dynamics_ck.hpp"
 #include "solid_constraint.hpp"
 #include "structure_dynamics.hpp"
+#include "thin_structure_dynamics_ck.hpp"
