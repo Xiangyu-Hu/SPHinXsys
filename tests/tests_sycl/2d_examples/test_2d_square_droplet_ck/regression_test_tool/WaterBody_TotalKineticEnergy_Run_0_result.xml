@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<result>
+    <Snapshot_Element>
+        <Snapshot number_of_snapshot_for_local_result_="8" />
+    </Snapshot_Element>
+    <Result_Element>
+        <Particle_0 snapshot_0="0" snapshot_1="0.013870711729744935" snapshot_2="0.0040852588708506152" snapshot_3="0.0039285889034401606" snapshot_4="0.0030773991560784269" snapshot_5="0.0023000877864947132" snapshot_6="0.0021690394790084945" snapshot_7="0.0023364868869299388" />
+    </Result_Element>
+</result>

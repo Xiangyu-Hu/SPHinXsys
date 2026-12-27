@@ -11,56 +11,56 @@ namespace SPH
 template <class ExecutionPolicy, class EncloserType>
 Neighbor<Base>::SmoothingKernel::SmoothingKernel(
     const ExecutionPolicy &ex_policy, EncloserType &encloser)
-    : KernelTabulatedCK(*encloser.base_kernel_),
+    : KernelTabulatedCK(*encloser.base_kernel_, encloser.h_spacing_ratio_),
       src_pos_(encloser.dv_src_pos_->DelegatedData(ex_policy)),
       tar_pos_(encloser.dv_tar_pos_->DelegatedData(ex_policy)) {}
 //=================================================================================================//
 inline Real Neighbor<Base>::SmoothingKernel::W2D(
     const Real &inv_h_squared, const Real &scaled_r) const
 {
-    return inv_h_squared * dimension_factor_2D_ * normalized_W(scaled_r);
+    return inv_h_squared * factor_W_2D_ * normalized_W(scaled_r);
 }
 //=================================================================================================//
 inline Real Neighbor<Base>::SmoothingKernel::W3D(
     const Real &inv_h_cubed, const Real &scaled_r) const
 {
-    return inv_h_cubed * dimension_factor_3D_ * normalized_W(scaled_r);
+    return inv_h_cubed * factor_W_3D_ * normalized_W(scaled_r);
 }
 //=================================================================================================//
 inline Real Neighbor<Base>::SmoothingKernel::W02D(
     const Real &inv_h_squared) const
 {
-    return inv_h_squared * dimension_factor_2D_ * normalized_W(0);
+    return inv_h_squared * factor_W_2D_ * normalized_W(0);
 }
 //=================================================================================================//
 inline Real Neighbor<Base>::SmoothingKernel::W03D(
     const Real &inv_h_cubed) const
 {
-    return inv_h_cubed * dimension_factor_3D_ * normalized_W(0);
+    return inv_h_cubed * factor_W_3D_ * normalized_W(0);
 }
 //=================================================================================================//
 inline Real Neighbor<Base>::SmoothingKernel::dW2D(
     const Real &inv_h_cubed, const Real &scaled_r) const
 {
-    return inv_h_cubed * dimension_factor_2D_ * normalized_dW(scaled_r);
+    return inv_h_cubed * factor_dW_2D_ * normalized_dW(scaled_r);
 }
 //=================================================================================================//
 inline Real Neighbor<Base>::SmoothingKernel::dW3D(
     const Real &inv_h_fourth, const Real &scaled_r) const
 {
-    return inv_h_fourth * dimension_factor_3D_ * normalized_dW(scaled_r);
+    return inv_h_fourth * factor_dW_3D_ * normalized_dW(scaled_r);
 }
 //=================================================================================================//
 inline Real Neighbor<Base>::SmoothingKernel::d2W2D(
     const Real &inv_h_fourth, const Real &scaled_r) const
 {
-    return inv_h_fourth * dimension_factor_2D_ * normalized_d2W(scaled_r);
+    return inv_h_fourth * factor_d2W_2D_ * normalized_d2W(scaled_r);
 }
 //=================================================================================================//
 inline Real Neighbor<Base>::SmoothingKernel::d2W3D(
     const Real &inv_h_fifth, const Real &scaled_r) const
 {
-    return inv_h_fifth * dimension_factor_3D_ * normalized_d2W(scaled_r);
+    return inv_h_fifth * factor_d2W_3D_ * normalized_d2W(scaled_r);
 }
 //=================================================================================================//
 template <typename SourceIdentifier, typename TargetIdentifier>
@@ -68,7 +68,9 @@ Neighbor<SPHAdaptation, SPHAdaptation>::Neighbor(
     SourceIdentifier &source_identifier, TargetIdentifier &target_identifier,
     DiscreteVariable<Vecd> *dv_source_pos, DiscreteVariable<Vecd> *dv_target_pos)
     : Neighbor<Base>(
-          source_identifier.getSPHAdaptation().getKernelPtr(), dv_source_pos, dv_target_pos)
+          source_identifier.getSPHAdaptation().getKernelPtr(),
+          source_identifier.getSPHAdaptation().SmoothingLengthSpacingRatio(),
+          dv_source_pos, dv_target_pos)
 {
     Real src_h = source_identifier.getSPHAdaptation().ReferenceSmoothingLength();
     Real tar_h = target_identifier.getSPHAdaptation().ReferenceSmoothingLength();
@@ -165,7 +167,10 @@ template <typename SourceIdentifier, typename TargetIdentifier>
 Neighbor<SourceAdaptationType, TargetAdaptationType>::Neighbor(
     SourceIdentifier &source_identifier, TargetIdentifier &target_identifier,
     DiscreteVariable<Vecd> *dv_src_pos, DiscreteVariable<Vecd> *dv_tar_pos)
-    : Neighbor<Base>(source_identifier.getSPHAdaptation().getKernelPtr(), dv_src_pos, dv_tar_pos),
+    : Neighbor<Base>(
+          source_identifier.getSPHAdaptation().getKernelPtr(),
+          source_identifier.getSPHAdaptation().SmoothingLengthSpacingRatio(),
+          dv_src_pos, dv_tar_pos),
       src_adaptation_(DynamicCast<SourceAdaptationType>(this, source_identifier.getSPHAdaptation())),
       tar_adaptation_(DynamicCast<TargetAdaptationType>(this, target_identifier.getSPHAdaptation()))
 {
@@ -199,10 +204,10 @@ inline Vecd Neighbor<SourceAdaptationType, TargetAdaptationType>::
     {
         return selectKernelFunction(
             i, j, disp, src_h_ratio_, tar_h_ratio_,
-            [&](const Vecd &disp_transform, Real inv_h, auto &src_h_ratio)->Vecd
+            [&](const Vecd &disp_transform, Real inv_h, auto &src_h_ratio) -> Vecd
             { return src_h_ratio.KernelTransform(i) * dW(disp_transform, inv_h) *
                      src_h_ratio_.GradientTransform(i) * disp_transform.normalized(); },
-            [&](const Vecd &disp_transform, Real inv_h, auto &tar_h_ratio)->Vecd
+            [&](const Vecd &disp_transform, Real inv_h, auto &tar_h_ratio) -> Vecd
             { return tar_h_ratio.KernelTransform(j) * dW(disp_transform, inv_h) *
                      tar_h_ratio_.GradientTransform(j) * disp_transform.normalized(); });
     }
@@ -222,9 +227,9 @@ Real Neighbor<SourceAdaptationType, TargetAdaptationType>::SmoothingKernel::
     {
         return selectKernelFunction(
             i, j, disp, src_h_ratio_, tar_h_ratio_,
-            [&](const Vecd &disp_transform, Real inv_h, auto &src_h_ratio)->Real
+            [&](const Vecd &disp_transform, Real inv_h, auto &src_h_ratio) -> Real
             { return src_h_ratio.KernelTransform(i) * W(disp_transform, inv_h); },
-            [&](const Vecd &disp_transform, Real inv_h, auto &tar_h_ratio)->Real
+            [&](const Vecd &disp_transform, Real inv_h, auto &tar_h_ratio) -> Real
             { return tar_h_ratio.KernelTransform(j) * W(disp_transform, inv_h); });
     }
 }

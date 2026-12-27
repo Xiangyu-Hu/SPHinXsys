@@ -26,8 +26,12 @@ void BodyStatesRecordingToVtpCK<ExecutionPolicy>::writeToFile()
 {
     if (state_recording_)
     {
+        for (auto &derived_variable : derived_variables_)
+        {
+            derived_variable->exec();
+        }
         prepareToWrite();
-        BodyStatesRecordingToVtp::writeToFile();
+        writeWithFileName(convertPhysicalTimeToString(sv_physical_time_->getValue()));
     }
 }
 //=================================================================================================//
@@ -36,8 +40,12 @@ void BodyStatesRecordingToVtpCK<ExecutionPolicy>::writeToFile(size_t iteration_s
 {
     if (state_recording_)
     {
+        for (auto &derived_variable : derived_variables_)
+        {
+            derived_variable->exec();
+        }
         prepareToWrite();
-        BodyStatesRecordingToVtp::writeToFile(iteration_step);
+        writeWithFileName("ite_" + padValueWithZeros(iteration_step));
     }
 }
 //=================================================================================================//
@@ -49,7 +57,7 @@ BodyStatesRecording &BodyStatesRecordingToVtpCK<ExecutionPolicy>::addDerivedVari
     SPHBody &sph_body = identifier.getSPHBody();
     checkBodyIncluded(bodies_, &sph_body);
     derived_variables_.push_back(
-        derived_variables_keeper_.createPtr<StateDynamics<ParallelPolicy, DerivedVariableMethod>>(
+        derived_variables_keeper_.createPtr<StateDynamics<ExecutionPolicy, DerivedVariableMethod>>(
             identifier, std::forward<Args>(args)...));
     return *this;
 }

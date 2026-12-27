@@ -19,6 +19,7 @@ BodyPart::BodyPart(SPHBody &sph_body)
       part_id_(base_particles_.getNewBodyPartID()),
       part_id_name_(sph_body.Name() + "Part" + std::to_string(part_id_)),
       sph_adaptation_(sph_body.getSPHAdaptation()),
+      sv_range_size_(nullptr),
       pos_(base_particles_.getVariableDataByName<Vecd>("Position")) {}
 //=================================================================================================//
 BodyPart::~BodyPart() = default;
@@ -31,7 +32,10 @@ BaseCellLinkedList &BodyPart::getCellLinkedList()
 //=================================================================================================//
 SPHSystem &BodyPart::getSPHSystem() { return sph_body_.getSPHSystem(); }
 //=================================================================================================//
-BodyPartByID::BodyPartByID(SPHBody &sph_body) : BodyPart(sph_body){}
+BodyPartByID::BodyPartByID(SPHBody &sph_body) : BodyPart(sph_body)
+{
+    sv_range_size_ = base_particles_.svTotalRealParticles();
+}
 //=================================================================================================//
 BodyPartByParticle::BodyPartByParticle(SPHBody &sph_body)
     : BodyPart(sph_body), group_manager_(base_particles_.getParticleGroupManager()),
@@ -82,6 +86,12 @@ void BodyPartByCell::tagCells(TaggingCellMethod &tagging_cell_method)
     {
         mask_kernel.add(cell_indexes[i]);
     }
+
+    dv_cell_list_ = unique_variable_ptrs_.createPtr<DiscreteVariable<UnsignedInt>>(
+        part_id_name_, cell_indexes.size(), [&](size_t i)
+        { return cell_indexes[i]; });
+    sv_range_size_ = unique_variable_ptrs_.createPtr<SingleVariable<UnsignedInt>>(
+        part_id_name_ + "_Size", cell_indexes.size());
 }
 //=================================================================================================//
 BodyRegionByParticle::

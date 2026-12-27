@@ -210,8 +210,13 @@ const bool negativeDirection = false;
 /** Constant parameters. */
 constexpr Real Pi = Real(M_PI);
 constexpr Real Eps = std::numeric_limits<Real>::epsilon();
+#if SPHINXSYS_USE_FLOAT
+constexpr Real SqrtEps = Real(1.0e-6);
+constexpr Real TinyReal = Real(1.e-12);
+#else
 constexpr Real SqrtEps = Real(1.0e-8);
 constexpr Real TinyReal = Real(2.71051e-20);
+#endif // SPHINXSYS_USE_FLOAT
 constexpr Real MinReal = std::numeric_limits<Real>::lowest();
 constexpr Real MaxReal = std::numeric_limits<Real>::max();
 constexpr UnsignedInt MaxUnsignedInt = std::numeric_limits<UnsignedInt>::max();

@@ -133,10 +133,7 @@ class SPHSystem
     StdVec<RelationType *> collectRelations();
 
     template <class MainMethodsType>
-    void setBodyStatesRecording(MainMethodsType &main_methods);
-
-    template <typename BodyStatesRecordingType>
-    BodyStatesRecordingType &getBodyStatesRecording();
+    BodyStatesRecording *getBodyStatesRecording(MainMethodsType &main_methods);
 
   protected:
     std::string system_name_;          /**< name of the system. */

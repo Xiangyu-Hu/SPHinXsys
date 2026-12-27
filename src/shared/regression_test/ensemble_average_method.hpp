@@ -69,7 +69,7 @@ int RegressionTestEnsembleAverage<ObserveMethodType>::testNewResult(
             for_each_component(
                 current_result[l][k], [&](Real cur_result, Real mean, Real var)
                 {
-                    Real relative_value = (pow(cur_result - mean, 2) - var) / (var + TinyReal);
+                    Real relative_value = (pow(cur_result - mean, 2) - var) / (var + SqrtEps);
                     if (relative_value > 0.01)
                     {
                         std::cout << this->quantity_name_ << "[" << k << "]" 

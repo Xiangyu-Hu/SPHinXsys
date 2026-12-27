@@ -70,19 +70,35 @@ inline Rotation3d compute_rotation(const Vec3d &normal,
     return Rotation3d(quaternion);
 }
 
-struct BoundaryPressurePrescribed
+class BoundaryPressurePrescribed
 {
+  public:
     typedef WeaklyCompressibleFluid Fluid;
+
+    explicit BoundaryPressurePrescribed(BaseParticles *particles, Real pressure, Real t_ref)
+        : pressure_(pressure), t_ref_(t_ref) {};
+
+    class ComputingKernel
+    {
+      public:
+        template <class ExecutionPolicy>
+        ComputingKernel(const ExecutionPolicy &ex_policy, BoundaryPressurePrescribed &encloser)
+            : pressure_(encloser.pressure_), t_ref_(encloser.t_ref_){};
+
+        Real getPressure(const Real &input_pressure, Real time) { return time < t_ref_ ? pressure_ * time / t_ref_ : pressure_; };
+        Real getAxisVelocity(const Vecd &input_position, const Real &input_axis_velocity, Real time)
+        {
+            return input_axis_velocity;
+        };
+
+      protected:
+        Real pressure_;
+        Real t_ref_;
+    };
+
+  protected:
     Real pressure_;
     Real t_ref_;
-
-    explicit BoundaryPressurePrescribed(Real pressure, Real t_ref)
-        : pressure_(pressure), t_ref_(t_ref) {};
-    Real getPressure(const Real &input_pressure, Real time) { return time < t_ref_ ? pressure_ * time / t_ref_ : pressure_; };
-    Real getAxisVelocity(const Vecd &input_position, const Real &input_axis_velocity, Real time)
-    {
-        return input_axis_velocity;
-    };
 };
 
 class ResetBufferCorrectionMatrixCK : public BaseLocalDynamics<OrientedBoxByCell>
