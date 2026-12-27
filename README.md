@@ -16,6 +16,16 @@
 [![Bilibili](https://img.shields.io/badge/bilibili-%E5%93%94%E5%93%A9%E5%93%94%E5%93%A9-critical)](https://space.bilibili.com/1761273682/video)
 [![QQ](https://img.shields.io/badge/QQ_Group-blue?logo=tencentqq&logoColor=white)](https://qm.qq.com/q/BZDAqz70Iw)
 
+## Weekly Open Q&A Session
+
+Join our **weekly online Q&A session** to discuss SPHinXsim, SPHinXsys, and related topics:
+
+* **When:** Every Friday at 12:00 PM (Germany local time, CET/CEST)
+* **Duration:** 30 minutes or longer
+* **Where:** Online via Microsoft Teams ([Join Meeting](https://teams.microsoft.com/meet/364917695711033?p=beQ12Ie0Hxrll1W5ND))
+
+Please post questions in advance on [GitHub Discussions](https://github.com/Xiangyu-Hu/SPHinXsim/discussions) (prioritized during the session; ~5–7 minutes per question). For in-depth bugs or feature proposals, open a GitHub issue.
+
 ## Repository Description
 
 SPHinXsys (pronunciation: s'fink-sis) is an acronym from **S**moothed **P**article **H**ydrodynamics for **in**dustrial comple**X** **sys**tems.
