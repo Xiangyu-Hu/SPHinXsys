@@ -31,6 +31,7 @@
 
 #include "base_geometry.h"
 #include "level_set.h"
+#include "level_set_build.h"
 
 namespace SPH
 {
@@ -50,6 +51,7 @@ class LevelSetShape : public Shape
     /** refinement is between body reference resolution and level set resolution */
     LevelSetShape(SPHBody &sph_body, Shape &shape, Real refinement = 1.0,
                   UsageType usage_type = UsageType::Volumetric);
+    LevelSetShape(SPHBody &sph_body, Shape &shape, const AdaptiveGpuLevelSet &tag);
 
     template <class ExecutionPolicy>
     LevelSetShape(const ExecutionPolicy &ex_policy, SPHSystem &sph_system, const SPHAdaptation &sph_adaptation,
@@ -82,6 +84,8 @@ class LevelSetShape : public Shape
 
   protected:
     LevelSetShape(SPHSystem &sph_system, const SPHAdaptation &sph_adaptation, Shape &shape, Real refinement);
+    LevelSetShape(SPHSystem &sph_system, const SPHAdaptation &sph_adaptation, Shape &shape, Real refinement,
+                  const LevelSetBuildRequest &request);
     SPHSystem &sph_system_; /**< for write level to file. */
     LevelSet &level_set_;   /**< narrow bounded level set mesh. */
 };

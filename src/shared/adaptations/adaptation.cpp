@@ -2,9 +2,12 @@
 
 #include "base_particles.hpp"
 #include "cell_linked_list.h"
+#include "level_set.h"
 #include "level_set_shape.h"
 #include "sphinxsys_variable.h"
 #include "vector_functions.h"
+
+#include <typeinfo>
 
 namespace SPH
 {
@@ -101,6 +104,34 @@ UniquePtr<LevelSet> SPHAdaptation::createLevelSet(Shape &shape, Real refinement)
                                 total_levels - 1, shape, *this, refinement);
     // return the finest level set only
     return makeUnique<LevelSet>(shape.getBounds(), &coarser_level_sets, shape, *this, refinement);
+}
+//=================================================================================================//
+UniquePtr<LevelSet> SPHAdaptation::createLevelSetWithBuildRequest(
+    Shape &shape, Real refinement, const LevelSetBuildRequest &request) const
+{
+    if (request.kind == LevelSetBuildKind::Default)
+    {
+        return createLevelSet(shape, refinement);
+    }
+
+    const std::type_info &type = typeid(*this);
+    if (type == typeid(AdaptiveSmoothingLength) || type == typeid(AdaptiveNearSurface) ||
+        type == typeid(AdaptiveWithinShape) || type == typeid(AdaptiveByShape))
+    {
+        return makeUnique<LevelSet>(shape.getBounds(), ReferenceSpacing() / refinement,
+                                    LocalRefinementLevel() + 1, shape, *this, refinement, request);
+    }
+    if (type == typeid(SPHAdaptation))
+    {
+        int total_levels = (int)log10(shape.getBounds().MinimumDimension() / ReferenceSpacing()) + 2;
+        Real coarsest_spacing = ReferenceSpacing() * pow(2.0, total_levels - 1);
+        LevelSet coarser_level_sets(shape.getBounds(), coarsest_spacing / refinement,
+                                    total_levels - 1, shape, *this, refinement, request);
+        return makeUnique<LevelSet>(shape.getBounds(), &coarser_level_sets, shape, *this, refinement, request);
+    }
+    throw LevelSetBuildError(
+        LevelSetBuildErrorCode::UnsupportedAdaptation,
+        "Adaptive GPU Level Set requires builtin SPHAdaptation or AdaptiveSmoothingLength planning.");
 }
 //=================================================================================================//
 Real AdaptiveByShape::smoothedSpacing(const Real &measure, const Real &transition_thickness)

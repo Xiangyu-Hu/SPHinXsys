@@ -126,4 +126,17 @@ if(SPHINXSYS_3D)
     target_link_libraries(sphinxsys_3d PUBLIC sphinxsys_lib)
     target_sources(sphinxsys_3d PRIVATE $<TARGET_OBJECTS:simbody_system_3d>)
     target_compile_definitions(sphinxsys_3d PUBLIC SPH_NDIM=3)
+    if(SPHINXSYS_USE_ADAPTIVE_GPU)
+        # Consuming targets may select the instrumented GPU archive via
+        # SPHINXSYS_AGPU_BACKEND=instrumented. Everyone else gets production.
+        if(TARGET sphinxsys_adaptive_gpu_instrumented)
+            target_link_libraries(sphinxsys_3d PUBLIC
+                $<IF:$<STREQUAL:$<TARGET_PROPERTY:SPHINXSYS_AGPU_BACKEND>,instrumented>,sphinxsys_adaptive_gpu_instrumented,sphinxsys_adaptive_gpu>)
+        else()
+            target_link_libraries(sphinxsys_3d PUBLIC sphinxsys_adaptive_gpu)
+        endif()
+        target_compile_definitions(sphinxsys_3d PUBLIC SPHINXSYS_HAS_ADAPTIVE_GPU)
+        target_include_directories(sphinxsys_3d PRIVATE
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/adaptive_gpu>)
+    endif()
 endif()

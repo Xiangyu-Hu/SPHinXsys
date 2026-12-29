@@ -31,6 +31,7 @@
 
 #include "base_kernel.h"
 #include "data_type.h"
+#include "level_set_build.h"
 
 namespace SPH
 {
@@ -90,6 +91,9 @@ class SPHAdaptation
     virtual UniquePtr<BaseCellLinkedList> createCellLinkedList(const BoundingBoxd &domain_bounds, BaseParticles &base_particles);
     UniquePtr<BaseCellLinkedList> createFinestCellLinkedList(const BoundingBoxd &domain_bounds, BaseParticles &base_particles);
     virtual UniquePtr<LevelSet> createLevelSet(Shape &shape, Real refinement) const;
+    /** Non-virtual helper. Default requests keep the original virtual dispatch. */
+    UniquePtr<LevelSet> createLevelSetWithBuildRequest(
+        Shape &shape, Real refinement, const LevelSetBuildRequest &request) const;
     virtual Real getLocalSpacing(Shape &shape, const Vecd &position) { return spacing_ref_; }
 
     template <class KernelType, typename... Args>

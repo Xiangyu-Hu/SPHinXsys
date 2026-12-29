@@ -15,10 +15,25 @@ LevelSetShape::LevelSetShape(
     finishInitialization(execution::par_host, usage_type);
 }
 //=================================================================================================//
+LevelSetShape::LevelSetShape(SPHBody &sph_body, Shape &shape, const AdaptiveGpuLevelSet &tag)
+    : LevelSetShape(sph_body.getSPHSystem(), sph_body.getSPHAdaptation(), shape, Real(1),
+                    LevelSetBuildRequest(tag))
+{
+    finishInitialization(execution::par_host, UsageType::Volumetric);
+}
+//=================================================================================================//
 LevelSetShape::LevelSetShape(
     SPHSystem &sph_system, const SPHAdaptation &sph_adaptation, Shape &shape, Real refinement)
+    : LevelSetShape(sph_system, sph_adaptation, shape, refinement, LevelSetBuildRequest{})
+{
+}
+//=================================================================================================//
+LevelSetShape::LevelSetShape(
+    SPHSystem &sph_system, const SPHAdaptation &sph_adaptation, Shape &shape, Real refinement,
+    const LevelSetBuildRequest &request)
     : Shape(shape.Name()), sph_system_(sph_system),
-      level_set_(*level_set_keeper_.movePtr(sph_adaptation.createLevelSet(shape, refinement)))
+      level_set_(*level_set_keeper_.movePtr(
+          sph_adaptation.createLevelSetWithBuildRequest(shape, refinement, request)))
 {
     bounding_box_ = shape.getBounds();
     is_bounds_found_ = true;

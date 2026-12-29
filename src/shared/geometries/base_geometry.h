@@ -143,6 +143,8 @@ class BinaryShapes : public Shape
     Shape *getSubShapeByName(const std::string &name);
     SubShapeAndOp *getSubShapeAndOpByName(const std::string &name);
     size_t getSubShapeIndexByName(const std::string &name);
+    /** Narrow read-only query: true only when there is exactly one sub-shape. */
+    bool tryGetSingleSubShape(Shape *&sub_shape, GeometricOps &op) const;
 
   protected:
     UniquePtrsKeeper<Shape> sub_shapes_keeper_;
