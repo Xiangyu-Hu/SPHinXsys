@@ -163,6 +163,18 @@ Shape *BinaryShapes::getSubShapeByName(const std::string &name)
     return getSubShapeAndOpByName(name)->first;
 }
 //=================================================================================================//
+bool BinaryShapes::tryGetSingleSubShape(Shape *&sub_shape, GeometricOps &op) const
+{
+    if (sub_shapes_and_ops_.size() != 1)
+    {
+        sub_shape = nullptr;
+        return false;
+    }
+    sub_shape = sub_shapes_and_ops_.front().first;
+    op = sub_shapes_and_ops_.front().second;
+    return sub_shape != nullptr;
+}
+//=================================================================================================//
 size_t BinaryShapes::getSubShapeIndexByName(const std::string &name)
 {
     for (size_t index = 0; index != sub_shapes_and_ops_.size(); ++index)

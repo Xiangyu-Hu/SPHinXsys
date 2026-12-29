@@ -33,6 +33,7 @@
 #include "neighbor_method.h"
 #include "sparse_mesh_field.h"
 #include "base_dynamics.h"
+#include "level_set_build.h"
 
 namespace SPH
 {
@@ -55,6 +56,12 @@ class LevelSet : public SparseMeshField<4>
              Shape &shape, const SPHAdaptation &sph_adaptation, Real refinement = 1.0);
     LevelSet(BoundingBoxd tentative_bounds, SparseMeshField<4> *coarse_data,
              Shape &shape, const SPHAdaptation &sph_adaptation, Real refinement = 1.0);
+    LevelSet(BoundingBoxd tentative_bounds, Real reference_data_spacing, size_t total_levels,
+             Shape &shape, const SPHAdaptation &sph_adaptation, Real refinement,
+             const LevelSetBuildRequest &request);
+    LevelSet(BoundingBoxd tentative_bounds, SparseMeshField<4> *coarse_data,
+             Shape &shape, const SPHAdaptation &sph_adaptation, Real refinement,
+             const LevelSetBuildRequest &request);
     ~LevelSet() {};
 
     template <class ExecutionPolicy>
@@ -84,6 +91,8 @@ class LevelSet : public SparseMeshField<4>
 
   protected:
     void initializeLevel(UnsignedInt level, SparseMeshField<4> *coarse_data = nullptr, UnsignedInt coarse_level = 0);
+    void initializeFromHostBand(const HostLevelSetBand &band);
+    void initializeLevelFromHost(UnsignedInt level, const HostLevelResult &host_level);
     template <class ExecutionPolicy>
     void initializePackageVariables(const ExecutionPolicy &ex_policy);
     template <class ExecutionPolicy>

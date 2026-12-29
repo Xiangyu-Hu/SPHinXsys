@@ -15,6 +15,7 @@ option(SPHINXSYS_USE_FLOAT "Build using float (single-precision floating-point f
 option(SPHINXSYS_USE_VTK "Build using VTK library for writing VTP/VTU files" OFF)
 option(SPHINXSYS_USE_SYCL "Build using SYCL acceleration or not" OFF)
 option(SPHINXSYS_USE_ONEDPL "Build with One DPL for exclusive scan and particle sorting" ON)
+option(SPHINXSYS_USE_ADAPTIVE_GPU "Build optional 3D Adaptive GPU Level Set backend" OFF)
 
 # ------ Global properties (Some cannot be set on INTERFACE targets)
 set(CMAKE_VERBOSE_MAKEFILE OFF CACHE BOOL "Enable verbose compilation commands for Makefile and Ninja" FORCE) # Extra fluff needed for Ninja: https://github.com/ninja-build/ninja/issues/900
@@ -140,6 +141,15 @@ if(SPHINXSYS_USE_SYCL)
     message("-- Set SPHinXsysSYCL target as ${SPHINXSYS_SYCL_TARGETS}")
     target_compile_options(sphinxsys_lib INTERFACE -fsycl -fsycl-targets=${SPHINXSYS_SYCL_TARGETS} -Wno-unknown-cuda-version)
     target_link_options(sphinxsys_lib INTERFACE -fsycl -fsycl-targets=${SPHINXSYS_SYCL_TARGETS} -Wno-unknown-cuda-version)
+endif()
+
+# ------ Optional Adaptive GPU backend (3D only, default OFF)
+if(SPHINXSYS_USE_ADAPTIVE_GPU)
+    if(NOT SPHINXSYS_3D)
+        message(FATAL_ERROR "SPHINXSYS_USE_ADAPTIVE_GPU requires SPHINXSYS_3D=ON.")
+    endif()
+    include(AdaptiveGpu)
+    add_subdirectory(src/adaptive_gpu)
 endif()
 
 # ------ Setup the concrete libraries
